@@ -1,7 +1,7 @@
 // Service worker: makes the app installable and lets it open when the server can't be reached.
 // Network first (an update is always visible when online). The app's code is all saved at install, so every
 // page opens offline; the data shown offline is saved by the page itself (api.js), in another cache.
-const CACHE = "jobtracker-shell-v25";
+const CACHE = "jobtracker-shell-v26";
 const SHELL = ["/", "/css/styles.css", "/js/app.js", "/js/api.js", "/js/ui.js", "/js/viewer.js", "/js/views/analytics.js", "/js/views/chat.js", "/js/views/company.js", "/js/views/costs.js", "/js/views/cv.js", "/js/views/import.js", "/js/views/mail-miss.js", "/js/views/master.js", "/js/views/practice.js", "/js/views/process-graph.js", "/js/views/recordings.js", "/js/views/stories.js", "/js/views/today.js", "/js/views/tracker.js", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/logo-64.png"];
 
 self.addEventListener("install", (event) => {
@@ -25,6 +25,8 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(event.request)
       .then((response) => {
+        // a redirect (e.g. /share -> /#/clip?d=…) is the answer itself: the browser follows it
+        if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return response;
         if (response.ok && response.type === "basic") {
           const copy = response.clone();
           caches.open(CACHE).then((cache) => cache.put(event.request, copy));

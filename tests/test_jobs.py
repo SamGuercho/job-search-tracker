@@ -154,8 +154,15 @@ class ShareTargetTests(unittest.TestCase):
         self.assertIn("Staff Data Scientist", data["x"])
         self.assertNotIn("https://", data["x"])
 
-    def test_a_link_only_prefills_the_assistant(self):
+    def test_a_link_only_opens_the_confirmation_page(self):
         r = self.client.get("/share", params={"text": "https://jobs.lever.co/x/1"}, follow_redirects=False)
+        location = r.headers["location"]
+        self.assertTrue(location.startswith("/#/clip?d="))  # read there once you tap: nothing runs by itself
+        data = json.loads(base64.urlsafe_b64decode(location.split("d=")[1] + "==").decode())
+        self.assertEqual((data["u"], data["x"]), ("https://jobs.lever.co/x/1", ""))
+
+    def test_other_text_prefills_the_assistant(self):
+        r = self.client.get("/share", params={"text": "Remind me to prepare for Nimbus"}, follow_redirects=False)
         self.assertTrue(r.headers["location"].startswith("/#/chat?q="))
         self.assertNotIn("go=", r.headers["location"])  # never sent automatically from outside the app
 

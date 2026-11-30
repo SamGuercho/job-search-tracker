@@ -214,10 +214,13 @@ SmartRecruiters, including Greenhouse jobs shown on a company's own site once Ez
 the page itself (the job data embedded for search engines, or its text). It never pretends to be a browser:
 sites that refuse robots or need a login (LinkedIn) are sent from your own browser instead:
 - **computer:** 🔔 → drag **➕ Send to Ezri** to your bookmarks bar, then click it on any job page;
-- **Android:** select the job's text → *Share* → *Ezri*; **iPhone:** paste the text in the assistant.
+- **Android:** select the job's text (or share its link) → *Share* → *Ezri*; **iPhone:** paste the text in the
+  assistant.
 - **Chrome / Edge extension** (`extension/`): a side panel on any job page shows whether you track it, your match
   score, and *Add & make my CV* then *Download CV*. See [extension/README.md](extension/README.md).
-Ezri then shows *Add this job?* and nothing happens until you confirm. A link to the assistant coming from
+The bookmark and *Share → Ezri* open *Add this job?*: whether you already track it, your **match score**, then **Add & make my CV**
+and **Send** the CV (the phone's share sheet) or open it. A link alone is read there once you tap *Read the job*.
+Nothing happens until you tap. A link to the assistant coming from
 outside the app only pre-fills the message: it is never sent by itself.
 
 ### Email (news about your applications)

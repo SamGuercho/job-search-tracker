@@ -255,8 +255,8 @@ def mail_callback(request: Request, code: str = "", state: str = "", error: str 
 
 @app.get("/share")
 def share_target(title: str = "", text: str = "", url: str = ""):
-    """Android share sheet -> "Ezri". A job's text (you selected it on the page) opens the "Add this job?"
-    confirmation; a link alone pre-fills the assistant (it never sends anything by itself)."""
+    """Android share sheet -> "Ezri". A job's text (you selected it on the page) or its link opens the "Add this
+    job?" page, where nothing happens until you tap; other text pre-fills the assistant (never sent by itself)."""
     import base64
     import json
     import re
@@ -264,10 +264,11 @@ def share_target(title: str = "", text: str = "", url: str = ""):
 
     found = url or next(iter(re.findall(r"https?://\S+", f"{text} {title}")), "")
     words = re.sub(r"https?://\S+", "", text).strip()
-    if len(words) > 200:  # the job itself was shared
-        data = json.dumps({"u": found, "t": title, "x": words[:15_000]}, ensure_ascii=False).encode()
+    if len(words) > 200 or found:  # the job itself, or its link (read on the page, once you tap)
+        data = json.dumps({"u": found, "t": title, "x": words[:15_000] if len(words) > 200 else ""},
+                          ensure_ascii=False).encode()
         return RedirectResponse("/#/clip?d=" + base64.urlsafe_b64encode(data).decode().rstrip("="), status_code=303)
-    content = found or text or title
+    content = text or title
     message = f"Add this job and make my CV: {content}" if content else ""
     return RedirectResponse(f"/#/chat?q={quote(message)}" if message else "/#/", status_code=303)
 

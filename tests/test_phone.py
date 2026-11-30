@@ -1,5 +1,7 @@
 """Phone features: calendar events and feed, share target, recordings without a length header, notifications
 and reminders."""
+import base64
+import json
 import stat
 import sys
 import tempfile
@@ -70,12 +72,13 @@ class CalendarTests(unittest.TestCase):
         self.assertNotIn("Closed Co", feed)
         self.assertIn("X-WR-CALNAME:Job interviews", feed)
 
-    def test_share_target_sends_the_link_to_the_assistant(self):
+    def test_share_target_opens_the_job_page_with_the_link(self):
         r = self.client.get("/share", params={"title": "Senior Analyst", "text": "Check this https://linkedin.com/jobs/view/42"},
                             follow_redirects=False)
         self.assertEqual(r.status_code, 303)
-        self.assertIn("/#/chat?q=Add%20this%20job", r.headers["location"])
-        self.assertIn("linkedin.com/jobs/view/42", r.headers["location"])
+        self.assertTrue(r.headers["location"].startswith("/#/clip?d="))
+        data = json.loads(base64.urlsafe_b64decode(r.headers["location"].split("d=")[1] + "==").decode())
+        self.assertEqual((data["u"], data["t"]), ("https://linkedin.com/jobs/view/42", "Senior Analyst"))
         self.assertEqual(self.client.get("/share", follow_redirects=False).headers["location"], "/#/")
 
 
