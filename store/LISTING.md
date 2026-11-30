@@ -26,20 +26,16 @@ and tailored CV in one click.
 
 **Language**: English
 
-**Description**:
+**Description** (one line per paragraph: paste as is):
 
 ```
 Ezri is your job search coach. This extension brings it to the job posting you are reading.
 
-• See if you already track it: the Ezri icon marks jobs you've added and pages of companies you've applied to,
-  with the status, the next interview and your latest CV.
-• Your match score, before you write anything: how much of the job's requirements your CV already covers, what
-  it says with other words (an applicant tracking system may miss them), and the real gaps.
-• One click to apply ready: "Add & make my CV" saves the application (company, position, location, work model,
-  salary, the job description and its link) and builds a one-page CV tailored to the job. Then "Download CV".
+• See if you already track it: the Ezri icon marks jobs you've added and pages of companies you've applied to, with the status, the next interview and your latest CV.
+• Your match score, before you write anything: how much of the job's requirements your CV already covers, what it says with other words (an applicant tracking system may miss them), and the real gaps.
+• One click to apply ready: "Add & make my CV" saves the application (company, position, location, work model, salary, the job description and its link) and builds a one-page CV tailored to the job. Then "Download CV".
 
-The extension reads a page only when you click "Read this page", on sites you allow. It talks only to your own
-Ezri server (Ezri runs on your computer or your own server): the developer receives none of your data.
+The extension reads a page only when you click "Read this page", on sites you allow. It talks only to your own Ezri server (Ezri runs on your computer or your own server): the developer receives none of your data.
 
 Requires an Ezri server: https://github.com/SamGuercho/job-search-tracker
 ```
