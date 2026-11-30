@@ -28,3 +28,6 @@ deploy/home-server/bad-image.txt
 
 # Codex sign-in on the home server (a ChatGPT login token: never commit it)
 deploy/home-server/codex/
+
+# Browser extension packages (built by store/build.sh)
+store/dist/
