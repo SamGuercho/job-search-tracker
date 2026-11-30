@@ -252,6 +252,11 @@ def update_step(ref: str, node: str, **fields) -> tuple[Company, Node]:
     return _process_op(ref, op)
 
 
+def move_to(ref: str, status: str, step: str | None = None, new_step: str | None = None) -> tuple[Company, list[Node]]:
+    """Move an application to a status column of the board (see Process.move_to)."""
+    return _process_op(ref, lambda p: p.move_to(status, step=step, new_step=new_step, on=today()))
+
+
 def delete_step(ref: str, node: str) -> tuple[Company, Node]:
     return _process_op(ref, lambda p: p.remove(node))
 

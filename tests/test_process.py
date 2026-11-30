@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from jobtracker import registry
 from jobtracker.models import Company
-from jobtracker.process import DEFAULT_STEPS, GraphError, Node, default_process
+from jobtracker.process import DEFAULT_STEPS, GraphError, Node, Process, default_process
 from jobtracker.services import companies
 from tests.test_core import reset  # sets the temp data/output env vars first
 
@@ -55,6 +55,48 @@ class GraphTests(unittest.TestCase):
         p.closed.state = "done"
         self.assertEqual(p.status(), "Rejected")
 
+    def test_move_to_each_status(self):
+        """Board moves: each status reached by marking this application's own steps."""
+        p = default_process()
+        p.move_to("Applied", on="2026-11-30")
+        self.assertEqual(p.status(), "Applied")
+        self.assertEqual(p.node("Applied").date, "2026-11-30")
+        with self.assertRaises(GraphError):  # In process: which step happened?
+            p.move_to("In process")
+        with self.assertRaises(GraphError):  # the first step is "Applied", not in process
+            p.move_to("In process", step="Applied")
+        p.move_to("In process", step="First HR interview")
+        self.assertEqual(p.status(), "In process")
+        self.assertEqual(p.node("Response received").state, "done")  # the path leading to it
+        self.assertEqual(p.node("Reference check").state, "todo")
+        p.move_to("Offer")
+        self.assertEqual(p.status(), "Offer")
+        self.assertEqual(names(p)[-1], "Offer")  # added: this process had no offer step
+        p.move_to("Offer")
+        self.assertEqual(sum(n.type() == "offer" for n in p.steps), 1)  # not added twice
+        p.move_to("In process")  # back from Offer: the offer off, later steps kept
+        self.assertEqual((p.status(), p.node("Offer").state), ("In process", "todo"))
+        p.move_to("Rejected")
+        self.assertEqual(p.status(), "Rejected")
+        p.move_to("Applied")  # reopens, later steps off
+        self.assertEqual(p.status(), "Applied")
+        self.assertEqual([n.name for n in p.steps if n.state == "done"], ["Applied"])
+        p.move_to("Not applied")
+        self.assertEqual(p.status(), "Not applied")
+
+    def test_move_with_custom_steps(self):
+        """Steps differ per application: a new step can be named, and a process with no steps gets one."""
+        p = Process(nodes=[Node(name="Closed", kind="closed")])
+        p.move_to("Applied")
+        self.assertEqual((p.status(), names(p)), ("Applied", ["Applied"]))
+        p.move_to("In process", new_step="Take-home test")
+        self.assertEqual((p.status(), names(p)), ("In process", ["Applied", "Take-home test"]))
+        p.node("Take-home test").state = "todo"
+        p.add_branch("Applied", Node(name="Phone screen"))
+        p.move_to("In process", step="Phone screen")
+        self.assertEqual(p.status(), "In process")
+        self.assertEqual(p.node("Take-home test").state, "todo")  # the other branch is left alone
+
     def test_legacy_steps_are_migrated(self):
         old = {"name": "X", "status": "Interviewing", "steps": [
             {"id": "a", "name": "Application sent", "status": "done"},
@@ -93,6 +135,14 @@ class ToolTests(unittest.TestCase):
         v = registry.run("process.close", {"company": "Nimbus", "reason": "Position filled"})
         self.assertEqual(v["status"], "Rejected")
         self.assertEqual(registry.run("process.reopen", {"company": "Nimbus"})["status"], "Applied")
+
+    def test_move_tool(self):
+        v = registry.run("process.move", {"company": "Nimbus", "status": "In process", "new_step": "Technical interview"})
+        self.assertEqual(v["status"], "In process")
+        self.assertEqual(companies.find_by_name("Nimbus").status, "In process")  # saved
+        with self.assertRaises(ValueError):
+            registry.run("process.move", {"company": "Globex", "status": "In process"})
+        self.assertEqual(registry.run("process.move", {"company": "Globex", "status": "Rejected"})["status"], "Rejected")
 
     def test_ambiguous_company_lists_candidates(self):
         with self.assertRaises(companies.NotFound) as ctx:

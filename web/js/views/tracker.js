@@ -1,6 +1,7 @@
-// Follow-up: applications as a compact grouped list (default) or a full table (desktop); searchable, filterable.
+// Follow-up: applications as a compact grouped list (default), a board by status, or a full table (desktop);
+// searchable, filterable.
 import { call } from "../api.js";
-import { attempt, chatHref, chips, companyLogo, daysBadge, field, h, mapsUrl, modal, mount, readForm, statusPill, toast } from "../ui.js";
+import { attempt, chatHref, chips, companyLogo, confirmSheet, daysBadge, field, h, mapsUrl, modal, mount, readForm, statusPill, toast } from "../ui.js";
 
 const state = { query: "", status: "", workModel: "", hideClosed: false, sort: "days", dir: -1 };
 
@@ -37,7 +38,8 @@ const saveHidden = (set) => { try { localStorage.setItem(HIDDEN_KEY, JSON.string
 let keywordChips = () => null; // set in renderTracker (needs the search box)
 
 // ---------------------------------------------------------------- view options
-// List (default): one compact row per application, grouped. Table: every column, for desktop.
+// List (default): one compact row per application, grouped. Board: a column per status, cards dragged between
+// them. Table: every column, for desktop.
 const GROUPS = {
   status: { label: "Status", key: (c) => c.status },
   stage: { label: "Stage", key: (c) => c.stage || c.status },
@@ -60,7 +62,7 @@ Object.assign(state, { group: "status", listSort: "attention", mode: "list", col
   const v = loadView();  // only the known keys: a stale or edited value can't break the page
   return {
     ...(GROUPS[v.group] ? { group: v.group } : {}), ...(SORTS[v.listSort] ? { listSort: v.listSort } : {}),
-    ...(["list", "table"].includes(v.mode) ? { mode: v.mode } : {}), collapsed: new Set(Array.isArray(v.collapsed) ? v.collapsed : []),
+    ...(["list", "board", "table"].includes(v.mode) ? { mode: v.mode } : {}), collapsed: new Set(Array.isArray(v.collapsed) ? v.collapsed : []),
   };
 })());
 
@@ -82,6 +84,22 @@ function whenLabel(n) {
 }
 
 const STATUS_ORDER = ["Offer", "In process", "Applied", "Not applied", "Rejected"];
+const BOARD = ["Not applied", "Applied", "In process", "Offer", "Rejected"];
+const slug = (s) => s.toLowerCase().replace(/[^a-z]+/g, "-");
+
+// Board moves mirror Process.move_to (jobtracker/process.py): status comes from the steps, so a move marks steps.
+const isOffer = (n) => n.kind === "offer" || (n.category ? n.category === "offer" : /offer/i.test(n.name));
+const isFirst = (c, n) => !(c.process?.edges || []).some((e) => e.target === n.id);
+const stepsOf = (c) => (c.process?.nodes || []).filter((n) => n.kind !== "closed");
+function turnsOff(c, target) {  // the done steps a move to `target` turns off
+  const done = stepsOf(c).filter((n) => n.state === "done");
+  if (target === "Not applied") return done;
+  if (target === "Applied") return done.filter((n) => !isFirst(c, n) || isOffer(n));
+  if (target === "In process") return done.filter(isOffer);
+  return [];
+}
+// In process without a later step done yet: the user says which step happened
+const needsStep = (c) => !stepsOf(c).some((n) => n.state === "done" && !isFirst(c, n) && !isOffer(n));
 
 export async function renderTracker(root) {
   const [companies, info] = await Promise.all([call("company.list"), call("app.info")]);
@@ -102,10 +120,10 @@ export async function renderTracker(root) {
   const searchable = (c) => [c.name, c.position, c.location, c.address, c.work_model, c.contact.name, c.referee, c.stage,
     c.source_type, c.source_detail, c.salary_expectation, c.salary_posted, ...c.keywords, ...c.qualities].join(" ").toLowerCase();
 
-  const filtered = () => {
+  const filtered = (anyStatus = false) => {  // the board shows every status column: its status filter is off
     const q = state.query.toLowerCase().trim();
     return companies
-      .filter((c) => !state.status || c.status === state.status)
+      .filter((c) => anyStatus || !state.status || c.status === state.status)
       .filter((c) => !state.workModel || c.work_model === state.workModel)
       .filter((c) => !state.hideClosed || c.status !== "Rejected")
       .filter((c) => !q || searchable(c).includes(q));
@@ -177,6 +195,97 @@ export async function renderTracker(root) {
     }));
   };
 
+  // --------------------------------------------------------------- board view
+  const pickStep = (c) => new Promise((resolve) => {
+    let picked = null;
+    const choose = (value) => { picked = value; close(); };
+    const steps = stepsOf(c).filter((n) => n.state !== "done" && !isFirst(c, n) && !isOffer(n))
+      .sort((a, b) => (a.state === "planned" ? 0 : 1) - (b.state === "planned" ? 0 : 1));
+    const input = h("input", { placeholder: "Technical interview, Take-home test…", "aria-label": "New step" });
+    const close = modal(`${c.name}: what happened?`, h("div", { class: "pick-step" },
+      h("p", { class: "small muted" }, "In process means a step after applying happened. It is marked done, with the steps before it."),
+      steps.length > 0 && h("div", { class: "pick-list" }, steps.map((n) => h("button", { onclick: () => choose({ step: n.id }) },
+        n.name, n.state === "planned" && n.date && h("span", { class: "small muted" }, `· ${n.date.slice(0, 10)}`)))),
+      h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); if (input.value.trim()) choose({ new_step: input.value.trim() }); } },
+        input, h("button", { class: "primary", type: "submit" }, "Add step"))),
+    { onClose: () => resolve(picked) });
+  });
+
+  const move = async (c, target) => {
+    if (target === c.status) return;
+    const payload = { company: c.id, status: target };
+    if (target === "In process" && needsStep(c)) {
+      const choice = await pickStep(c);
+      if (!choice) return;
+      Object.assign(payload, choice);
+    }
+    const off = turnsOff(c, target);
+    if (off.length && !(await confirmSheet(`These steps of ${c.name} will be marked not done: ${off.map((n) => n.name).join(", ")}.`,
+      { title: `Move to ${target}?`, ok: "Move" }))) return;
+    if (await attempt(() => call("process.move", payload), `${c.name}: ${target}`)) {
+      Object.assign(c, await call("company.get", { id: c.id }));
+      drawStats();
+      draw();
+    }
+  };
+
+  const moveMenu = (c) => {
+    const close = modal(`Move ${c.name} to…`, h("div", { class: "pick-list" },
+      BOARD.filter((s) => s !== c.status).map((s) => h("button", { onclick: () => { close(); move(c, s); } },
+        h("span", { class: `pill ${slug(s)}` }, s)))));
+  };
+
+  const card = (c) => {
+    const next = nextInterview(c);
+    const steps = stepsOf(c);
+    const done = steps.filter((n) => n.state === "done").length;
+    const el = h("a", {
+      class: "board-card", href: `#/company/${c.id}`, draggable: "true",
+      ondragstart: (e) => { e.dataTransfer.setData("text/plain", c.id); e.dataTransfer.effectAllowed = "move"; el.classList.add("dragging"); },
+      ondragend: () => el.classList.remove("dragging"),
+    },
+      h("div", { class: "board-card-head" }, companyLogo(c, 28),
+        h("div", { class: "app-main" },
+          h("div", { class: "app-name", dir: "auto" }, c.name),
+          h("div", { class: "app-sub small muted", dir: "auto" }, c.position || "Position not set")),
+        h("button", {
+          class: "ghost icon board-move", title: "Move to…", "aria-label": `Move ${c.name} to another status`,
+          onclick: (e) => { e.preventDefault(); e.stopPropagation(); moveMenu(c); },
+        }, "⋯")),
+      next ? h("div", { class: "app-next small" }, `📅 ${whenLabel(next)} · ${next.name}`)
+        : c.stage && c.stage !== c.status && h("div", { class: "small muted", dir: "auto" }, c.stage),
+      h("div", { class: "board-foot small muted" },
+        steps.length > 0 && h("span", { class: "board-progress", title: `${done} of ${steps.length} steps done` },
+          h("span", { style: `width:${Math.round((100 * done) / steps.length)}%` })),
+        steps.length > 0 && h("span", {}, `${done}/${steps.length}`),
+        h("span", { class: `spacer` }),
+        c.days_since_update !== null && c.days_since_update !== undefined
+          && h("span", { class: `app-days ${needsFollowUp(c) ? "due" : ""}` }, `${c.days_since_update}d`)));
+    return el;
+  };
+
+  const drawBoard = (rows) => {
+    const sort = sorters[state.listSort] || sorters.attention;
+    const columns = BOARD.filter((s) => !(state.hideClosed && s === "Rejected"));
+    mount(results, h("div", { class: "board" }, columns.map((s) => {
+      const items = rows.filter((c) => c.status === s).sort(sort);
+      const col = h("section", {
+        class: "board-col", "aria-label": s,
+        ondragover: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; col.classList.add("over"); },
+        ondragleave: (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove("over"); },
+        ondrop: (e) => {
+          e.preventDefault();
+          col.classList.remove("over");
+          const c = companies.find((x) => x.id === e.dataTransfer.getData("text/plain"));
+          if (c) move(c, s);
+        },
+      },
+        h("div", { class: "board-head" }, h("span", { class: `pill ${slug(s)}` }, s), h("span", { class: "count" }, items.length)),
+        h("div", { class: "board-cards" }, items.length ? items.map(card) : h("div", { class: "board-empty small muted" }, "Drop a card here")));
+      return col;
+    })));
+  };
+
   // --------------------------------------------------------------- table view
   const drawTable = (rows) => {
     const cols = COLUMNS.filter((c) => c.fixed || !hidden.has(c.key));
@@ -224,9 +333,9 @@ export async function renderTracker(root) {
   const groupSelect = h("select", {
     title: "Group by", onchange: (e) => { state.group = e.target.value; saveView(); draw(); },
   }, Object.entries(GROUPS).map(([k, g]) => h("option", { value: k, selected: k === state.group }, k === "none" ? g.label : `By ${g.label.toLowerCase()}`)));
-  const modeSwitch = h("div", { class: "seg-switch desktop-only", role: "group", "aria-label": "View" },
-    [["list", "List"], ["table", "Table"]].map(([m, label]) => h("button", {
-      class: state.mode === m ? "on" : "", onclick: () => { state.mode = m; saveView(); draw(); },
+  const modeSwitch = h("div", { class: "seg-switch", role: "group", "aria-label": "View" },
+    [["list", "List"], ["board", "Board"], ["table", "Table"]].map(([m, label]) => h("button", {
+      class: m === "table" ? "desktop-only" : "", "data-mode": m, onclick: () => { state.mode = m; saveView(); draw(); },
     }, label)));
   const columnsMenu = h("details", { class: "columns-menu" },
     h("summary", { class: "btn" }, "Columns"),
@@ -238,27 +347,29 @@ export async function renderTracker(root) {
   const toolbar = h("div", { class: "toolbar followup-toolbar" });
 
   const draw = () => {
-    const table = state.mode === "table" && matchMedia("(min-width: 761px)").matches;
+    const mode = state.mode === "table" && !matchMedia("(min-width: 761px)").matches ? "list" : state.mode;
     const n = activeFilters();
     filtersBtn.textContent = n ? `Filters · ${n}` : "Filters";
     filtersBtn.classList.toggle("on", Boolean(n));
-    [...modeSwitch.children].forEach((b, i) => b.classList.toggle("on", (i === 1) === table));
-    mount(toolbar, search, !table && groupSelect, filtersBtn, h("span", { class: "spacer" }), modeSwitch, table && columnsMenu);
+    [...modeSwitch.children].forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+    mount(toolbar, search, mode === "list" && groupSelect, filtersBtn, h("span", { class: "spacer" }), modeSwitch, mode === "table" && columnsMenu);
+    if (mode === "board") return drawBoard(filtered(true));
     const rows = filtered();
-    table ? drawTable(rows) : drawList(rows);
+    mode === "table" ? drawTable(rows) : drawList(rows);
   };
 
-  const counts = info.statuses.map((s) => [s, companies.filter((c) => c.status === s).length]).filter(([, n]) => n);
-  const stale = companies.filter(needsFollowUp).length;
-
-  // Status counters double as quick filters (tap again to show all)
+  // Status counters double as quick filters (tap again to show all); counted again after a board move
   const stats = h("div", { class: "stats" });
-  const drawStats = () => mount(stats,
+  const drawStats = () => {
+    const counts = info.statuses.map((s) => [s, companies.filter((c) => c.status === s).length]).filter(([, n]) => n);
+    const stale = companies.filter(needsFollowUp).length;
+    mount(stats,
     counts.map(([s, n]) => h("button", {
       class: `stat ${state.status === s ? "on" : ""}`, title: `Show only ${s}`,
       onclick: () => { state.status = state.status === s ? "" : s; drawStats(); draw(); },
     }, h("b", {}, n), s)),
     stale ? h("span", { class: "stat due" }, h("b", {}, stale), "to follow up (14d+)") : null);
+  };
 
   mount(root,
     h("div", { class: "page-head" },

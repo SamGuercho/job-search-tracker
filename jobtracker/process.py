@@ -207,6 +207,93 @@ class Process(BaseModel):
                 self._link(s, t)
         return node
 
+    # -------------------------------------------------------- move (board)
+
+    def _first(self, nodes: list[Node]) -> Node:
+        index = {n.id: i for i, n in enumerate(self.order())}
+        return min(nodes, key=lambda n: index.get(n.id, len(index)))
+
+    def move_to(self, status: str, step: str | None = None, new_step: str | None = None,
+                on: str | None = None) -> list[Node]:
+        """Turn steps on/off so the derived status becomes `status` (dragging a card on the board).
+
+        Status is never stored: it comes from the steps, so a move marks this application's own steps.
+        Rejected: the Closed node on. Not applied: every step off. Applied: the first step on, later steps off.
+        In process: `step` (a later step of this application) or `new_step` (a name, added after the last
+        done step) on. Offer: its offer step on (one is added at the end if it has none). A step turned on
+        also turns on, if needed, one path of steps leading to it. Returns the nodes that changed."""
+        if status not in STATUSES:
+            raise GraphError(f"Unknown status {status!r}: one of {', '.join(STATUSES)}")
+        changed: list[Node] = []
+
+        def put(n: Node, state: str) -> None:
+            if n.state == state:
+                return
+            n.state = state
+            if state == "done" and not n.date:
+                n.date = on
+            if n not in changed:
+                changed.append(n)
+
+        def done_with_path(n: Node) -> None:
+            put(n, "done")
+            while True:
+                before = [self.node(i) for i in self.predecessors(n.id)]
+                if not before or any(b.state == "done" for b in before):
+                    return
+                n = self._first(before)
+                put(n, "done")
+
+        def first_step() -> Node:
+            roots = [n for n in self.steps if not self.predecessors(n.id) and n.type() != "offer"]
+            if roots:
+                return self._first(roots)
+            node = Node(name="Applied", category="applied")
+            order = self.order()
+            return self.insert_before(order[0].id, node) if order else self._new(node)
+
+        if status == "Rejected":
+            put(self.closed, "done")
+            return changed
+        put(self.closed, "todo")
+        roots = {n.id for n in self.steps if not self.predecessors(n.id)}
+        done = [n for n in self.steps if n.state == "done"]
+
+        if status == "Not applied":
+            for n in done:
+                put(n, "todo")
+        elif status == "Applied":
+            for n in done:
+                if n.id not in roots or n.type() == "offer":
+                    put(n, "todo")
+            if not any(n.state == "done" for n in self.steps):
+                put(first_step(), "done")
+        elif status == "In process":
+            for n in done:
+                if n.type() == "offer":
+                    put(n, "todo")
+            if self.status() != "In process":
+                if new_step and new_step.strip():
+                    if not any(n.state == "done" for n in self.steps):
+                        put(first_step(), "done")
+                    last = [n for n in self.order() if n.state == "done"][-1]
+                    put(self.insert_after(last.id, Node(name=new_step.strip())), "done")
+                elif step:
+                    n = self.node(step)
+                    if n.kind == "closed" or n.type() == "offer":
+                        raise GraphError(f"{n.name!r} is not an in-process step")
+                    if n.id in roots:
+                        raise GraphError(f"{n.name!r} is the first step (Applied): choose a later step")
+                    done_with_path(n)
+                else:
+                    raise GraphError("Which step happened? Give `step` (a later step) or `new_step` (a new one)")
+        elif status == "Offer":
+            if not any(n.state == "done" and n.type() == "offer" for n in self.steps):
+                offers = [n for n in self.steps if n.type() == "offer"]
+                offer = self._first(offers) if offers else self.append(Node(name="Offer", kind="offer"))
+                done_with_path(offer)
+        return changed
+
     # ------------------------------------------------------------ derived
 
     def status(self) -> str:

@@ -453,8 +453,31 @@ button.stat.on { border-color: var(--accent); background: var(--accent-soft); co
 .app-days { font-size: 12px; color: var(--muted); min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }
 .app-days.due { color: var(--red); font-weight: 700; }
 .app-followed { white-space: nowrap; }
+/* Board: a column per status; cards are dragged between columns (or moved with their ⋯ button) */
+.board { display: flex; gap: 12px; overflow-x: auto; padding: 14px 2px 8px; align-items: flex-start; scroll-snap-type: x proximity; }
+.board-col { flex: 1 0 230px; max-width: 320px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 10px; scroll-snap-align: start; transition: border-color .15s, background .15s; }
+.board-col.over { border-color: var(--accent); background: var(--accent-soft); }
+.board-head { display: flex; align-items: center; gap: 8px; margin: 2px 2px 10px; }
+.board-head .count { color: var(--muted); font-size: 12px; }
+.board-cards { display: flex; flex-direction: column; gap: 8px; min-height: 60px; }
+.board-card { display: flex; flex-direction: column; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px; color: var(--text); box-shadow: var(--shadow); cursor: grab; }
+.board-card:hover { border-color: var(--accent); text-decoration: none; }
+.board-card.dragging { opacity: .4; }
+.board-col[aria-label="Rejected"] .board-card { opacity: .6; }
+.board-card-head { display: flex; align-items: center; gap: 8px; }
+.board-move { padding: 2px 8px; color: var(--muted); }
+.board-foot { display: flex; align-items: center; gap: 6px; }
+.board-progress { flex: 0 0 60px; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.board-progress > span { display: block; height: 100%; background: var(--accent); }
+.board-empty { border: 1px dashed var(--border); border-radius: 10px; padding: 18px 8px; text-align: center; }
+.pick-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.pick-list button { justify-content: flex-start; }
+.pick-step .row { gap: 8px; }
 @media (max-width: 760px) {
   .desktop-only { display: none !important; }
+  .board-col { flex-basis: 82vw; }
   .followup-toolbar input[type=search] { flex-basis: 100%; max-width: none; }
   .followup-toolbar select, .followup-toolbar > button { flex: 1; }
   .app-row { padding: 12px; gap: 8px; }

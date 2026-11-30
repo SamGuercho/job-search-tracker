@@ -774,6 +774,16 @@ def process_reopen(company: str):
     return _step_changed(c)
 
 
+@action("process.move")
+def process_move(company: str, status: Literal["Not applied", "Applied", "In process", "Offer", "Rejected"],
+                 step: Optional[str] = None, new_step: Optional[str] = None):
+    """Move an application to a status (the board's columns) by turning its steps on or off. Moving back turns
+    later steps off. "In process" needs `step` (a later step that happened) or `new_step` (a name: added after
+    the last done step), unless it already is. Prefer process.set_state when the user names the step."""
+    c, _ = companies.move_to(company, status, step=step, new_step=new_step)
+    return _step_changed(c)
+
+
 @action("process.delete_step", confirm=True)
 def process_delete_step(company: str, step: str):
     """Delete a step; the steps before it are reconnected to the steps after it."""
