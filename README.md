@@ -109,6 +109,8 @@ One row per application: status and current step, days since the last update (by
 (📍 opens Google Maps) and work model, salary, source, keywords, main qualities, contact, referee,
 seniority. Sort by any column, search (including keywords), filter by status or work model, choose the
 visible columns (**Columns**), and log a follow-up in one click. The chat bar sends a request to the assistant.
+**Board** shows a column per status: drag a card (or use its **⋯**) to move it; this marks that application's own
+steps, so moving to *In process* asks which step happened, and moving back asks before turning steps off.
 
 ### Application page
 - **Process graph** — default steps *Applied → Response received → First HR interview → Reference check*,
@@ -213,6 +215,8 @@ the page itself (the job data embedded for search engines, or its text). It neve
 sites that refuse robots or need a login (LinkedIn) are sent from your own browser instead:
 - **computer:** 🔔 → drag **➕ Send to Ezri** to your bookmarks bar, then click it on any job page;
 - **Android:** select the job's text → *Share* → *Ezri*; **iPhone:** paste the text in the assistant.
+- **Chrome / Edge extension** (`extension/`): a side panel on any job page shows whether you track it, your match
+  score, and *Add & make my CV* then *Download CV*. See [extension/README.md](extension/README.md).
 Ezri then shows *Add this job?* and nothing happens until you confirm. A link to the assistant coming from
 outside the app only pre-fills the message: it is never sent by itself.
 
@@ -481,6 +485,7 @@ jobtracker/
   __main__.py             CLI
   mcp_server.py           MCP server: one tool per action, generated from the registry
 web/                      vanilla JavaScript UI, no build step (js/views/<page>.js)
+extension/                Chrome / Edge extension (side panel, vanilla JS): calls the same actions (browser.*)
 monitor/                  the monitor app (FastAPI + vanilla JS): dashboard, turn traces and review queue over telemetry.db
 jobtracker/evals/         eval cases from flagged turns: drafting, replaying, checks (`python -m jobtracker eval`)
 skills/job-search/        SKILL.md: instructions for AI agents (e.g. Claude Code)

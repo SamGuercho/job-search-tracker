@@ -1,0 +1,154 @@
+"""What the browser extension needs from the page you are on (see extension/).
+
+- lookup: is this page a job or a company you already track? (the icon's badge and the panel's header)
+- match: how much of the job your master CV covers, before any CV is made
+- facts: company, position and details of a job page, for creating the application
+
+Pages are read in the user's own browser (their logins, LinkedIn included); only the text comes here.
+"""
+from __future__ import annotations
+
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from pydantic import BaseModel, Field
+
+from ..models import WORK_MODELS, Company
+from . import companies, cv_score, jd_match, jobs, llm
+
+_JOB_IDS = (  # (host, where the job id is): the same job under different links
+    ("linkedin.com", re.compile(r"/jobs/view/(?:[^/]*?-)?(\d+)"), "currentJobId"),
+    ("greenhouse.io", re.compile(r"/jobs/(\d+)"), "gh_jid"),
+)
+_BOARDS = {"linkedin.com": "LinkedIn", "indeed.com": "Indeed", "glassdoor.com": "Glassdoor",
+           "welcometothejungle.com": "Welcome to the Jungle", "greenhouse.io": "Greenhouse", "lever.co": "Lever",
+           "ashbyhq.com": "Ashby", "wellfound.com": "Wellfound", "workable.com": "Workable",
+           "smartrecruiters.com": "SmartRecruiters", "myworkdayjobs.com": "Workday"}
+
+
+def host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def _site(h: str) -> str:
+    """The registrable part of a host: careers.nimbus.ai -> nimbus.ai (good enough for company sites)."""
+    parts = h.split(".")
+    return ".".join(parts[-3:] if len(parts) > 2 and len(parts[-2]) <= 3 else parts[-2:]) if h else ""
+
+
+def job_key(url: str) -> str:
+    """One key per job posting, whatever the link's tracking parameters: a job board's id, else host + path."""
+    h = host(url)
+    if not h:
+        return ""
+    parts = urlsplit(url)
+    for board, pattern, param in _JOB_IDS:
+        if h == board or h.endswith("." + board):
+            found = pattern.search(parts.path) or None
+            job_id = found.group(1) if found else (parse_qs(parts.query).get(param) or [""])[0]
+            if job_id:
+                return f"{board}:{job_id}"
+    query = parse_qs(parts.query)
+    job_id = (query.get("gh_jid") or [""])[0]  # a company's own page embedding Greenhouse
+    if job_id:
+        return f"greenhouse.io:{job_id}"
+    return f"{h}{parts.path.rstrip('/')}"
+
+
+def board_name(url: str) -> str:
+    h = host(url)
+    return next((name for board, name in _BOARDS.items() if h == board or h.endswith("." + board)), "")
+
+
+def _next_step(c: Company) -> dict | None:
+    planned = [n for n in c.process.order() if n.state == "planned"]
+    return {"name": planned[0].name, "date": planned[0].date, "time": planned[0].time} if planned else None
+
+
+def _summary(c: Company, how: str) -> dict:
+    cv = next((d for d in c.documents if d.kind == "cv" and d.pdf), None)
+    return {"id": c.id, "name": c.name, "position": c.position, "status": c.status, "stage": c.process.stage(),
+            "days_since_update": c.days_since_update(), "next": _next_step(c), "cv_pdf": cv.pdf if cv else None,
+            "match": cv.match.score if cv and cv.match else None, "how": how}
+
+
+def lookup(url: str) -> dict:
+    """The applications this page belongs to: the same job posting, else the company's own website."""
+    key, page_site = job_key(url), _site(host(url))
+    if not key:
+        return {"job": [], "company": []}
+    every = companies.list_companies()
+    job = [c for c in every if c.job_url and job_key(c.job_url) == key]
+    company = [c for c in every if c not in job and page_site and not board_name(url)
+               and page_site in {_site(host(c.website)), *(_site(d) for d in c.email_domains)}]
+    return {"job": [_summary(c, "job") for c in job], "company": [_summary(c, "company") for c in company]}
+
+
+def match(text: str, url: str = "", use_ai: bool = True) -> dict:
+    """How the master CV covers this job, before any CV: `best` = % of the requirements your CV says
+    (required ones weigh double), with what is covered, what needs rewording, and the gaps."""
+    text = jobs.clean_posting(text, url)
+    result = jd_match.match_job_description(text, use_ai)
+    job = cv_score.from_match(text, result)
+    weight = lambda rs: sum(cv_score.REQUIRED_WEIGHT if r.required else 1 for r in rs)
+    total = weight(job.requirements)
+    covered = [r for r in job.requirements if r.keywords]
+    return {
+        "best": round(100 * weight(covered) / total) if total else None,
+        "covered": [{"requirement": m.jd_term, "cv_terms": m.keywords, "required": m.must_have}
+                    for m in result["matches"] if not m.reword],
+        "reword": [{"requirement": m.jd_term, "cv_terms": m.keywords, "required": m.must_have,
+                    "bullets": m.reword_bullets} for m in result["reword"]],
+        "gaps": [{"requirement": g.jd_term, "required": g.must_have} for g in result["gaps"]],
+        "keywords": result["keywords"], "ai_used": result["ai_used"],
+    }
+
+
+# ----------------------------------------------------------------- job facts
+
+class JobFacts(BaseModel):
+    company: str = Field("", description="The hiring company's name (not the job board's, not a recruiting agency's"
+                                         " unless it is the employer)")
+    position: str = Field("", description="The job title, as written")
+    location: str = Field("", description="City, country (or 'Remote'); empty if not given")
+    work_model: str = Field("", description=f"One of {', '.join(WORK_MODELS)}, or empty if not said")
+    seniority: str = Field("", description="Junior, Mid, Senior, Lead, Principal…; empty if not said")
+    salary_posted: str = Field("", description="The salary range in the ad, as written; empty if none")
+    website: str = Field("", description="The company's own website (https://…) if the page gives it; never the job"
+                                         " board's")
+    qualities: list[str] = Field(default_factory=list, description="Up to 6 main qualities the job asks for, short")
+
+
+FACTS = """You read a job posting copied from a web page. Return the facts it states, exactly as written.
+Never guess: leave a field empty when the page doesn't say it."""
+
+
+def _from_title(title: str) -> tuple[str, str]:
+    """LinkedIn's tab title: "(3) Data Scientist | Nimbus | LinkedIn" -> ("Nimbus", "Data Scientist")."""
+    parts = [p.strip() for p in re.sub(r"^\(\d+\)\s*", "", title).split("|")]
+    if len(parts) >= 3 and parts[-1].lower() == "linkedin":
+        return parts[-2], parts[0]
+    return "", ""
+
+
+def facts(text: str, url: str = "", title: str = "", company: str = "", position: str = "") -> dict:
+    """Company, position and details of a job page: what the page's own data says (given), else AI, else the
+    tab title. Fields the user typed (company, position) always win."""
+    found = JobFacts(company=company.strip(), position=position.strip())
+    if llm.available():
+        try:
+            ai = llm.structured(FACTS, f"PAGE TITLE: {title}\nLINK: {url}\n\n{text[:12000]}", JobFacts)
+            found = JobFacts(**{**ai.model_dump(), **{k: v for k, v in found.model_dump().items() if v}})
+        except llm.LLMUnavailable:
+            pass
+    if not (found.company and found.position):
+        t_company, t_position = _from_title(title)
+        found.company, found.position = found.company or t_company, found.position or t_position
+    if found.work_model not in WORK_MODELS:
+        found.work_model = ""
+    if found.website and board_name(found.website):
+        found.website = ""
+    return found.model_dump()

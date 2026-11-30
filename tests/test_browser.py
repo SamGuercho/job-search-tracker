@@ -1,0 +1,87 @@
+"""Browser extension actions: which application a page belongs to, match before any CV, adding a job from a page."""
+import unittest
+
+from jobtracker import registry
+from jobtracker.services import browser, companies
+from tests.test_core import reset  # sets the temp data/output env vars first
+
+JOB = """Senior Data Analyst at Nimbus
+
+About the job
+We are looking for a Senior Data Analyst. Requirements: strong SQL, dbt and Snowflake. Python is a plus.
+"""
+
+
+class JobKeyTests(unittest.TestCase):
+    def test_same_posting_whatever_the_link(self):
+        keys = {browser.job_key(u) for u in (
+            "https://www.linkedin.com/jobs/view/4012345678/?refId=abc&trk=x",
+            "https://www.linkedin.com/jobs/collections/recommended/?currentJobId=4012345678",
+            "https://linkedin.com/jobs/view/senior-data-analyst-at-nimbus-4012345678")}
+        self.assertEqual(keys, {"linkedin.com:4012345678"})
+        self.assertEqual(browser.job_key("https://boards.greenhouse.io/nimbus/jobs/123?gh_src=a"),
+                         browser.job_key("https://nimbus.ai/careers/?gh_jid=123"))
+        self.assertEqual(browser.job_key("https://careers.nimbus.ai/jobs/42/?utm_source=x"), "careers.nimbus.ai/jobs/42")
+        self.assertEqual(browser.job_key("not a link"), "")
+
+    def test_board_names_and_linkedin_title(self):
+        self.assertEqual(browser.board_name("https://uk.linkedin.com/jobs/view/1"), "LinkedIn")
+        self.assertEqual(browser.board_name("https://nimbus.ai/careers"), "")
+        self.assertEqual(browser._from_title("(3) Senior Data Analyst | Nimbus | LinkedIn"), ("Nimbus", "Senior Data Analyst"))
+        self.assertEqual(browser._from_title("Careers at Nimbus"), ("", ""))
+
+
+class LookupTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        companies.create_company(name="Nimbus", position="Data Analyst", website="https://www.nimbus.ai",
+                                 job_url="https://www.linkedin.com/jobs/view/4012345678/")
+        companies.create_company(name="Globex", position="AI Engineer")
+
+    def test_job_page_and_company_site(self):
+        r = registry.run("browser.lookup", {"url": "https://www.linkedin.com/jobs/collections/x/?currentJobId=4012345678"})
+        self.assertEqual([a["name"] for a in r["job"]], ["Nimbus"])
+        self.assertEqual(r["job"][0]["status"], "Not applied")
+        r = registry.run("browser.lookup", {"url": "https://blog.nimbus.ai/2026/our-series-b"})
+        self.assertEqual(([a["name"] for a in r["company"]], r["job"]), (["Nimbus"], []))
+        r = registry.run("browser.lookup", {"url": "https://www.linkedin.com/jobs/view/999/"})
+        self.assertEqual(r, {"job": [], "company": []})  # another job on a board is not Nimbus
+
+    def test_not_assistant_or_mcp_tools(self):
+        from jobtracker import mcp_server
+        from jobtracker.services import assistant
+        self.assertFalse(any(t["name"].startswith("browser") for t in assistant.tools() if "name" in t))
+        self.assertFalse(any(name.startswith("browser") for name in mcp_server._visible()))
+
+
+class MatchAndAddTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+
+    def test_match_before_any_cv(self):
+        before = len(companies.list_companies())  # the example applications of a new install
+        r = registry.run("browser.match", {"text": JOB, "use_ai": False})
+        self.assertIn("SQL", r["keywords"])
+        self.assertIsInstance(r["best"], int)
+        self.assertEqual(len(companies.list_companies()), before)  # nothing created
+
+    def test_add_job_from_page(self):
+        url = "https://www.linkedin.com/jobs/view/4012345678/?trk=x"
+        r = registry.run("browser.add_job", {"text": JOB, "url": url, "title": "(2) Senior Data Analyst | Nimbus | LinkedIn",
+                                            "generate_cv": False})
+        self.assertEqual((r["company"]["name"], r["company"]["position"]), ("Nimbus", "Senior Data Analyst"))
+        c = companies.find_by_name("Nimbus")
+        self.assertEqual((c.job_url, c.source_type, c.source_detail), (url, "Job board", "LinkedIn"))
+        self.assertIn("Snowflake", c.job_description)
+        self.assertEqual(registry.run("browser.lookup", {"url": url})["job"][0]["id"], c.id)
+
+    def test_typed_company_wins_and_is_needed(self):
+        r = registry.run("browser.add_job", {"text": JOB, "url": "https://nimbus.ai/careers/42", "company": "Nimbus AI",
+                                            "position": "Analyst", "generate_cv": False})
+        self.assertEqual((r["company"]["name"], r["company"]["source_type"]), ("Nimbus AI", "Company website"))
+        with self.assertRaises(ValueError):
+            registry.run("browser.add_job", {"text": JOB, "url": "https://example.org/jobs/1", "generate_cv": False})
+
+
+if __name__ == "__main__":
+    unittest.main()

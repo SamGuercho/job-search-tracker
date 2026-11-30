@@ -40,6 +40,7 @@ from .registry import action
 from .services import (
     analytics,
     assistant,
+    browser,
     bullet_builder,
     calendar,
     companies,
@@ -1393,6 +1394,42 @@ def workflow_new_application(name: str, job_description: str = "", position: str
         result["cv"] = cv_builder.generate_cv(merged, company_id=company.id, required=required)
         result.update(summary_service.proposal_after_cv(company.id, result["cv"]))
     return result
+
+
+# ========================================================= browser extension
+# The extension (extension/) reads the page in the user's browser and sends its text here. Not assistant tools.
+
+@action("browser.lookup")
+def browser_lookup(url: str):
+    """Applications this page belongs to: `job` (same job posting, whatever the link's tracking parameters) and
+    `company` (a page of a tracked company's own website), each with status, stage, next step and latest CV."""
+    return browser.lookup(url)
+
+
+@action("browser.match")
+def browser_match(text: str, url: str = "", use_ai: bool = True):
+    """The page's job against the master CV, before any CV: `best` (% of the requirements your CV says, required
+    ones weigh double), `covered`, `reword` (said with other words: a variant fixes it), `gaps`, `keywords`."""
+    return browser.match(text, url, use_ai)
+
+
+@action("browser.add_job")
+def browser_add_job(text: str, url: str, title: str = "", company: str = "", position: str = "",
+                    generate_cv: bool = True):
+    """Create (or update) the application from a job page read in the browser, like the assistant does, and make
+    its tailored CV: the job alone is kept, its facts read (company, position, location, work model, salary…),
+    then workflow.new_application. `company` / `position` typed by the user win over what is read."""
+    text = jobs.clean_posting(text, url, title)
+    found = browser.facts(text, url, title, company, position)
+    if not found["company"]:
+        raise ValueError("Which company is it? Type its name.")
+    board = browser.board_name(url)
+    result = workflow_new_application(
+        name=found["company"], job_description=text, position=found["position"], location=found["location"],
+        website=found["website"], seniority=found["seniority"], qualities=found["qualities"],
+        work_model=found["work_model"], job_url=url, salary_posted=found["salary_posted"],
+        source_type="Job board" if board else "Company website", source_detail=board, generate_cv=generate_cv)
+    return {**result, "facts": found}
 
 
 # ==================================================================== chat

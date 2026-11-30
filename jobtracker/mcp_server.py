@@ -26,7 +26,7 @@ from . import (
     users,
 )
 
-HIDDEN = ("chat.",)  # the in-app assistant's own conversations
+HIDDEN = ("chat.", "browser.")  # the in-app assistant's own conversations; the browser extension's own
 READ_ONLY = {
     "app.info", "company.list", "company.get", "application.find", "process.get", "cv.master.get",
     "cv.keywords.list", "cv.keywords.match_job", "cv.keywords.suggest", "cv.keywords.detect",
