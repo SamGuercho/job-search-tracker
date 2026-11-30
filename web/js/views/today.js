@@ -156,37 +156,52 @@ export async function renderToday(root) {
           h("button", { class: "small", onclick: () => snooze(a, "Kept: asked again in 2 weeks") }, "Keep"))
         : [referral(a), h("div", { class: "row today-actions" },
           !a.cv_ready && h("a", { class: "btn small", href: chat(`Make my CV for ${a.company}${a.position ? ` (${a.position})` : ""}.`) }, "Make CV"),
-          a.applied_step_id && h("button", { class: `small ${a.cv_ready ? "primary" : ""}`, onclick: () => markApplied(a) }, "✓ Applied"))]),
+          a.applied_step_id && a.referral !== "no_answer" && h("button", { class: `small ${a.cv_ready ? "primary" : ""}`, onclick: () => markApplied(a) }, "✓ Applied"))]),
     h("span", { class: `age ${a.level}`, title: "Days since you added it: positions fill fast" }, `${a.age}d`));
 
-  // A referral multiplies the chances: ask the referee (then remind them), or find one on LinkedIn first
+  // A referral multiplies the chances: ask the referee; no answer in 24 h: find another one or apply directly
   const myLinkedin = t.me?.linkedin ? ` My LinkedIn: ${t.me.linkedin}.` : "";
   const role = (a) => `the ${a.position || "open"} role at ${a.company}${a.job_url ? ` (${a.job_url})` : ""}`;
   const peopleSearch = (a) => `https://www.linkedin.com/search/results/people/?keywords=${encodeURIComponent(a.company)}&network=%5B%22F%22%2C%22S%22%5D`;
+  const tried = (a) => (a.referees_tried || []).length;
+  const triedNote = (a) => tried(a) ? ` · tried before: ${a.referees_tried.join(", ")}` : "";
+  const ago = (hours) => hours < 1 ? "just now" : hours < 24 ? `${hours}h ago` : `${Math.floor(hours / 24)}d ago`;
   const referral = (a) => {
     if (a.referral === "none" && a.contacts_count) {
       const p = a.contacts[0];
       return h("div", { class: "row today-actions referral none" },
         h("span", { class: "small", dir: "auto" }, "🤝 You know ", h("a", { href: p.url, target: "_blank", rel: "noopener" }, h("b", {}, p.name)),
-          p.position ? ` (${p.position})` : "", a.contacts_count > 1 ? ` and ${a.contacts_count - 1} more` : "", " there"),
+          p.position ? ` (${p.position})` : "", a.contacts_count > 1 ? ` and ${a.contacts_count - 1} more` : "", " there",
+          h("span", { class: "muted" }, triedNote(a))),
         h("button", { class: "small primary", onclick: () => makeReferee(a, p.name) }, `Ask ${p.name.split(" ")[0]}`),
         a.contacts_count > 1 && h("a", { class: "btn small", href: `#/company/${a.company_id}` }, "See all"));
     }
     if (a.referral === "none") {
       return h("div", { class: "row today-actions referral none" },
-        h("span", { class: "small muted" }, "No referee yet"),
+        h("span", { class: "small muted", dir: "auto" }, "No referee yet", triedNote(a)),
         h("a", { class: "btn small", href: peopleSearch(a), target: "_blank", rel: "noopener", title: "Your 1st and 2nd-degree connections there" }, "Find one on LinkedIn ↗"),
         h("button", { class: "small", onclick: () => setReferee(a) }, "+ Referee"));
     }
+    const first = a.referee.split(" ")[0];
     const ask = chat(`Draft a short, warm LinkedIn message to ${a.referee} asking if they'd refer me for ${role(a)}. Say in one line why I fit, from my CV.${myLinkedin}`);
-    const remind = chat(`Draft a short, friendly reminder to ${a.referee} about the referral I asked ${a.asked_days} days ago for ${role(a)}.${myLinkedin}`);
+    if (a.referral === "no_answer") {
+      return h("div", { class: "row today-actions referral no_answer" },
+        h("span", { class: "small", dir: "auto" }, "🤝 Did ", h("b", {}, a.referee), ` answer you? Asked ${ago(a.asked_hours)}`,
+          tried(a) ? h("span", { class: "muted" }, ` · ${tried(a) + 1} people asked here`) : ""),
+        h("button", { class: "small primary", onclick: () => outcome(a, "referred", `${first} referred you: marked Applied`) }, `✓ ${first} referred me`),
+        h("button", { class: "small", onclick: () => outcome(a, "no_answer", "Find someone else, or apply directly") }, "Find a new one"),
+        a.applied_step_id && h("button", { class: "small", onclick: () => markApplied(a) }, "Apply directly"));
+    }
     return h("div", { class: `row today-actions referral ${a.referral}` },
-      h("span", { class: "small" }, "🤝 ", h("b", { dir: "auto" }, a.referee),
-        a.referral === "to_ask" ? " · not asked yet" : ` · asked ${a.asked_days === 0 ? "today" : `${a.asked_days}d ago`}${a.referral === "remind" ? ": remind them" : ""}`),
-      a.referral === "to_ask" && h("a", { class: "btn small primary", href: ask }, `Message ${a.referee.split(" ")[0]}`),
-      a.referral === "to_ask" && h("button", { class: "small", onclick: () => asked(a, `Asked ${a.referee}: reminder in 3 days`) }, "✓ Asked"),
-      a.referral === "remind" && h("a", { class: "btn small primary", href: remind }, "Remind"),
-      a.referral === "remind" && h("button", { class: "small", onclick: () => asked(a, `Reminded ${a.referee}`) }, "✓ Reminded"));
+      h("span", { class: "small", dir: "auto" }, "🤝 ", h("b", {}, a.referee),
+        a.referral === "to_ask" ? " · not asked yet" : ` · asked ${ago(a.asked_hours)}: waiting 24h for an answer`,
+        tried(a) ? h("span", { class: "muted" }, ` · referee #${tried(a) + 1} here`) : ""),
+      a.referral === "to_ask" && h("a", { class: "btn small primary", href: ask }, `Message ${first}`),
+      a.referral === "to_ask" && h("button", { class: "small", onclick: () => asked(a, `Asked ${a.referee}: you'll be asked in 24h if they answered`) }, "✓ Asked"),
+      a.referral === "asked" && h("button", { class: "small", onclick: () => outcome(a, "referred", `${first} referred you: marked Applied`) }, `✓ ${first} referred me`));
+  };
+  const outcome = async (a, kind, msg) => {
+    if (await attempt(() => call("company.referral", { company: a.company_id, outcome: kind }), msg)) reload();
   };
   const setReferee = async (a) => {
     const name = await promptSheet("Who can refer you there? Today will remind you to ask them.", "", { title: `Referee at ${a.company}`, ok: "Save", placeholder: "e.g. Dana Levi" });

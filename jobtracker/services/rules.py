@@ -2,8 +2,9 @@
 
 - To apply: every application not applied yet, oldest first. Open positions fill fast: the age turns amber
   after APPLY_AMBER days and red after APPLY_RED; after APPLY_STALE days, "still interested?". A referral
-  multiplies the chances: with a referee, ask them (then remind them after REFERRAL_REMIND days); without one,
-  look for one on LinkedIn before applying.
+  multiplies the chances: with a referee, ask them; without one, look for one on LinkedIn before applying.
+  A referee who hasn't answered REFERRAL_WAIT_H hours after you asked is "no answer" (a notification asks too):
+  they referred you, or find someone else (they go to referees_tried, counted), or apply directly.
 - Silence depends on the stage (usual hiring timing):
     Applied, no reply: follow up after APPLIED_FOLLOW_UP days when there's someone to write to (a contact or a
     referee); "probably no answer" APPLIED_NO_ANSWER days after applying (most replies come within 2 weeks).
@@ -18,7 +19,7 @@
 """
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from statistics import mean
 
 from ..models import Company
@@ -27,7 +28,7 @@ APPLY_AMBER, APPLY_RED, APPLY_STALE = 3, 7, 21
 APPLIED_FOLLOW_UP, APPLIED_NO_ANSWER = 7, 30
 INTERVIEW_FOLLOW_UP, INTERVIEW_NO_ANSWER = 7, 21
 SNOOZE_DAYS = 14
-REFERRAL_REMIND = 3            # days after asking the referee, while you haven't applied
+REFERRAL_WAIT_H = 24           # hours to wait for the referee's answer before finding another one
 READY = 80                     # readiness from which an interview no longer needs "train first"
 GOOD_SCORE = 7
 INTERVIEW_TYPES = {"hr", "technical", "interview"}
@@ -40,6 +41,28 @@ def _since(iso: str | None, today: date) -> int | None:
         return (today - date.fromisoformat((iso or "")[:10])).days
     except ValueError:
         return None
+
+
+def asked_hours(c: Company, now: datetime | None = None) -> int | None:
+    """Whole hours since you asked the referee (an older date-only value counts from midnight); None if not asked."""
+    try:
+        return int(((now or datetime.now()) - datetime.fromisoformat(c.referral_asked_at or "")).total_seconds() // 3600)
+    except ValueError:
+        return None
+
+
+def referral_state(c: Company, now: datetime | None = None) -> str:
+    """none (no referee), to_ask, asked (waiting for their answer) or no_answer (REFERRAL_WAIT_H hours later)."""
+    if not c.referee.strip():
+        return "none"
+    hours = asked_hours(c, now)
+    return "to_ask" if hours is None else "no_answer" if hours >= REFERRAL_WAIT_H else "asked"
+
+
+def referral_silent(apps: list[Company], now: datetime | None = None) -> list[Company]:
+    """Applications not applied yet whose referee hasn't answered in REFERRAL_WAIT_H hours (not snoozed)."""
+    return [c for c in apps if c.status == "Not applied" and referral_state(c, now) == "no_answer"
+            and not snoozed(c, (now or datetime.now()).date())]
 
 
 def snoozed(c: Company, today: date | None = None) -> bool:
@@ -73,7 +96,7 @@ def _base(c: Company) -> dict:
 
 # --------------------------------------------------------------------- to apply
 
-def to_apply(apps: list[Company], today: date | None = None) -> list[dict]:
+def to_apply(apps: list[Company], today: date | None = None, now: datetime | None = None) -> list[dict]:
     from . import profile
     today = today or date.today()
     from . import linkedin
@@ -82,13 +105,13 @@ def to_apply(apps: list[Company], today: date | None = None) -> list[dict]:
     for c in apps:
         if c.status != "Not applied":
             continue
-        known = linkedin.contacts_at(c.name, c.position) if not c.referee.strip() else []
+        tried = {t.lower() for t in c.referees_tried}
+        known = ([p for p in linkedin.contacts_at(c.name, c.position) if p["name"].lower() not in tried]
+                 if not c.referee.strip() else [])
         age = _since(c.created_at, today) or 0
         step = applied_step(c)
-        asked = _since(c.referral_asked_at, today) if c.referral_asked_at else None
-        referral = ("none" if not c.referee.strip() else "to_ask" if asked is None
-                    else "remind" if asked >= REFERRAL_REMIND else "asked")
-        out.append({**_base(c), "age": age, "referee": c.referee.strip(), "referral": referral, "asked_days": asked,
+        out.append({**_base(c), "age": age, "referee": c.referee.strip(), "referral": referral_state(c, now),
+                    "asked_hours": asked_hours(c, now), "referees_tried": c.referees_tried,
                     "level": "red" if age >= APPLY_RED else "amber" if age >= APPLY_AMBER else "new",
                     "stale": age >= APPLY_STALE and not snoozed(c, today),
                     "cv_ready": bool(c.documents), "applied_step_id": step.id if step else None,

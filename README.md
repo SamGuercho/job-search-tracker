@@ -200,6 +200,9 @@ profile are kept; the zip itself isn't stored. Do it again every few weeks.
 - Each application shows **the people you know there** (recruiters and close roles first): set one as your
   referee, draft the message, or open LinkedIn searches for your 2nd-degree contacts there (someone can
   introduce you). Today names them on applications without a referee.
+- Once you've asked a referee (**✓ Asked**), don't wait more than a day: 24 hours later without an answer, a
+  notification asks *"Acme – did your referee Dana answer you?"* and Today offers **Dana referred me** (marks
+  Applied), **Find a new one** (and counts the referees you've tried there) or **Apply directly**.
 - **Check LinkedIn vs my CV** lists what differs: roles or schools on one side only, dates, job titles, CV skills
   missing from LinkedIn, the headline. The assistant can give you the exact text to paste on LinkedIn.
 
@@ -254,7 +257,7 @@ only* banner; changes wait until the server is back. 🔔 → *Save now* refresh
 - **Share a job (Android):** in LinkedIn or Chrome, *Share* → *Ezri*: the assistant adds the job and makes
   your CV. On iPhone, paste the link in the assistant.
 - **Record an interview** in the app (🎙 on the application page): keep the screen on until you stop.
-- **Notifications** (🔔 → *Turn on*): interview reminders, prep ready, debrief ready, follow-ups due. On iPhone
+- **Notifications** (🔔 → *Turn on*): interview reminders, prep ready, debrief ready, follow-ups due, a referee who hasn't answered in 24h. On iPhone
   they work in the app installed on the Home Screen (iOS 16.4+). The follow-ups due also show as a badge on the
   app icon (Android, desktop).
 

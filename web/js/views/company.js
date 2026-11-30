@@ -271,7 +271,7 @@ export async function renderCompany(root, id) {
         company.referee === p.name && h("span", { class: "chip ok" }, "Your referee")),
       h("div", { class: "small muted", dir: "auto" }, [p.position, p.connected_on && `connected ${p.connected_on.slice(0, 4)}`].filter(Boolean).join(" · ")),
       h("div", { class: "row" },
-        company.referee !== p.name && h("button", { class: "small", title: "Set as this application's referee: Today reminds you to ask, then to follow up", onclick: () => makeReferee(p) }, "Ask them"),
+        company.referee !== p.name && h("button", { class: "small", title: "Set as this application's referee: Today reminds you to ask, then asks after 24h if they answered", onclick: () => makeReferee(p) }, "Ask them"),
         h("a", { class: "btn small", href: chatHref(`Draft a short, warm LinkedIn message to ${p.name} (${p.position || "works"} at ${company.name}) asking if they'd refer me for ${role}. Say in one line why I fit, from my CV.`) }, "Draft message")));
     const links = h("div", { class: "row" },
       h("a", { class: "btn small", href: network.search.second_degree, target: "_blank", rel: "noopener", title: "People there one of your contacts knows: ask that contact to introduce you" }, "2nd-degree there ↗"),

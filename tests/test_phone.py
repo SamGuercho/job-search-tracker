@@ -159,6 +159,22 @@ class PushTests(unittest.TestCase):
         early = morning.replace(hour=7)
         self.assertFalse(any("follow-up" in r["title"] for r in reminders.due(early)))
 
+    def test_referee_without_answer_after_24h_once_and_not_at_night(self):
+        c = companies.create_company(name="Orbitex", referee="Dana Levi", referees_tried=["Avi"])
+        asked = (datetime.now() - timedelta(hours=25)).isoformat(timespec="seconds")
+        companies.update_company(c.id, referral_asked_at=asked)
+        self.subscribe(tz="UTC")
+        at = lambda hour: datetime.combine(date.today(), datetime.min.time()).replace(hour=hour, tzinfo=ZoneInfo("UTC"))  # noqa: E731
+        referral = lambda now: [r for r in reminders.due(now) if r["key"].startswith("referral:")]  # noqa: E731
+        self.assertEqual(referral(at(22)), [])  # not at night
+        [r] = referral(at(10))
+        self.assertEqual(r["title"], "Orbitex – did your referee Dana Levi answer you?")
+        self.assertIn("asked 2 people", r["body"])
+        reminders.run_once(at(10))
+        self.assertEqual(referral(at(11)), [])  # once per ask
+        companies.update_company(c.id, referral_asked_at=datetime.now().isoformat(timespec="seconds"))
+        self.assertEqual(referral(at(11)), [])  # asked again: wait 24h again
+
 
 if __name__ == "__main__":
     unittest.main()

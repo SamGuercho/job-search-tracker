@@ -1,7 +1,8 @@
 """Reminders sent as notifications, checked every 10 minutes for every person with a registered device:
 
 - an interview the day before (24 h before; 9:00 the day before when it has no time) and 1 hour before;
-- once a day from 9:00, the applications that need a follow-up or probably got no answer (rules.py).
+- once a day from 9:00, the applications that need a follow-up or probably got no answer (rules.py);
+- a referee who hasn't answered 24 hours after you asked them (between 9:00 and 21:00, once per ask).
 
 Times are the person's local time (the time zone of their device). Each reminder is sent once (push.json
 remembers it). Disabled with JOBTRACKER_REMINDERS=0.
@@ -54,6 +55,14 @@ def due(now_utc: datetime | None = None) -> list[dict]:
         elif day - timedelta(hours=15) <= now < day:  # 9:00 the day before
             out.append({"key": f"day:{n.id}:{n.date}", "title": f"Tomorrow: {n.name}",
                         "body": f"{c.name}. Your prep is on the application page.", "url": url})
+    if 9 <= now.hour < 21:
+        for c in rules.referral_silent(companies.list_companies()):
+            tried = len(c.referees_tried)
+            out.append({"key": f"referral:{c.id}:{c.referral_asked_at}",
+                        "title": f"{c.name} – did your referee {c.referee.strip()} answer you?",
+                        "body": "If not, find someone else or apply directly."
+                                + (f" You've asked {tried + 1} people there." if tried else ""),
+                        "url": "/#/today"})
     if now.hour >= 9:
         silence = rules.nudges(companies.list_companies(), now.date())
         stale = silence["follow_ups"] + silence["no_answer"]

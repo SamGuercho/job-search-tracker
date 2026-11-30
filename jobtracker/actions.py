@@ -6,6 +6,7 @@ Keep business logic in services/; actions only adapt inputs and outputs.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -80,7 +81,7 @@ def partial(model: type[BaseModel], exclude: set[str] = frozenset()) -> type[Bas
 CompanyPatch = partial(Company, exclude={"id", "status", "process", "documents", "created_at", "cv_summary", "cv_title",
                                          "cv_headline", "cv_include",
                                          "job_description_file", "job_description_saved_at", "logo_file", "logo_source",
-                                         "logo_checked_at", "referral_asked_at", "news_log"})
+                                         "logo_checked_at", "referral_asked_at", "referees_tried", "news_log"})
 StepPatch = partial(Node, exclude={"id"})
 ProfilePatch = partial(Profile)
 ExperiencePatch = partial(Experience, exclude={"id", "bullets"})
@@ -876,15 +877,36 @@ def profile_update(first_name: Optional[str] = None, last_name: Optional[str] = 
 
 
 @action("company.referral")
-def company_referral(company: str, referee: Optional[str] = None, asked: bool = True):
-    """Referral tracking for an application: set who refers you (`referee`), and/or record that you asked or
-    reminded them today (asked=true; Today suggests a reminder 3 days later while you haven't applied).
-    asked=false clears it."""
+def company_referral(company: str, referee: Optional[str] = None, asked: bool = True,
+                     outcome: Optional[Literal["referred", "no_answer"]] = None):
+    """Referral tracking for an application: set who refers you (`referee`), and/or record that you asked them
+    now (asked=true; 24 hours later without applying, a notification and Today ask whether they answered).
+    asked=false clears it. Once you know: outcome="referred" (they referred you: marks Applied done and notes
+    the referral) or outcome="no_answer" (keeps them in referees_tried and clears the referee, to find a new one;
+    then apply directly with process.set_state, or set the next referee)."""
     c = companies.resolve(company)
+    if outcome:
+        if not c.referee.strip():
+            raise ValueError("This application has no referee")
+        if outcome == "no_answer":
+            companies.update_company(c.id, fetch_logo=False, referee="", referral_asked_at=None,
+                                     referees_tried=[*c.referees_tried, c.referee.strip()])
+            companies.log_update(c.id, by="me", note=f"No answer from {c.referee.strip()} about the referral")
+            return companies.get_company(c.id).view()
+        source = {"source_type": "Referral / network"} if not c.source_type else {}
+        source.update({"source_detail": c.referee.strip()} if not c.source_detail else {})
+        if source:
+            companies.update_company(c.id, fetch_logo=False, **source)
+        step = rules.applied_step(c)
+        if step and step.state != "done":
+            c, _ = companies.update_step(c.id, step.id, state="done", date=companies.today())
+            _step_changed(c)
+        companies.log_update(c.id, by="me", note=f"Referred by {c.referee.strip()}")
+        return companies.get_company(c.id).view()
     fields = {"referee": " ".join(referee.split())} if referee is not None else {}
     if asked and not (fields.get("referee") or c.referee):
         raise ValueError("Add the referee's name first")
-    fields["referral_asked_at"] = companies.today() if asked else None
+    fields["referral_asked_at"] = datetime.now().isoformat(timespec="seconds") if asked else None
     c = companies.update_company(c.id, **fields)
     if asked:
         companies.log_update(c.id, by="me", note=f"Asked {c.referee} for a referral")

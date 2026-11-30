@@ -149,7 +149,9 @@ How to work:
 - Scheduling a technical interview starts its interview prep automatically (premium accounts).
 - Referrals: before applying, a referral helps a lot. With a referee, draft the message asking them (short, warm,
   one line on why the user fits, the job link, the user's LinkedIn from profile.get), then record it with
-  company.referral (Today reminds after 3 days). Without one, call linkedin.contacts: suggest the people the user
+  company.referral. 24 hours later without an answer, a notification and Today ask whether they answered: they
+  referred the user (company.referral outcome="referred", marks Applied), or find someone else (outcome="no_answer":
+  the referee goes to referees_tried), or apply directly. Don't wait longer than that for one referee. Without one, call linkedin.contacts: suggest the people the user
   knows there (recruiters and people in a close role first), else give its second_degree search link (a contact
   can introduce them: draft that ask too). Set the chosen person with company.referral(referee=…, asked=false).
   No contacts imported (linkedin.status)? Point to Profile → "Update my LinkedIn contacts".

@@ -1,6 +1,6 @@
 """Profile (greeting name, LinkedIn) and referral tracking on "To apply"."""
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from jobtracker import registry
 from jobtracker.models import Chat
@@ -56,17 +56,43 @@ class ProfileTests(unittest.TestCase):
             companies.delete_company(c.id)
         companies.create_company(name="NoRef")
         c = companies.create_company(name="Orbitex", referee="Dana")
-        status = lambda: {a["company"]: (a["referral"], a["asked_days"]) for a in rules.to_apply(companies.list_companies())}  # noqa: E731
+        status = lambda: {a["company"]: (a["referral"], a["asked_hours"]) for a in rules.to_apply(companies.list_companies())}  # noqa: E731
         self.assertEqual(status(), {"NoRef": ("none", None), "Orbitex": ("to_ask", None)})
         with self.assertRaises(ValueError):
             registry.run("company.referral", {"company": "NoRef"})  # asked whom?
         registry.run("company.referral", {"company": "Orbitex"})
         self.assertEqual(status()["Orbitex"], ("asked", 0))
         self.assertIn("Asked Dana for a referral", companies.get_company(c.id).notes)
-        companies.update_company(c.id, referral_asked_at=(date.today() - timedelta(days=3)).isoformat())
-        self.assertEqual(status()["Orbitex"], ("remind", 3))
+        ago = lambda hours: (datetime.now() - timedelta(hours=hours)).isoformat(timespec="seconds")  # noqa: E731
+        companies.update_company(c.id, referral_asked_at=ago(23))
+        self.assertEqual(status()["Orbitex"], ("asked", 23))
+        companies.update_company(c.id, referral_asked_at=ago(25))
+        self.assertEqual(status()["Orbitex"], ("no_answer", 25))
+        self.assertEqual([x.name for x in rules.referral_silent(companies.list_companies())], ["Orbitex"])
+        companies.update_company(c.id, referral_asked_at=(date.today() - timedelta(days=3)).isoformat())  # older data
+        self.assertEqual(status()["Orbitex"][0], "no_answer")
         registry.run("company.referral", {"company": "NoRef", "referee": "Avi", "asked": False})
         self.assertEqual(status()["NoRef"], ("to_ask", None))
+
+    def test_referee_without_answer_then_a_new_one_then_referred(self):
+        for c in companies.list_companies():
+            companies.delete_company(c.id)
+        c = companies.create_company(name="Orbitex", referee="Dana")
+        companies.create_company(name="NoRef")
+        with self.assertRaises(ValueError):
+            registry.run("company.referral", {"company": "NoRef", "outcome": "no_answer"})  # no referee
+        registry.run("company.referral", {"company": "Orbitex"})
+        registry.run("company.referral", {"company": "Orbitex", "outcome": "no_answer"})
+        c = companies.get_company(c.id)
+        self.assertEqual((c.referee, c.referral_asked_at, c.referees_tried, c.status), ("", None, ["Dana"], "Not applied"))
+        row = rules.to_apply([c])[0]
+        self.assertEqual((row["referral"], row["referees_tried"]), ("none", ["Dana"]))
+        registry.run("company.referral", {"company": "Orbitex", "referee": "Avi"})
+        registry.run("company.referral", {"company": "Orbitex", "outcome": "referred"})
+        c = companies.get_company(c.id)
+        self.assertEqual((c.status, c.source_type, c.source_detail, c.referees_tried), ("Applied", "Referral / network", "Avi", ["Dana"]))
+        self.assertIn("Referred by Avi", c.notes)
+        self.assertEqual(rules.referral_silent([c]), [])  # applied: nothing to ask anymore
 
     def test_what_you_look_for_flags_jobs_that_dont_fit(self):
         registry.run("profile.update", {"target_roles": ["Data Scientist", "AI Engineer", "data scientist"],

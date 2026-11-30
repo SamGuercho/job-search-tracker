@@ -110,7 +110,9 @@ class Company(BaseModel):
     cv_include: list[str] = []    # achievement ids always in this application's CVs (like pinned, for it only)
     last_update: str = Field(default_factory=today)
     last_update_by: UpdateSide = "me"
-    referral_asked_at: str | None = None   # when you last asked the referee to refer you (Today reminds you after 3 days)
+    referral_asked_at: str | None = None   # when you asked the referee ("2026-11-30T14:05:00", local time): after
+                                           # REFERRAL_WAIT_H hours without applying, a push asks if they answered
+    referees_tried: list[str] = []         # earlier referees who didn't answer (Today counts them)
     snooze_until: str | None = None   # Today's nudges (follow-up, no answer, still interested?) hidden until this date
     process: Process = Field(default_factory=default_process)
     documents: list[GeneratedDocument] = []
