@@ -227,7 +227,7 @@ async function turnPage(turnId) {
     h("div", { class: "title-row" },
       h("h1", {}, data.running && h("span", { class: "live-dot", title: "Running: updates live" }), `Turn ${data.turn_index} · `, chip(s.status)),
       h("button", { class: "flag-btn", onclick: () => flagDialog({ turn_id: data.turn_id }, "turn", () => route(true)) }, "⚑ Flag this turn")),
-    h("div", { class: "muted small" }, `${who(s.user_id)} · ${s.trigger === "approval" ? "after an approval" : "user message"} · ${new Date(data.origin_ns / 1e6).toLocaleString()}`),
+    h("div", { class: "muted small" }, `${who(s.user_id)} · ${RUNS[s.trigger] || (s.trigger === "approval" ? "after an approval" : "user message")} · ${new Date(data.origin_ns / 1e6).toLocaleString()}`),
     h("div", { class: "turn-layout", style: { marginTop: "14px" } },
       h("div", {},
         h("div", { class: "card" },
@@ -241,10 +241,10 @@ async function turnPage(turnId) {
 }
 
 function spanLabel(x) {
-  if (x.kind === "llm_call") return `${x.start.provider} · ${x.start.model} · step ${x.start.step}`;
+  if (x.kind === "llm_call") return `${x.start.provider} · ${x.start.model} · ${x.start.purpose || `step ${x.start.step}`}`;
   if (x.kind === "tool") return x.start.action + (x.start.approved ? " (approved)" : "");
   if (x.kind === "history") return x.start.source;
-  if (x.kind === "turn") return x.start.trigger === "approval" ? "approval" : "user message";
+  if (x.kind === "turn") return RUNS[x.start.trigger] || (x.start.trigger === "approval" ? "approval" : "user message");
   return x.kind;
 }
 
@@ -306,6 +306,10 @@ function spanDetail(x, data) {
       if (e.type === "llm.thinking") body.push(h("h2", { style: { marginTop: "14px" } }, `Thinking · ${num(e.payload.chars)} chars, ${e.payload.deltas} chunks`), h("div", { class: "text" }, e.payload.text || "(not shown by the provider)"));
       if (e.type === "llm.text") body.push(h("h2", { style: { marginTop: "14px" } }, `Text · ${num(e.payload.chars)} chars, ~${num(e.payload.tokens_estimate)} tokens, streamed in ${e.payload.deltas} chunks over ${ms((e.payload.last_delta_ns - e.payload.first_delta_ns) / 1e6)}`), h("div", { class: "text", dir: "auto" }, e.payload.text));
       if (e.type === "tool_call.requested") body.push(h("h2", { style: { marginTop: "14px" } }, `Tool requested · ${e.payload.action}`), json(e.payload.args));
+      if (e.type === "llm.input") body.push(
+        h("details", { style: { marginTop: "14px" } }, h("summary", {}, h("b", {}, `Instructions · ${num(e.payload.instructions.length)} chars`)), h("div", { class: "text" }, e.payload.instructions)),
+        h("h2", { style: { marginTop: "14px" } }, "Input"), h("div", { class: "text", dir: "auto" }, e.payload.text));
+      if (e.type === "llm.output") body.push(h("h2", { style: { marginTop: "14px" } }, "Output (parsed)"), json(e.payload.output));
     }
   } else if (x.kind === "tool") {
     body.push(h("dl", { class: "kv" },
@@ -318,8 +322,10 @@ function spanDetail(x, data) {
     for (const e of evs) if (e.type === "approval.requested") body.push(h("div", { class: "chip warning" }, "◐ waited for the user's approval"));
   } else {
     const turnEvents = x.kind === "turn" ? data.events.filter((e) => e.span_id === x.span_id && !e.type.startsWith("turn.")) : evs;
+    const result = turnEvents.find((e) => e.type === "drafts.result")?.payload;
     body.push(h("dl", { class: "kv" }, h("dt", {}, "Status"), h("dd", {}, chip(x.status || (x.end_ms === null ? "running" : ""))), h("dt", {}, "Duration"), h("dd", {}, ms(x.duration_ms))),
-      x.start.text && [h("h2", { style: { marginTop: "14px" } }, "User message"), h("div", { class: "text", dir: "auto" }, x.start.text)],
+      x.start.text && [h("h2", { style: { marginTop: "14px" } }, RUNS[x.start.trigger] ? "Asked" : "User message"), h("div", { class: "text", dir: "auto" }, x.start.text)],
+      result && draftsResult(result),
       h("h2", { style: { marginTop: "14px" } }, "Started with"), json(x.start), h("h2", {}, "Ended with"), json(x.end),
       turnEvents.length > 0 && [h("h2", {}, "Events"), table(["At", "Event", ""], turnEvents.map((e) => [ms(e.at_ms), e.type, h("code", { class: "small" }, JSON.stringify(e.payload).slice(0, 140))]), [0])]);
   }
@@ -328,6 +334,25 @@ function spanDetail(x, data) {
     canFlag && h("button", { class: "flag-btn small", onclick: () => flagDialog({ turn_id: data.turn_id, span_id: x.span_id, llm_call_id: x.llm_call_id }, x.kind, () => route(true)) },
       `⚑ Flag this ${x.kind === "tool" ? "tool call" : "LLM call"}`)), body];
 }
+// Recorded AI runs outside the chat (jobtracker/services/draft_runs.py): their trigger is the kind of run
+const RUNS = { variants: "variant drafts", placement: "where the job's words fit", compose: "new bullet drafts" };
+
+// What a drafting run produced: the drafts shown to the user, and those the code guards or the fact check dropped
+function draftsResult(r) {
+  const line = (d) => h("li", { dir: "auto" }, d.lead && h("b", {}, `${d.lead} `), d.text,
+    d.covers?.length > 0 && h("span", { class: "muted small" }, `  ✓ ${d.covers.join(", ")}`));
+  return [
+    r.original && [h("h2", { style: { marginTop: "14px" } }, "Original"), h("div", { class: "text", dir: "auto" }, r.original)],
+    r.keywords?.length > 0 && h("div", { class: "muted small" }, `Job's words: ${r.keywords.join(", ")}`),
+    h("h2", { style: { marginTop: "14px" } }, `Shown to the user (${r.drafts.length})`),
+    r.placements?.length > 0
+      ? r.placements.map((p) => [h("div", { class: "muted small", dir: "auto" }, p.original, p.why && ` · ${p.why}`), h("ul", {}, p.drafts.map(line))])
+      : h("ul", {}, r.drafts.map(line)),
+    r.no_slot?.length > 0 && h("div", { class: "muted small" }, `No achievement for: ${r.no_slot.map((x) => `${x.keyword}${x.why ? ` (${x.why})` : ""}`).join("; ")}`),
+    r.rejected.length > 0 && [h("h2", { style: { marginTop: "14px" } }, `Dropped (${r.rejected.length})`),
+      h("ul", {}, r.rejected.map((x) => h("li", { dir: "auto" }, `“${x.text}”`, h("span", { class: "muted small" }, ` → ${x.reason}`))))]];
+}
+
 function prettyJson(text) {
   try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text || ""; }
 }

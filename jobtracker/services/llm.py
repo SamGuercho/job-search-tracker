@@ -10,13 +10,14 @@ Without an OpenAI key but with an Anthropic key, Claude is simply used.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 from contextvars import ContextVar
 from typing import TypeVar
 
 from pydantic import BaseModel
 
-from .. import config
+from .. import config, telemetry
 from ..logs import log
 from . import claude, usage
 
@@ -127,8 +128,35 @@ def pop_notice() -> str | None:
 
 
 def structured(instructions: str, text: str, schema: type[S]) -> S:
+    """Inside a telemetry turn (a chat turn, or a run such as drafting CV wordings), the call is recorded with its
+    instructions, input and parsed output, so the monitor shows what the model got and answered."""
     if not available():
         raise LLMUnavailable(NO_KEY)
+    if not telemetry.current_turn_id():
+        return _structured(instructions, text, schema)
+    provider = "openai" if openai_available() else "claude"
+    with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider=provider,
+                        model=config.OPENAI_MODEL if provider == "openai" else claude.model(),
+                        purpose=schema.__name__.strip("_"), prompt_version=_hash(instructions)) as span, \
+            usage.tally() as spent:
+        telemetry.emit("llm.input", instructions=instructions, text=text)
+        try:
+            out = _structured(instructions, text, schema)
+        finally:
+            span.set(usage={k: sum(getattr(e, k) or 0 for e in spent)
+                            for k in ("input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens")},
+                     cost_usd=usage.sum_cost(spent),
+                     **({"provider": spent[-1].provider, "model": spent[-1].model} if spent else {}))
+        telemetry.emit("llm.output", output=out.model_dump(mode="json"))
+        span.status = "completed"
+    return out
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def _structured(instructions: str, text: str, schema: type[S]) -> S:
     if openai_available():
         from openai import OpenAIError
         try:

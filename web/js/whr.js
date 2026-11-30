@@ -2,7 +2,7 @@
 // with a "?" that shows how to fill it, then AI drafts of the sentence (cv.bullet.compose). Used on the Master CV
 // page (per achievement, and for a new one) and in the CV builder's "Create a bullet" for a job's gaps.
 import { call } from "./api.js";
-import { draftCard, diffLegend } from "./diff.js";
+import { draftCard, diffLegend, draftsFeedback } from "./diff.js";
 import { attempt, h, mount } from "./ui.js";
 
 const FIELDS = [
@@ -85,7 +85,8 @@ export function whrPanel({ parts = null, lead = "", keywords = [], ownerId = "",
         r.drafts.map((d) => draftCard(original, d, { keywords, actions: actions(r.parts) })),
         !r.drafts.length && h("p", { class: "small muted" }, "No usable draft: add a detail to How or Result, then write again."),
         r.rejected.length > 0 && h("details", { class: "small muted" }, h("summary", {}, `${r.rejected.length} draft(s) rejected automatically`),
-          r.rejected.map((x) => h("div", {}, `“${x.text}”: ${x.reason}`))));
+          r.rejected.map((x) => h("div", {}, `“${x.text}”: ${x.reason}`))),
+        draftsFeedback(r.run_id));
     },
   }, "✍ Write it");
   return h("div", { class: "whr" },

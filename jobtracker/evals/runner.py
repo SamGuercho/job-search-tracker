@@ -176,6 +176,8 @@ def cmd_draft(args) -> None:
         raise SystemExit("A case is one turn: these flags are on different turns (draft one case per turn)")
     turn_id = turn_ids.pop()
     trace = api("GET", f"/api/turns/{urllib.parse.quote(turn_id, safe='')}")
+    if turn_id.partition(":")[0] in DRAFT_RUNS:
+        return _draft_run_cases(turn_id, trace, flags)
     summary = trace.get("summary") or {}
     conv = api("GET", f"/api/conversations/{urllib.parse.quote(trace['conversation_id'], safe='')}")
     history = []
@@ -215,6 +217,39 @@ def cmd_draft(args) -> None:
     print(f"Draft case: {path}\n  message: {message[:100]}\n  history: {len(history)} messages · fixture: "
           f"{', '.join(case['snapshot']['fixture']) or 'none'} · recorded outside calls: {len(case['snapshot']['recorded'])}"
           f"\n  Next: write its checks and rubric, then `eval push {path} --freeze` once approved.")
+
+
+DRAFT_RUNS = ("variants", "placement", "compose")  # services/draft_runs.py: drafting outside the chat
+
+
+def _draft_run_cases(turn_id: str, trace: dict, flags: list[dict]) -> None:
+    """A flagged drafting run (👎 on CV wording drafts) → cases for `eval drafting` (achievement + the job's words),
+    appended to evals/local/drafting/cases.json. A new bullet (compose) has no harness yet: read the trace."""
+    from . import drafting
+    result = next((e["payload"] for e in trace.get("events", []) if e["type"] == "drafts.result"), None)
+    kind = turn_id.partition(":")[0]
+    if result is None or kind == "compose":
+        print(f"No drafting case for a {kind} run: read its trace (/api/turns/{turn_id}) and fix from there.")
+        return
+    untrue = any(f["category"] == "unfaithful" for f in flags)
+    sources = ([(p["original"], p.get("keywords") or result["keywords"]) for p in result["placements"]]
+               if kind == "placement" else [(result["original"], result["keywords"])])
+    path = drafting.HOME / "cases.json"
+    cases = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    added = []
+    for i, (original, keywords) in enumerate(sources):
+        case_id = f"flag-{flags[0]['id']}" + (f"-{i + 1}" if len(sources) > 1 else "")
+        cases = [c for c in cases if c["id"] != case_id]
+        cases.append({"id": case_id, "text": original, "keywords": keywords, "expect": "none" if untrue else "draft",
+                      "flag_ids": [f["id"] for f in flags], "turn_id": turn_id, "date": trace.get("origin"),
+                      "note": "; ".join(f["note"] for f in flags),
+                      "shown": [f"{d.get('lead', '')} {d['text']}".strip() for d in result["drafts"]],
+                      "rejected": result["rejected"]})
+        added.append(case_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cases, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Drafting case(s) {', '.join(added)} in {path} (expect: {'none' if untrue else 'draft'}: check it)."
+          f"\n  Run: eval drafting --only {','.join(added)} (then --yes). Resolve the flags with `eval resolve` after.")
 
 
 def cmd_push(args) -> None:

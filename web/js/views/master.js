@@ -2,7 +2,7 @@
 // wordings), education, skills. Bullets, experiences and projects save automatically when a field loses focus.
 import { call, fileUrl } from "../api.js";
 import { attempt, confirmSheet, field, h, joinList, keywordPattern, mount, promptSheet, readForm, sendPdfButton, splitList } from "../ui.js";
-import { draftCard, diffLegend } from "../diff.js";
+import { draftCard, diffLegend, draftsFeedback } from "../diff.js";
 import { whrPanel } from "../whr.js";
 import { openImport } from "./import.js";
 
@@ -377,7 +377,8 @@ export async function renderMasterCv(root) {
             ? `No true wording uses ${r.keywords.join(" / ")} here: try another achievement, or add the true detail below.`
             : "No usable draft: try other keywords or add true details."),
           r.rejected.length > 0 && h("details", { class: "small muted" }, h("summary", {}, `${r.rejected.length} draft(s) rejected automatically`),
-            r.rejected.map((x) => h("div", {}, `“${x.text}”: ${x.reason}`))));
+            r.rejected.map((x) => h("div", {}, `“${x.text}”: ${x.reason}`))),
+          draftsFeedback(r.run_id));
       },
     }, "Draft");
     return h("div", { class: "draft-panel stack-tight" },

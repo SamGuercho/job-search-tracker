@@ -117,3 +117,103 @@ class GeneralCvTests(unittest.TestCase):
     def test_general_cv_files_go_to_master_cv_folder(self):
         r = registry.run("cv.generate_general")
         self.assertTrue(r["docx"].startswith("Master CV/"))
+
+
+class DraftRunTelemetryTests(unittest.TestCase):
+    """Drafting outside the chat is recorded as a run (LLM calls in and out, kept/dropped drafts); a 👎 is a flag."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from jobtracker import config
+        from jobtracker.services import llm
+        reset()
+        self.config, self.llm = config, llm
+        self._env = os.environ.get("OPENAI_API_KEY", "")
+        os.environ["OPENAI_API_KEY"] = "test"
+        self._db, self._on, self._inner = config.TELEMETRY_DB, config.TELEMETRY, llm._structured
+        config.TELEMETRY_DB = Path(tempfile.mkdtemp(prefix="jobtracker-drafts-")) / "telemetry.db"
+        config.TELEMETRY = True
+        exp = master_cv.get_master().experiences[0]
+        self.b = master_cv.add_bullet(exp.id, "Built a GPT-based assistant used by 200 analysts.", lead="Copilot:")
+
+        def answer(instructions, text, schema):  # the provider call; llm.structured around it records it
+            if schema.__name__ == "_Verdicts":
+                return schema.model_validate({"verdicts": [{"draft": i, "true": True, "natural": True, "why": ""}
+                                                           for i in range(1, text.count("DRAFT ") + 1)]})
+            return schema.model_validate({"drafts": [
+                {"edit": "swap", "swaps": [], "evidence": "GPT-based", "lead": "Copilot:",
+                 "text": "Built an LLM-based assistant used by 200 analysts."},
+                {"edit": "swap", "swaps": [], "evidence": "GPT-based", "lead": "Copilot:",
+                 "text": "Built an LLM assistant used by 900 analysts."}]})
+        llm._structured = answer
+
+    def tearDown(self):
+        import os
+
+        from jobtracker.telemetry import store
+        store.flush()
+        self.llm._structured = self._inner
+        self.config.TELEMETRY_DB, self.config.TELEMETRY = self._db, self._on
+        os.environ["OPENAI_API_KEY"] = self._env
+
+    def db(self):
+        from contextlib import closing
+
+        from jobtracker.telemetry import store
+        self.assertTrue(store.flush())
+        return closing(store.connect(self.config.TELEMETRY_DB))
+
+    def test_run_records_calls_and_result_and_thumbs_down_is_a_flag(self):
+        import json
+        r = registry.run("cv.variant.draft", {"bullet_id": self.b.id, "keywords": ["LLM"]})
+        self.assertTrue(r["run_id"].startswith("variants:"))
+        with self.db() as conn:
+            events = [(e["type"], json.loads(e["payload"])) for e in
+                      conn.execute("SELECT type, payload FROM events WHERE turn_id = ? ORDER BY seq", (r["run_id"],))]
+            turn = dict(conn.execute("SELECT * FROM turns WHERE turn_id = ?", (r["run_id"],)).fetchone())
+        types = [t for t, _ in events]
+        self.assertEqual(types.count("llm_call.started"), 2)  # drafting + fact check
+        inputs = [p for t, p in events if t == "llm.input"]
+        self.assertIn("ORIGINAL: Copilot: Built a GPT-based assistant", inputs[0]["text"])
+        self.assertTrue(inputs[0]["instructions"])
+        self.assertIn("drafts", [p for t, p in events if t == "llm.output"][0]["output"])
+        result = next(p for t, p in events if t == "drafts.result")
+        self.assertEqual([d["text"] for d in result["drafts"]], ["Built an LLM-based assistant used by 200 analysts."])
+        self.assertIn("900", result["rejected"][0]["reason"])
+        self.assertEqual((turn["trigger"], turn["status"], turn["llm_calls"]), ("variants", "completed", 2))
+        self.assertTrue(turn["title"].startswith("Variant: Copilot:"))
+
+        registry.run("cv.drafts.feedback", {"run_id": r["run_id"], "rating": "down", "reasons": ["clumsy"],
+                                            "comment": "awkward"})
+        with self.db() as conn:
+            flags = [dict(f) for f in conn.execute("SELECT * FROM flags WHERE turn_id = ?", (r["run_id"],))]
+        self.assertEqual([(f["category"], f["source"], f["status"]) for f in flags], [("wrong_style", "user", "open")])
+        self.assertIn("awkward", flags[0]["note"])
+
+        registry.run("cv.drafts.feedback", {"run_id": r["run_id"], "rating": "up"})  # changed my mind
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM flags WHERE turn_id = ?", (r["run_id"],)).fetchone()[0], 0)
+
+    def test_inside_a_chat_turn_the_calls_join_that_turn(self):
+        from jobtracker import telemetry
+        with telemetry.turn("chat-1", 0, "user_message"):
+            r = registry.run("cv.variant.draft", {"bullet_id": self.b.id, "keywords": ["LLM"]})
+        self.assertEqual(r["run_id"], "")
+        with self.db() as conn:
+            self.assertEqual(conn.execute("SELECT count(*) FROM events WHERE turn_id = 'chat-1:0' "
+                                          "AND type = 'llm_call.started'").fetchone()[0], 2)
+            self.assertEqual(conn.execute("SELECT count(*) FROM events WHERE conversation_id LIKE 'variants:%'")
+                             .fetchone()[0], 0)
+
+    def test_feedback_only_on_drafting_runs(self):
+        with self.assertRaises(ValueError):
+            registry.run("cv.drafts.feedback", {"run_id": "some-chat:3", "rating": "down"})
+
+    def test_feedback_is_not_a_tool_for_the_assistant_or_mcp(self):
+        from jobtracker import mcp_server
+        from jobtracker.services import assistant
+        self.assertNotIn("cv-drafts-feedback", {t["name"] for t in assistant.tools()})
+        self.assertNotIn("cv_drafts_feedback", mcp_server._visible())

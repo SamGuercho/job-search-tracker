@@ -33,7 +33,7 @@ MAX_PARALLEL_TOOLS = 8       # tool calls of one model response run at the same 
 MAX_TOOL_OUTPUT = 30_000     # characters sent back to the model per tool call
 KEEP_RESULT = 4_000          # results smaller than this are kept for UI links
 # Actions the assistant can't call: itself, sharing an email (the user's tap), the browser extension's own
-HIDDEN = ("chat.", "mail.share", "browser.")
+HIDDEN = ("chat.", "mail.share", "browser.", "cv.drafts.feedback")  # cv.drafts.feedback: the user's own 👍/👎
 
 INSTRUCTIONS = """You are the assistant of {name}'s job-search tracker. Today is {today}.
 You act through tools that read and change the tracker: companies and their process steps, follow-ups,

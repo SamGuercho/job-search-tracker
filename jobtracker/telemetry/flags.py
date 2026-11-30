@@ -40,6 +40,12 @@ USER_REASONS: dict[str, tuple[str, str]] = {
     "tone": ("Tone or style", "wrong_style"),
     "slow": ("Too slow", "too_slow"),
     "other": ("Something else", "other"),
+    # on AI drafts of CV wordings (services/draft_runs.py)
+    "not_true": ("Not true to my CV", "unfaithful"),
+    "clumsy": ("Reads clumsily", "wrong_style"),
+    "too_different": ("Changed too much", "ignored_instruction"),
+    "missed_word": ("Didn't use the job's word", "incomplete_task"),
+    "nothing_found": ("Found nothing, but it fits", "incomplete_task"),
 }
 
 SOURCES = ("user", "owner", "detector")

@@ -48,6 +48,7 @@ from .services import (
     cv_builder,
     cv_import,
     cv_score,
+    draft_runs,
     headlines,
     jd_match,
     jobs,
@@ -1081,7 +1082,9 @@ def cv_variant_draft(bullet_id: str, keywords: list[str] = [], count: int = 3, f
     original (or in `facts`, extra true details from the user), are rejected automatically. Each draft has
     `edit` ("swap": only the keyword's phrase changed, "restructure": reworded) and `swaps` (other words the user
     may swap 1-to-1). No draft = the keyword can't be said truthfully there: say so."""
-    return wording.draft_variants(bullet_id, keywords, count, facts)
+    return draft_runs.traced("variants", f"Variant with {', '.join(keywords) or 'other words'}",
+                             lambda: wording.draft_variants(bullet_id, keywords, count, facts),
+                             bullet_id=bullet_id, keywords=keywords, count=count, facts=facts)
 
 
 @action("cv.bullet.compose")
@@ -1092,7 +1095,9 @@ def cv_bullet_compose(what: str, how: str = "", result: str = "", lead: str = ""
     Returns 3 drafts (how-led, result-first, compact) working in `keywords` where the facts support them. Only the
     user's facts: drafts adding numbers are rejected. Nothing is saved: show the drafts; save the chosen one with
     cv.bullet.add (experience_id = `owner_id`, parts = the facts) or as a wording with cv.variant.add."""
-    return bullet_builder.compose(what, how, result, lead, keywords, owner_id)
+    return draft_runs.traced("compose", f"New bullet: {what}"[:200],
+                             lambda: bullet_builder.compose(what, how, result, lead, keywords, owner_id),
+                             what=what, how=how, result=result, lead=lead, keywords=keywords, owner_id=owner_id)
 
 
 @action("cv.keywords.place")
@@ -1101,7 +1106,17 @@ def cv_keywords_place(keywords: list[str]):
     each can be written by changing a few words, and draft those wordings (built around the word). Returns
     `placements` (achievement, keywords, drafts) and `no_slot` (keywords no achievement truthfully says: a new
     achievement is needed, cv.bullet.compose with the user's facts). Nothing is saved: keep with cv.variant.add."""
-    return bullet_builder.place(keywords)
+    return draft_runs.traced("placement", f"Where {', '.join(keywords)} fit", lambda: bullet_builder.place(keywords),
+                             keywords=keywords)
+
+
+@action("cv.drafts.feedback")
+def cv_drafts_feedback(run_id: str, rating: Optional[Literal["up", "down"]] = None, reasons: list[str] = [],
+                       comment: str = ""):
+    """The user's thumbs up/down on AI drafts of CV wordings (the `run_id` returned by cv.variant.draft,
+    cv.keywords.place or cv.bullet.compose); rating null removes it. A thumbs down (reasons: ids of
+    telemetry.flags.USER_REASONS) goes to the review queue. Hidden from the assistant and MCP: the user's own rating."""
+    return draft_runs.feedback(run_id, rating, reasons, comment)
 
 
 @action("cv.bullet.delete", confirm=True)

@@ -757,3 +757,6 @@ button.chip.pick.on { background: var(--accent); color: var(--on-accent); border
 .about-list dt { color: var(--muted); font-weight: 500; }
 .about-list dd { margin: 0; }
 .about-list ul { margin: 0; padding-left: 1.1em; }
+.draft-edit-row { display: flex; gap: 6px; align-items: baseline; }
+.draft-edit { flex: 1; width: 100%; font: inherit; line-height: 1.5; resize: vertical; }
+.drafts-feedback { align-items: center; gap: 4px; margin-top: 2px; }

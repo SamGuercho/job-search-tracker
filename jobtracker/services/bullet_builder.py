@@ -162,4 +162,5 @@ def place(keywords: list[str], max_per_bullet: int = 3) -> dict:
                            "why": "; ".join(why[k] for k in covered if why.get(k)),
                            "drafts": r["drafts"]})
     no_slot = [{"keyword": k, "why": why.get(k, "")} for k in keywords if k not in placed]
-    return {"placements": placements, "no_slot": no_slot}
+    rejected = [{**x, "original": r["original"]} for r in results for x in r["rejected"]]  # why drafts were dropped
+    return {"placements": placements, "no_slot": no_slot, "rejected": rejected}

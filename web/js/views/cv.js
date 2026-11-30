@@ -1,6 +1,6 @@
 // CV builder: match a job description (or type keywords), preview, generate.
 import { call, fileUrl } from "../api.js";
-import { diffLegend, draftCard } from "../diff.js";
+import { diffLegend, draftCard, draftsFeedback } from "../diff.js";
 import { attempt, debounce, field, h, keywordPattern, matchPanel, modal, mount, sendPdfButton, toast } from "../ui.js";
 import { whrPanel } from "../whr.js";
 
@@ -109,7 +109,8 @@ export async function renderCvBuilder(root, params) {
       mount(out,
         r.drafts.length > 0 && diffLegend(),
         r.drafts.map((d) => draftCard(r.original, d, { keywords: [m.jd_term], actions: [keepAction(bullet.id)] })),
-        !r.drafts.length && h("p", { class: "small muted" }, "No true wording found with this word: skip it, or add the facts in the master CV."));
+        !r.drafts.length && h("p", { class: "small muted" }, "No true wording found with this word: skip it, or add the facts in the master CV."),
+        draftsFeedback(r.run_id));
     };
     return h("div", {}, h("div", { class: "req" },
       h("span", { class: "req-term" }, m.must_have ? h("b", {}, `${m.jd_term} (required)`) : m.jd_term),
@@ -165,7 +166,8 @@ export async function renderCvBuilder(root, params) {
           p.drafts.map((d) => draftCard(p.original, d, { keywords: p.keywords, actions: [keepAction(p.bullet_id)] })))),
         r.no_slot.length > 0 && h("div", { class: "small" },
           h("span", { class: "muted" }, `No achievement says ${r.no_slot.map((x) => `“${x.keyword}”`).join(", ")} truthfully. `),
-          h("button", { class: "small", onclick: () => createBulletSheet(r.no_slot.map((x) => x.keyword)) }, "✍ Create a bullet with them")));
+          h("button", { class: "small", onclick: () => createBulletSheet(r.no_slot.map((x) => x.keyword)) }, "✍ Create a bullet with them")),
+        draftsFeedback(r.run_id));
     };
     drawChipsAndBar();
     return [

@@ -155,6 +155,20 @@ def turn(conversation_id: str, turn_index: int, trigger: str, listener: Listener
             token.var.reset(token)
 
 
+@contextmanager
+def run(kind: str, text: str = "", **payload) -> Iterator[str]:
+    """AI work outside the chat (drafting CV wordings…), recorded as a one-turn conversation `<kind>:<id>`: its LLM
+    calls show in the monitor, and a 👎 on its result becomes a flag like a chat reply's. Yields the turn id.
+    Inside a chat turn (the assistant called it as a tool) it adds nothing and yields "": the LLM calls are
+    recorded in that turn."""
+    if _turn.get() is not None:
+        yield ""
+        return
+    conversation_id = f"{kind}:{new_id()}"
+    with turn(conversation_id, 0, kind, text=text, **payload):
+        yield turn_id(conversation_id, 0)
+
+
 def current_span() -> str:
     return _span.get()
 

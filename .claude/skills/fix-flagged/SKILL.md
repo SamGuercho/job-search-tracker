@@ -1,6 +1,6 @@
 ---
 name: fix-flagged
-description: Work through the assistant's review queue (turns flagged in the monitor, thumbs down from the chat) - find the gaps in prompts, tools and skills, freeze eval cases, fix, re-run once, and mark the flags fixed. Use when the user types /fix-flagged or asks to fix the flagged turns.
+description: Work through the assistant's review queue (turns flagged in the monitor, thumbs down from the chat and on CV wording drafts) - find the gaps in prompts, tools and skills, freeze eval cases, fix, re-run once, and mark the flags fixed. Use when the user types /fix-flagged or asks to fix the flagged turns.
 ---
 
 # Fix the flagged turns
@@ -20,6 +20,24 @@ Where behavior comes from:
   the behavior is in `jobtracker/services/*`;
 - the MCP skill for outside agents: `skills/job-search/SKILL.md` (keep it consistent when tools change);
 - the loop: `_converse_openai` / `_converse_claude`, `MAX_STEPS`, approvals (`confirm=True` actions).
+
+### Drafting runs (👎 on CV wording drafts)
+
+Not every flag is a chat turn. A turn id starting with `variants:`, `placement:` or `compose:` is a **drafting run**
+(`jobtracker/services/draft_runs.py`): the user's 👎 on the AI drafts of a CV wording (CV builder gaps, Master CV).
+Its trace has every LLM call with its instructions, input and parsed output (`llm.input` / `llm.output` events) and a
+`drafts.result` event: the drafts shown, and those dropped by the code guards or the fact check, with why.
+Where that behavior comes from:
+- variants: `INSTRUCTIONS`, `CHECK` and the guards in `draft_for` (`jobtracker/services/wording.py`);
+- placement (which achievement fits a word): `PLACE` and `place()` in `jobtracker/services/bullet_builder.py`, then
+  the variant drafting above for each achievement;
+- compose (a new bullet): `COMPOSE` and `compose()` in `bullet_builder.py`;
+- all three: the writing guide `jobtracker/guides/bullets.md`.
+Their cases go to the drafting eval, not the chat runner: `eval draft --flag <id>` appends them to
+`evals/local/drafting/cases.json` (achievement + the job's words + `expect`: "draft", or "none" when the flag says
+the draft wasn't true); check `expect`, then `eval drafting --only <ids>` (⏸ cost, `--yes`) before and after the
+fix, and compare found-a-draft / natural / truthful. Compose runs have no harness yet: fix from the trace and say so.
+Follow the same steps and ⏸ stops otherwise (gap analysis, baseline, fix, after run, resolve).
 
 ## 1. Read the queue and find the gaps
 
