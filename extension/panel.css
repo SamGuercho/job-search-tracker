@@ -69,3 +69,15 @@ input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent)
 .toast { background: var(--text); color: var(--bg); padding: 8px 12px; border-radius: 8px; font-size: 12px; }
 .toast.error { background: var(--red); color: #fff; }
 .foot { text-align: center; }
+/* Improve your CV for this job */
+.improve { border-top: 1px solid var(--border); padding-top: 10px; display: grid; gap: 8px; }
+.chip.pick { cursor: pointer; font-weight: 500; padding: 3px 9px; }
+.chip.pick.on { border-color: currentColor; }
+.chip.pick:not(.on) { opacity: .7; }
+.placement { border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
+.draft { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; font-weight: 400; color: var(--text); cursor: pointer; }
+.draft input, .fact input { width: auto; margin-top: 3px; flex-shrink: 0; }
+.draft.muted { color: var(--muted); }
+.ok { color: var(--green); }
+/* About the company */
+.fact { display: flex; gap: 8px; align-items: flex-start; color: var(--text); font-size: 13px; font-weight: 400; cursor: pointer; }

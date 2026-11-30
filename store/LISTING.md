@@ -19,8 +19,8 @@ Upload `store/dist/ezri-extension-<version>.zip`.
 
 **Name** (from the manifest): Ezri
 
-**Summary** (from the manifest, max 132): Your job search coach, on the page you are on: match score, application
-and tailored CV in one click.
+**Summary** (from the manifest, max 132): Your job search coach on the page you're on: match score, CV fixes, the
+application and a tailored CV in one click.
 
 **Category**: Productivity → Workflow & planning management (or Tools)
 
@@ -33,6 +33,8 @@ Ezri is your job search coach. This extension brings it to the job posting you a
 
 • See if you already track it: the Ezri icon marks jobs you've added and pages of companies you've applied to, with the status, the next interview and your latest CV.
 • Your match score, before you write anything: how much of the job's requirements your CV already covers, what it says with other words (an applicant tracking system may miss them), and the real gaps.
+• Fix your CV for the job: tick what you really have, Ezri rewrites the right achievement with the job's word and saves the wording you choose.
+• Learn about the company: on its website, save what it does, its size, funding and values. Your interview prep uses it.
 • One click to apply ready: "Add & make my CV" saves the application (company, position, location, work model, salary, the job description and its link) and builds a one-page CV tailored to the job. Then "Download CV".
 
 The extension reads a page only when you click "Read this page", on sites you allow. It talks only to your own Ezri server (Ezri runs on your computer or your own server): the developer receives none of your data.

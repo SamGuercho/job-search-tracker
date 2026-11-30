@@ -289,6 +289,27 @@ export async function renderCompany(root, id) {
       h("div", { style: "margin-top:10px" }, links));
   };
 
+  // ------------------------------------------------------------ about the company
+  // What the user saved from the company's website (Ezri extension → "Update … from this page"); used by prep.
+  const aboutCard = () => {
+    const info = company.info || {};
+    const rows = [["What they do", info.summary], ["Products", info.products], ["Customers", info.customers],
+      ["Size", info.size], ["Funding", info.funding], ["Founded", info.founded], ["Headquarters", info.headquarters],
+      ["Values", info.values], ["Tech", info.tech], ["Recent news", info.news]]
+      .filter(([, v]) => (Array.isArray(v) ? v.length : v));
+    return h("div", { class: "card" },
+      h("h2", {}, "About the company"),
+      rows.length
+        ? [h("dl", { class: "about-list" }, rows.map(([label, v]) => [h("dt", {}, label),
+            h("dd", { dir: "auto" }, Array.isArray(v) ? (label === "Recent news" ? h("ul", {}, v.map((n) => h("li", {}, n))) : chips(v)) : v)])),
+          h("p", { class: "small muted" }, `Saved ${info.updated_at ? formatDate(info.updated_at) : ""} from `,
+            (info.sources || []).slice(0, 3).flatMap((u, i) => [i ? ", " : "",
+              h("a", { href: u, target: "_blank", rel: "noopener" }, u.replace(/^https?:\/\/(www\.)?/, "").slice(0, 40))]),
+            ". Interview prep uses it.")]
+        : h("p", { class: "small muted" }, "Nothing yet. On the company's website, open the Ezri extension and tap ",
+          h("b", {}, `Update ${company.name} from this page`), ": what they do, size, funding, values… Interview prep uses it."));
+  };
+
   // ------------------------------------------------------------ match score
   // How much of the job's requirements the latest CV covers; computed when a CV is generated.
   const matchCard = () => {
@@ -518,7 +539,7 @@ export async function renderCompany(root, id) {
         recordings,
         h("div", { class: "grid cols-main" },
           h("div", { class: "stack" }, summaryCard(), details()),
-          h("div", { class: "stack" }, followUp(), networkCard(), matchCard(), jobDescription(), documents(), map()))));
+          h("div", { class: "stack" }, followUp(), networkCard(), aboutCard(), matchCard(), jobDescription(), documents(), map()))));
   }
   render();
   if ((prep?.run || prep)?.status === "running") poll();

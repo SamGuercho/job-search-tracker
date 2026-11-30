@@ -74,6 +74,37 @@ class NewsReport(BaseModel):
     mail: str = ""               # for "email": found (Ezri had it), missed, or "" (no mailbox connected)
 
 
+class CompanyInfo(BaseModel):
+    """What the user learned about the company (from its website, read with the browser extension): for interview
+    prep ("why us?", questions to ask) and the application page."""
+    summary: str = ""            # what they do, one or two sentences
+    products: list[str] = []
+    customers: str = ""          # who they sell to
+    size: str = ""               # employees ("~200 people")
+    funding: str = ""            # stage / last round ("Series B, $40M, 2025")
+    founded: str = ""
+    headquarters: str = ""
+    values: list[str] = []
+    tech: list[str] = []         # technologies they say they use
+    news: list[str] = []         # recent news, dated when the page dates it
+    sources: list[str] = []      # pages these come from
+    updated_at: str | None = None
+
+    def is_empty(self) -> bool:
+        return not any(v for k, v in self.model_dump().items() if k not in ("sources", "updated_at"))
+
+    def as_text(self) -> str:
+        labels = {"summary": "What they do", "products": "Products", "customers": "Customers", "size": "Size",
+                  "funding": "Funding", "founded": "Founded", "headquarters": "Headquarters", "values": "Values",
+                  "tech": "Tech", "news": "Recent news"}
+        lines = []
+        for key, label in labels.items():
+            value = getattr(self, key)
+            if value:
+                lines.append(f"{label}: {'; '.join(value) if isinstance(value, list) else value}")
+        return "\n".join(lines)
+
+
 class Company(BaseModel):
     id: str = Field(default_factory=new_id)
     name: str
@@ -116,6 +147,7 @@ class Company(BaseModel):
     snooze_until: str | None = None   # Today's nudges (follow-up, no answer, still interested?) hidden until this date
     process: Process = Field(default_factory=default_process)
     documents: list[GeneratedDocument] = []
+    info: CompanyInfo = Field(default_factory=CompanyInfo)  # about the company (see CompanyInfo)
     created_at: str = Field(default_factory=today)
 
     @model_validator(mode="before")

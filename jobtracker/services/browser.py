@@ -3,6 +3,7 @@
 - lookup: is this page a job or a company you already track? (the icon's badge and the panel's header)
 - match: how much of the job your master CV covers, before any CV is made
 - facts: company, position and details of a job page, for creating the application
+- company_facts: what a company's own page says about it (product, size, funding, values…), for its application
 
 Pages are read in the user's own browser (their logins, LinkedIn included); only the text comes here.
 """
@@ -13,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel, Field
 
-from ..models import WORK_MODELS, Company
+from ..models import WORK_MODELS, Company, CompanyInfo
 from . import companies, cv_score, jd_match, jobs, llm
 
 _JOB_IDS = (  # (host, where the job id is): the same job under different links
@@ -152,3 +153,49 @@ def facts(text: str, url: str = "", title: str = "", company: str = "", position
     if found.website and board_name(found.website):
         found.website = ""
     return found.model_dump()
+
+
+# ------------------------------------------------------------- company facts
+
+ABOUT = """You read a page of a company's own website (home, about, product, blog, careers…). Return what it says about
+the company, briefly and as written: what they do, products, customers, size, funding, founding year, headquarters,
+values, technologies they use, and dated recent news. Never guess: leave a field empty when the page doesn't say it.
+Short items (a few words each), at most 6 per list."""
+
+
+class _About(BaseModel):
+    summary: str = Field("", description="What the company does, one or two sentences")
+    products: list[str] = Field(default_factory=list)
+    customers: str = Field("", description="Who they sell to")
+    size: str = Field("", description="Number of employees, as written")
+    funding: str = Field("", description="Funding stage / last round, as written")
+    founded: str = ""
+    headquarters: str = ""
+    values: list[str] = Field(default_factory=list)
+    tech: list[str] = Field(default_factory=list, description="Technologies they say they use")
+    news: list[str] = Field(default_factory=list, description="Recent news or milestones, with their date if given")
+
+
+def company_facts(text: str, url: str, company: str) -> dict:
+    """What this page says about the application's company, next to what Ezri already knows. Nothing is saved."""
+    c = companies.resolve(company)
+    found = llm.structured(ABOUT, f"COMPANY: {c.name}\nPAGE: {url}\n\n{text[:15000]}", _About)
+    return {"company": {"id": c.id, "name": c.name}, "current": c.info.model_dump(),
+            "found": found.model_dump(), "source": url}
+
+
+def merge_info(current: CompanyInfo, given: dict, source: str = "") -> CompanyInfo:
+    """Text fields given replace the old ones; list items are added (newest first, no duplicates)."""
+    data = current.model_dump()
+    for key, value in given.items():
+        if key in ("sources", "updated_at") or key not in data or value in ("", [], None):
+            continue
+        if isinstance(data[key], list):
+            items = [v.strip() for v in value if isinstance(v, str) and v.strip()]
+            data[key] = list(dict.fromkeys([*items, *data[key]]))[:12]
+        else:
+            data[key] = str(value).strip()
+    if source:
+        data["sources"] = list(dict.fromkeys([source, *data["sources"]]))[:10]
+    data["updated_at"] = companies.today()
+    return CompanyInfo(**data)

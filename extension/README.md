@@ -6,6 +6,13 @@ A side panel on the page you are on:
   applied yet) or on a page of a company you applied to. The panel shows its status, next step, latest CV.
 - **Match score:** how much of the job your master CV covers, before any CV is made: what is covered, what your CV
   says with other words (an ATS may miss it: a variant of a bullet fixes it), and the gaps.
+- **Improve your CV for this job** (under the match score): tick the requirements that are true for you (the ones
+  your CV says with other words are ticked already, tick a gap if you do have it). Ezri finds the achievement where
+  each fits and rewords it around the job's word; pick the wording you like, it's saved to your master CV. What no
+  achievement says yet: *Tell the assistant what you did* opens Ezri's assistant with the message ready.
+- **Update <company> info from this page:** on a company you track (its website, an article, its job page), Ezri
+  reads what the page says (what they do, products, customers, size, funding, values, tech, news); tick what to
+  save. It shows on the application page (*About the company*) and interview prep uses it.
 - **Add & make my CV:** creates the application from the page (company, position, location, work model, salary,
   main qualities, the job description and its link), matches it and builds your one-page CV, like the assistant.
   Then **Download CV**: ready to apply. If Ezri suggests a summary written for the job, *Use it & remake the CV*.
@@ -39,5 +46,6 @@ asked the first time. Nothing else.
 Plain JavaScript, no build step: `panel.html/js/css` (the side panel), `page.js` (reads the page: the job data
 embedded for search engines, else its text; same reading as the app's "Send to Ezri" bookmark),
 `background.js` (the mark on the icon), `api.js` (calls `POST /api/actions/<name>` on your server).
-Server side: the `browser.lookup`, `browser.match` and `browser.add_job` actions
-(`jobtracker/services/browser.py`), which the assistant and MCP clients don't see.
+Server side: the `browser.lookup`, `browser.match`, `browser.add_job` and `browser.company_facts` actions
+(`jobtracker/services/browser.py`), which the assistant and MCP clients don't see; then the app's own
+`cv.keywords.place`, `cv.variant.add` and `company.set_info`.

@@ -108,6 +108,8 @@ def _context(company) -> str:
     lines = [f"Company: {c.name}", f"Position: {c.position or 'unknown'}", f"Website: {c.website or 'unknown'}",
              f"Job posting: {c.job_url or 'unknown'}", f"Location: {c.location or 'unknown'}",
              f"Seniority: {c.seniority or 'unknown'}", f"Stage reached: {c.process.stage()}"]
+    if not c.info.is_empty():
+        lines.append(f"\nWhat the candidate learned about {c.name} (from its website):\n{c.info.as_text()}")
     if c.notes.strip():
         lines.append(f"\nCandidate's notes on this application (interviews so far, people met…):\n{c.notes.strip()}")
     if c.job_description.strip():

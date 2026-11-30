@@ -21,6 +21,7 @@ from .models import (
     Bullet,
     BulletParts,
     Company,
+    CompanyInfo,
     Contact,
     Education,
     Experience,
@@ -82,8 +83,9 @@ def partial(model: type[BaseModel], exclude: set[str] = frozenset()) -> type[Bas
 CompanyPatch = partial(Company, exclude={"id", "status", "process", "documents", "created_at", "cv_summary", "cv_title",
                                          "cv_headline", "cv_include",
                                          "job_description_file", "job_description_saved_at", "logo_file", "logo_source",
-                                         "logo_checked_at", "referral_asked_at", "referees_tried", "news_log"})
+                                         "logo_checked_at", "referral_asked_at", "referees_tried", "news_log", "info"})
 StepPatch = partial(Node, exclude={"id"})
+CompanyInfoPatch = partial(CompanyInfo, exclude={"sources", "updated_at"})
 ProfilePatch = partial(Profile)
 ExperiencePatch = partial(Experience, exclude={"id", "bullets"})
 ProjectPatch = partial(Project, exclude={"id", "bullets"})
@@ -168,6 +170,16 @@ def company_find_logo(company: str):
 def company_remove_logo(company: str):
     """Remove the company's logo: its initials are shown instead."""
     return logos.remove(company)
+
+
+@action("company.set_info")
+def company_set_info(company: str, info: CompanyInfoPatch, source: str = ""):
+    """Save what the user learned about the company (from its website, an article, an interview): `info` fields
+    summary, products, customers, size, funding, founded, headquarters, values, tech, news. Text fields replace
+    the old ones; list items are added. `source`: the page it comes from. Used by interview prep."""
+    c = companies.resolve(company)
+    info = browser.merge_info(c.info, _patch(info), source)
+    return companies.update_company(c.id, fetch_logo=False, info=info).view()
 
 
 @action("company.log_update")
@@ -1411,6 +1423,14 @@ def browser_match(text: str, url: str = "", use_ai: bool = True):
     """The page's job against the master CV, before any CV: `best` (% of the requirements your CV says, required
     ones weigh double), `covered`, `reword` (said with other words: a variant fixes it), `gaps`, `keywords`."""
     return browser.match(text, url, use_ai)
+
+
+@action("browser.company_facts")
+def browser_company_facts(text: str, url: str, company: str):
+    """What a page of the company's own website says about it (what they do, products, customers, size, funding,
+    values, tech, news), next to what the application already has (`current`). Nothing is saved: the user picks,
+    then company.set_info."""
+    return browser.company_facts(text, url, company)
 
 
 @action("browser.add_job")

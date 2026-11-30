@@ -1,5 +1,6 @@
-// Ezri's side panel: on the page you are on, see if you track it, measure your match, create the application
-// with its tailored CV and download it. Everything runs on your own Ezri server (see api.js).
+// Ezri's side panel: on the page you are on, see if you track it, measure your match (and fix what your CV says
+// with other words), create the application with its tailored CV and download it, or save what a company's own
+// site says about it. Everything runs on your own Ezri server (see api.js).
 import { appUrl, call, fileUrl, normalize, originPattern, server } from "./api.js";
 import { readPage } from "./page.js";
 
@@ -9,7 +10,10 @@ let page = null;         // what readPage() returned
 let tracked = null;      // browser.lookup result
 let matchResult = null;  // browser.match result
 let added = null;        // browser.add_job result
-let busy = "";           // "read" | "match" | "add"
+let improve = null;      // fixing the CV for this job: {selected: Set, placement, chosen: {bullet_id: draft index}, saved}
+let about = null;        // browser.company_facts result + {picked: Set of fields}
+let showJob = false;     // a tracked company's page: the "add a job" card only on demand
+let busy = "";           // "read" | "match" | "add" | "place" | "save" | "about" | "saveAbout" | "summary"
 let error = "";
 let refreshing = 0;
 
@@ -109,7 +113,10 @@ function trackedCard(app) {
     app.next && h("p", { class: "small next" }, `📅 ${app.next.date ? app.next.date.slice(0, 10) : ""}${app.next.time ? ` ${app.next.time}` : ""} · ${app.next.name}`),
     h("div", { class: "row wrap" },
       app.cv_pdf && h("button", { class: "primary", onclick: () => download(app.cv_pdf) }, "⬇ Download CV"),
-      h("button", { onclick: () => openInApp(`/company/${app.id}`) }, "Open in Ezri")));
+      h("button", { onclick: () => openInApp(`/company/${app.id}`) }, "Open in Ezri")),
+    h("button", { class: "ghost small", disabled: Boolean(busy), onclick: () => updateCompany(app),
+      title: "Save what this page says about the company (what they do, size, funding, values…): interview prep uses it" },
+      busy === "about" ? [h("span", { class: "spin" }), "Reading what it says…"] : `↻ Update ${app.name} info from this page`));
 }
 
 function jobCard() {
@@ -134,6 +141,7 @@ function jobCard() {
     busy = "match"; error = ""; draw();
     try {
       matchResult = await call("browser.match", { text: page.text, url: page.url });
+      improve = startImprove(matchResult);
     } catch (e) {
       error = e.message;
     }
@@ -169,7 +177,150 @@ function matchCard() {
       h("div", { class: "chips" }, m.reword.map((r) => chip("reword", r, `Your CV says: ${r.cv_terms.join(", ")}`)))],
     m.gaps.length > 0 && [h("h3", {}, `Not in your CV · ${m.gaps.length}`),
       h("div", { class: "chips" }, m.gaps.map((r) => chip("gap", r)))],
-    !m.ai_used && h("p", { class: "small muted" }, "Matched without AI (exact words and synonyms only)."));
+    !m.ai_used && h("p", { class: "small muted" }, "Matched without AI (exact words and synonyms only)."),
+    improveSection());
+}
+
+// ------------------------------------------------------- improve the CV
+// The job's words your CV says differently (or doesn't say): pick the ones that are true for you, Ezri finds the
+// achievement where each fits and rewords it around the job's word; you choose, it saves them as wordings.
+const startImprove = (m, saved = 0) => ({ selected: new Set(m.reword.map((r) => r.requirement)), placement: null, chosen: {}, saved });
+
+function improveSection() {
+  const m = matchResult;
+  const items = [...m.reword.map((r) => ({ ...r, kind: "reword" })), ...m.gaps.map((r) => ({ ...r, kind: "gap" }))];
+  if (!improve || (!items.length && !improve.saved)) return null;
+  const toggle = (r) => () => {
+    improve.selected.has(r.requirement) ? improve.selected.delete(r.requirement) : improve.selected.add(r.requirement);
+    improve.placement = null;
+    draw();
+  };
+  return h("div", { class: "improve" },
+    h("h3", {}, "Improve your CV for this job"),
+    improve.saved > 0 && h("p", { class: "small ok" }, `✓ ${improve.saved} wording${improve.saved > 1 ? "s" : ""} saved: `
+      + `your next CV for this job uses ${improve.saved > 1 ? "them" : "it"} (Make a new CV).`),
+    items.length > 0 && [
+      h("p", { class: "small muted" }, "Tick what is true for you (orange: you have it, with other words; red: tap if you do have it). "
+        + "Ezri finds where it fits in your achievements and rewords them. Nothing is saved until you choose."),
+      h("div", { class: "chips" }, items.map((r) => {
+        const on = improve.selected.has(r.requirement);
+        return h("button", { class: `chip pick ${r.kind}${on ? " on" : ""}`, onclick: toggle(r),
+          title: r.kind === "gap" ? "Tap if you do have it" : `Your CV says: ${r.cv_terms.join(", ")}` }, on ? "✓ " : "", r.requirement);
+      })),
+      improve.placement ? placementView() : h("button", { class: "wide", disabled: Boolean(busy) || !improve.selected.size, onclick: findPlaces },
+        busy === "place" ? [h("span", { class: "spin" }), "Finding where to say them…"] : `Find where to say ${improve.selected.size || "them"} in my CV`)]);
+}
+
+function placementView() {
+  const p = improve.placement;
+  return [
+    p.placements.map((pl) => h("div", { class: "placement" },
+      h("div", { class: "small" }, h("b", {}, pl.owner || "Achievement"), ` · ${pl.keywords.join(", ")}`),
+      h("div", { class: "small muted", dir: "auto" }, `Now: ${pl.original}`),
+      pl.drafts.map((d, i) => h("label", { class: "draft" },
+        h("input", { type: "radio", name: `pl-${pl.bullet_id}`, checked: improve.chosen[pl.bullet_id] === i, onchange: () => { improve.chosen[pl.bullet_id] = i; } }),
+        h("span", { dir: "auto" }, `${d.lead ? `${d.lead} ` : ""}${d.text}`))),
+      h("label", { class: "draft muted" },
+        h("input", { type: "radio", name: `pl-${pl.bullet_id}`, checked: improve.chosen[pl.bullet_id] === -1, onchange: () => { improve.chosen[pl.bullet_id] = -1; } }),
+        h("span", {}, "Keep it as it is")))),
+    p.no_slot.length > 0 && h("div", { class: "placement" },
+      h("p", { class: "small" }, h("b", {}, "None of your achievements says these yet: "), p.no_slot.map((n) => n.keyword).join(", ")),
+      h("button", { onclick: () => tellAssistant(p.no_slot.map((n) => n.keyword)) }, "Tell the assistant what you did ↗")),
+    p.placements.length > 0 && h("button", { class: "primary wide", disabled: Boolean(busy), onclick: saveWordings },
+      busy === "save" ? [h("span", { class: "spin" }), "Saving…"] : "Save the chosen wordings"),
+  ];
+}
+
+async function findPlaces() {
+  busy = "place"; draw();
+  try {
+    improve.placement = await call("cv.keywords.place", { keywords: [...improve.selected] });
+    improve.chosen = Object.fromEntries(improve.placement.placements.map((pl) => [pl.bullet_id, pl.drafts.length ? 0 : -1]));
+  } catch (e) {
+    toast(e.message, true);
+  }
+  busy = ""; draw();
+}
+
+async function saveWordings() {
+  busy = "save"; draw();
+  let saved = 0;
+  try {
+    for (const pl of improve.placement.placements) {
+      const d = pl.drafts[improve.chosen[pl.bullet_id]];
+      if (!d) continue;
+      await call("cv.variant.add", { bullet_id: pl.bullet_id, text: d.text, lead: d.lead });
+      saved += 1;
+    }
+    matchResult = await call("browser.match", { text: page.text, url: page.url });
+    improve = startImprove(matchResult, improve.saved + saved);
+    toast(saved ? `${saved} wording${saved > 1 ? "s" : ""} saved to your master CV` : "Nothing chosen");
+  } catch (e) {
+    toast(e.message, true);
+  }
+  busy = ""; draw();
+}
+
+function tellAssistant(keywords) {  // opens Ezri's assistant with the message ready (from outside, it's never sent by itself)
+  const app = tracked?.job?.[0];
+  const job = app ? `the ${app.position || "job"} at ${app.name}` : `this job (${page.url})`;
+  openInApp(`/chat?q=${encodeURIComponent(`For ${job}, my CV doesn't say: ${keywords.join(", ")}. Here is what I did: `)}`);
+}
+
+// ------------------------------------------------------ about the company
+const FIELDS = { summary: "What they do", products: "Products", customers: "Customers", size: "Size", funding: "Funding",
+  founded: "Founded", headquarters: "Headquarters", values: "Values", tech: "Tech", news: "Recent news" };
+const has = (v) => (Array.isArray(v) ? v.length > 0 : Boolean(v && String(v).trim()));
+const isNew = (found, current) => (Array.isArray(found)
+  ? found.some((x) => !(current || []).map((c) => c.toLowerCase()).includes(x.toLowerCase()))
+  : has(found) && found.trim() !== (current || "").trim());
+
+async function updateCompany(app) {
+  if (!page) {  // read it first (asks for the site the first time: still inside your click)
+    await readThisPage(true);
+    if (!page) return;
+  }
+  busy = "about"; draw();
+  try {
+    const r = await call("browser.company_facts", { text: page.text, url: page.url, company: app.id });
+    about = { ...r, picked: new Set(Object.keys(FIELDS).filter((k) => isNew(r.found[k], r.current[k]))) };
+  } catch (e) {
+    toast(e.message, true);
+  }
+  busy = ""; draw();
+}
+
+function aboutCard() {
+  const rows = Object.entries(FIELDS).filter(([k]) => has(about.found[k]));
+  const save = async () => {
+    busy = "saveAbout"; draw();
+    try {
+      const info = Object.fromEntries([...about.picked].filter((k) => has(about.found[k])).map((k) => [k, about.found[k]]));
+      await call("company.set_info", { company: about.company.id, info, source: about.source });
+      toast(`Saved to ${about.company.name}`);
+      about = null;
+    } catch (e) {
+      toast(e.message, true);
+    }
+    busy = ""; draw();
+  };
+  return h("section", { class: "card about" },
+    h("h2", {}, `About ${about.company.name}`),
+    h("p", { class: "small muted" }, `What ${hostOf(about.source)} says. Tick what to save: interview prep uses it.`),
+    rows.length ? rows.map(([k, label]) => {
+      const v = about.found[k];
+      const now = about.current[k];
+      return h("label", { class: "fact" },
+        h("input", { type: "checkbox", checked: about.picked.has(k), onchange: (e) => { e.target.checked ? about.picked.add(k) : about.picked.delete(k); } }),
+        h("div", {},
+          h("div", { class: "small muted" }, label, !isNew(v, now) ? " · already saved" : ""),
+          h("div", { dir: "auto" }, Array.isArray(v) ? v.join(" · ") : v),
+          !Array.isArray(v) && has(now) && isNew(v, now) && h("div", { class: "small muted", dir: "auto" }, `Now: ${now}`)));
+    }) : h("p", { class: "small muted" }, "This page says little about the company: try its home or About page."),
+    h("div", { class: "row" },
+      rows.length > 0 && h("button", { class: "primary", disabled: Boolean(busy), onclick: save },
+        busy === "saveAbout" ? [h("span", { class: "spin" }), "Saving…"] : "Save to Ezri"),
+      h("button", { onclick: () => { about = null; draw(); } }, "Close")));
 }
 
 function addedCard() {
@@ -216,8 +367,11 @@ function draw() {
   root.replaceChildren(...[
     siteLine(),
     apps.map(trackedCard),
+    about && aboutCard(),
     added && addedCard(),
-    page ? jobCard() : h("section", { class: "card" },
+    page && tracked?.company?.length && !tracked.job.length && !page.jobPosting && !showJob && !added
+      ? h("div", { class: "foot" }, h("button", { class: "ghost small", onclick: () => { showJob = true; draw(); } }, "Is this a job posting? Add it"))
+      : page ? jobCard() : h("section", { class: "card" },
       h("p", { class: "muted" }, "Ezri reads this page only when you ask (once per site, Chrome asks you to allow it)."),
       error && h("p", { class: "err small" }, error),
       h("button", { class: "primary wide", onclick: () => readThisPage(true), disabled: busy === "read" },
@@ -254,7 +408,7 @@ async function refresh() {
   if (run !== refreshing) return;
   const sameUrl = tab && active && tab.url === active.url;
   tab = active || null;
-  if (!sameUrl) { page = null; tracked = null; matchResult = null; added = null; error = ""; }
+  if (!sameUrl) { page = null; tracked = null; matchResult = null; added = null; improve = null; about = null; showJob = false; error = ""; }
   draw();
   if (!tab || !/^https?:/.test(tab.url || "")) return;
   tracked = await call("browser.lookup", { url: tab.url }).catch((e) => { error = e.message; return null; });

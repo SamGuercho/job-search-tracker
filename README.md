@@ -122,6 +122,8 @@ steps, so moving to *In process* asks which step happened, and moving back asks 
   contact, referee, qualities, notes, keywords, job description.
 - **Job description** — saved as `Job_Description.md` in the company's folder, so you keep it when the posting
   disappears. Updated when you change it; older copies go to `archive/`.
+- **About the company** — what you saved from its website with the browser extension (what they do, size,
+  funding, values, news); interview prep uses it.
 - **Generated CVs**, map, follow-up log.
 
 ### CV builder (a CV for one job)
@@ -217,7 +219,8 @@ sites that refuse robots or need a login (LinkedIn) are sent from your own brows
 - **Android:** select the job's text (or share its link) → *Share* → *Ezri*; **iPhone:** paste the text in the
   assistant.
 - **Chrome / Edge extension** (`extension/`): a side panel on any job page shows whether you track it, your match
-  score, and *Add & make my CV* then *Download CV*. See [extension/README.md](extension/README.md).
+  score (and fixes for what your CV says with other words), *Add & make my CV* then *Download CV*, and on a
+  company's site *Update its info*. See [extension/README.md](extension/README.md).
 The bookmark and *Share → Ezri* open *Add this job?*: whether you already track it, your **match score**, then **Add & make my CV**
 and **Send** the CV (the phone's share sheet) or open it. A link alone is read there once you tap *Read the job*.
 Nothing happens until you tap. A link to the assistant coming from

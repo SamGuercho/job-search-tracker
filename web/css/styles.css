@@ -752,3 +752,8 @@ button.chip.pick.on { background: var(--accent); color: var(--on-accent); border
 @media (max-width: 760px) { .gap-bar { position: fixed; left: 0; right: 0; bottom: calc(57px + env(safe-area-inset-bottom)); margin: 0; border-radius: 0; padding: 10px 16px; } .gap-bar button { flex: 1; justify-content: center; padding: 10px; } }
 .gap-bar[hidden], .whr-tip[hidden] { display: none; }
 .placement { border-left: 3px solid var(--accent); padding-left: 10px; }
+/* Application page: about the company (saved from its website) */
+.about-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0 0 10px; font-size: 13px; }
+.about-list dt { color: var(--muted); font-weight: 500; }
+.about-list dd { margin: 0; }
+.about-list ul { margin: 0; padding-left: 1.1em; }

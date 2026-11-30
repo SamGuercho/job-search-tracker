@@ -83,5 +83,45 @@ class MatchAndAddTests(unittest.TestCase):
             registry.run("browser.add_job", {"text": JOB, "url": "https://example.org/jobs/1", "generate_cv": False})
 
 
+
+class CompanyInfoTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        self.c = companies.create_company(name="Nimbus", position="Data Analyst", website="https://nimbus.example")
+
+    def test_facts_from_a_page_then_saved_and_merged(self):
+        found = browser._About(summary="Forecasting for retailers", products=["Nimbus Plan"], size="~200 people",
+                               values=["Ownership"], news=["2026-10: Series B"])
+        original, available = browser.llm.structured, browser.llm.available
+        browser.llm.structured = lambda *a, **k: found
+        try:
+            r = registry.run("browser.company_facts", {"text": "About Nimbus…", "url": "https://nimbus.example/about",
+                                                       "company": self.c.id})
+        finally:
+            browser.llm.structured, browser.llm.available = original, available
+        self.assertEqual((r["company"]["name"], r["found"]["size"], r["current"]["size"]), ("Nimbus", "~200 people", ""))
+        self.assertEqual(companies.get_company(self.c.id).info.summary, "")  # nothing saved yet
+        registry.run("company.set_info", {"company": self.c.id, "info": {"summary": r["found"]["summary"],
+                     "products": r["found"]["products"]}, "source": r["source"]})
+        registry.run("company.set_info", {"company": "Nimbus", "info": {"products": ["Nimbus Sense", "Nimbus Plan"],
+                     "size": "~250 people"}, "source": "https://nimbus.example/"})
+        info = companies.get_company(self.c.id).info
+        self.assertEqual(info.products, ["Nimbus Sense", "Nimbus Plan"])  # added, newest first, no duplicate
+        self.assertEqual((info.summary, info.size), ("Forecasting for retailers", "~250 people"))
+        self.assertEqual(info.sources, ["https://nimbus.example/", "https://nimbus.example/about"])
+        self.assertIsNotNone(info.updated_at)
+
+    def test_prep_reads_it_and_update_cannot_overwrite_it(self):
+        from pydantic import ValidationError
+
+        from jobtracker.services import prep
+        registry.run("company.set_info", {"company": self.c.id, "info": {"summary": "Forecasting for retailers",
+                                                                            "values": ["Ownership"]}})
+        context = prep._context(companies.get_company(self.c.id))
+        self.assertIn("What they do: Forecasting for retailers", context)
+        self.assertIn("Values: Ownership", context)
+        with self.assertRaises(ValidationError):  # only company.set_info changes it (merge, sources)
+            registry.run("company.update", {"id": self.c.id, "fields": {"info": {"summary": "x"}}})
+
 if __name__ == "__main__":
     unittest.main()
