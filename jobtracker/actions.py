@@ -1433,6 +1433,21 @@ def browser_company_facts(text: str, url: str, company: str):
     return browser.company_facts(text, url, company)
 
 
+@action("browser.answers")
+def browser_answers(company: str, questions: list[str]):
+    """Draft answers to an application form's own questions (e.g. "Why do you want to work here?", "Notice
+    period?") from the CV, profile, stories, job and what was saved about the company. Each: `answer`, or empty
+    with `needs_you` (what only the user can say). Nothing is sent: the extension fills the form for review."""
+    return browser.answers(company, questions)
+
+
+@action("browser.applied")
+def browser_applied(url: str, company: str = ""):
+    """A "thank you for applying" page was shown: mark that application Applied (this job's page, else `company`)
+    if it wasn't yet. Returns the application, whether it `changed`, and its `previous` status (to undo)."""
+    return browser.applied(url, company)
+
+
 @action("browser.add_job")
 def browser_add_job(text: str, url: str, title: str = "", company: str = "", position: str = "",
                     generate_cv: bool = True):

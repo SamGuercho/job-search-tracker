@@ -20,7 +20,12 @@ export function readPage() {
   const name = (x) => (x && typeof x === "object" ? x.name : x) || "";
   const pick = (sel) => document.querySelector(sel)?.innerText?.trim() || "";
   const linkedin = /(^|\.)linkedin\.com$/.test(location.hostname);
+  const inputs = [...document.querySelectorAll("input:not([type=hidden]):not([type=submit]):not([type=button]), textarea")];
+  const frames = [...document.querySelectorAll("iframe[src]")].map((f) => f.src);
   return {
+    // an application form here (or in a job site's frame): Ezri offers to fill it
+    form: (inputs.length >= 3 && inputs.some((i) => i.type === "file" || i.type === "email"))
+      || frames.some((src) => /greenhouse\.io\/embed\/job_app|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com/.test(src)),
     url: location.href,
     title: document.title,
     text: text.slice(0, 15000),

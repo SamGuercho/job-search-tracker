@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Ezri",
   "short_name": "Ezri",
-  "version": "0.2.0",
-  "description": "Your job search coach on the page you're on: match score, CV fixes, the application and a tailored CV in one click.",
+  "version": "0.3.0",
+  "description": "Your job search coach on the page you're on: match score, CV fixes, the application, a tailored CV and the form filled.",
   "minimum_chrome_version": "116",
   "icons": {
     "16": "icons/icon-16.png",

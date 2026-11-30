@@ -123,5 +123,50 @@ class CompanyInfoTests(unittest.TestCase):
         with self.assertRaises(ValidationError):  # only company.set_info changes it (merge, sources)
             registry.run("company.update", {"id": self.c.id, "fields": {"info": {"summary": "x"}}})
 
+
+class ApplicationFormTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        self.c = companies.create_company(name="Nimbus", position="Data Analyst",
+                                          job_url="https://jobs.lever.co/nimbus/1f2e3d", job_description=JOB)
+
+    def test_apply_and_thank_you_pages_are_the_job(self):
+        for url in ("https://jobs.lever.co/nimbus/1f2e3d/apply", "https://jobs.lever.co/nimbus/1f2e3d/thanks/"):
+            self.assertEqual(registry.run("browser.lookup", {"url": url})["job"][0]["id"], self.c.id)
+        self.assertEqual(browser.job_key("https://x.example/jobs/42/application/confirmation"), "x.example/jobs/42")
+
+    def test_thank_you_page_marks_applied_once(self):
+        r = registry.run("browser.applied", {"url": "https://jobs.lever.co/nimbus/1f2e3d/thanks"})
+        self.assertEqual((r["changed"], r["previous"], r["application"]["status"]), (True, "Not applied", "Applied"))
+        r = registry.run("browser.applied", {"url": "https://jobs.lever.co/nimbus/1f2e3d/thanks"})
+        self.assertEqual((r["changed"], r["previous"]), (False, "Applied"))  # already applied: nothing changes
+        registry.run("process.move", {"company": self.c.id, "status": "Not applied"})  # the panel's Undo
+        self.assertEqual(companies.get_company(self.c.id).status, "Not applied")
+
+    def test_thank_you_page_elsewhere_uses_the_tab_s_job(self):
+        r = registry.run("browser.applied", {"url": "https://careers.example/thank-you", "company": self.c.id})
+        self.assertEqual(r["application"]["name"], "Nimbus")
+        self.assertIsNone(registry.run("browser.applied", {"url": "https://careers.example/thank-you"})["application"])
+
+    def test_answers_to_the_form_s_questions(self):
+        seen = {}
+
+        def fake(instructions, text, schema):
+            seen["text"] = text
+            return schema(answers=[
+                {"question": "Why do you want to work at Nimbus?", "answer": "Your forecasting product…"},
+                {"question": "Do you need a visa?", "answer": "", "needs_you": "Your visa status"}])
+        original = browser.llm.structured
+        browser.llm.structured = fake
+        try:
+            r = registry.run("browser.answers", {"company": self.c.id, "questions": [
+                "Why do you want to work at Nimbus?", "Do you need a visa?", " "]})
+        finally:
+            browser.llm.structured = original
+        self.assertEqual([a["answer"] != "" for a in r], [True, False])
+        self.assertEqual(r[1]["needs_you"], "Your visa status")
+        self.assertIn("Snowflake", seen["text"])  # the job description is in the context
+        self.assertIn("CANDIDATE CV", seen["text"])
+
 if __name__ == "__main__":
     unittest.main()

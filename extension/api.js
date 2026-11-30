@@ -42,3 +42,13 @@ export async function fileUrl(path) {
 export async function appUrl(hash = "") {
   return `${await server()}/${hash ? `#${hash}` : ""}`;
 }
+
+// Job application sites where "Mark applications as sent" watches for the "thank you for applying" page
+// (asked once when you turn it on; any site where you fill a form with Ezri is added).
+export const JOB_SITES = [
+  "https://*.greenhouse.io/*", "https://jobs.lever.co/*", "https://jobs.eu.lever.co/*", "https://jobs.ashbyhq.com/*",
+  "https://*.myworkdayjobs.com/*", "https://*.smartrecruiters.com/*", "https://*.workable.com/*",
+  "https://*.teamtailor.com/*", "https://*.recruitee.com/*", "https://*.bamboohr.com/*", "https://*.personio.de/*",
+  "https://*.personio.com/*", "https://*.breezy.hr/*", "https://*.jobvite.com/*", "https://*.welcomekit.co/*",
+  "https://www.welcometothejungle.com/*", "https://www.linkedin.com/*",
+];

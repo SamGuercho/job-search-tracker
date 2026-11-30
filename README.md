@@ -219,8 +219,9 @@ sites that refuse robots or need a login (LinkedIn) are sent from your own brows
 - **Android:** select the job's text (or share its link) → *Share* → *Ezri*; **iPhone:** paste the text in the
   assistant.
 - **Chrome / Edge extension** (`extension/`): a side panel on any job page shows whether you track it, your match
-  score (and fixes for what your CV says with other words), *Add & make my CV* then *Download CV*, and on a
-  company's site *Update its info*. See [extension/README.md](extension/README.md).
+  score (and fixes for what your CV says with other words), *Add & make my CV* then *Download CV*, *Fill this form*
+  (never submitted), applications marked Applied when sent, and on a company's site *Update its info*. See
+  [extension/README.md](extension/README.md).
 The bookmark and *Share → Ezri* open *Add this job?*: whether you already track it, your **match score**, then **Add & make my CV**
 and **Send** the CV (the phone's share sheet) or open it. A link alone is read there once you tap *Read the job*.
 Nothing happens until you tap. A link to the assistant coming from

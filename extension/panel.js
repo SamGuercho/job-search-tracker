@@ -1,7 +1,9 @@
 // Ezri's side panel: on the page you are on, see if you track it, measure your match (and fix what your CV says
-// with other words), create the application with its tailored CV and download it, or save what a company's own
-// site says about it. Everything runs on your own Ezri server (see api.js).
-import { appUrl, call, fileUrl, normalize, originPattern, server } from "./api.js";
+// with other words), create the application with its tailored CV and download it, fill the application form,
+// mark it Applied when it's sent, or save what a company's own site says about it. Everything runs on your own
+// Ezri server (see api.js).
+import { appUrl, call, fileUrl, JOB_SITES, normalize, originPattern, server } from "./api.js";
+import { fillForm, scanForm } from "./form.js";
 import { readPage } from "./page.js";
 
 const root = document.getElementById("root");
@@ -13,6 +15,10 @@ let added = null;        // browser.add_job result
 let improve = null;      // fixing the CV for this job: {selected: Set, placement, chosen: {bullet_id: draft index}, saved}
 let about = null;        // browser.company_facts result + {picked: Set of fields}
 let showJob = false;     // a tracked company's page: the "add a job" card only on demand
+let fillError = "";
+let fill = null;         // the form filled on this page: {filled: [labels], drafted: [{label, needs_you}], left: [labels]}
+let appliedEvent = null; // this tab's "thank you for applying" page: browser.applied result (+ undone)
+let watchOn = false;     // "Mark applications as sent" is on
 let busy = "";           // "read" | "match" | "add" | "place" | "save" | "about" | "saveAbout" | "summary"
 let error = "";
 let refreshing = 0;
@@ -359,6 +365,153 @@ async function useSummary(proposal) {
   busy = ""; draw();
 }
 
+// ------------------------------------------------------- fill the form
+const PROFILE_KEYS = { first_name: "first_name", last_name: "last_name", name: "name", email: "email", phone: "phone",
+  linkedin: "linkedin", github: "github", website: "website", location: "location" };
+
+function currentApplication() {  // the application this form is for: this job, or the one just added
+  if (added) return { id: added.company.id, name: added.company.name, cv_pdf: added.cv?.pdf || null };
+  return tracked?.job?.[0] || null;
+}
+
+async function toBase64(url) {
+  const res = await fetch(url, { credentials: "include" });
+  if (!res.ok) throw new Error("The CV couldn't be downloaded from Ezri");
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+async function fillThisForm() {
+  const origin = originOf(tab.url);
+  const ok = await chrome.permissions.request({ origins: [originPattern(origin)] }).catch(() => false);  // inside the click
+  if (!ok) return toast("Ezri needs your permission for this site", true);
+  busy = "fill"; fillError = ""; draw();
+  try {
+    const frames = (await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: scanForm }))
+      .filter((r) => Array.isArray(r.result) && r.result.length);
+    const fields = frames.flatMap((r) => r.result.map((x) => ({ ...x, frameId: r.frameId })));
+    if (!fields.length) throw new Error("No form found on this page (if it's in a frame from another site, open the form on its own page)");
+    const app = currentApplication();
+    const me = await call("profile.get");
+    const values = {};
+    for (const x of fields) {
+      if (PROFILE_KEYS[x.kind] && !x.filled && me[PROFILE_KEYS[x.kind]]) values[x.key] = me[PROFILE_KEYS[x.kind]];
+    }
+    const open = fields.filter((x) => ["question", "cover_letter"].includes(x.kind) && !x.filled);
+    let drafted = [];
+    if (open.length && app) {
+      const answers = await call("browser.answers", { company: app.id,
+        questions: open.map((x) => (x.kind === "cover_letter" ? `${x.label || "Cover letter"} (a short cover letter)` : x.label)) });
+      open.forEach((x, i) => {
+        const a = answers[i] || {};
+        if (a.answer) values[x.key] = a.answer;
+        drafted.push({ label: x.label, answered: Boolean(a.answer), needs_you: a.needs_you || "" });
+      });
+    }
+    const cvField = fields.find((x) => x.kind === "cv" && !x.filled);
+    let file = null;
+    if (cvField && app?.cv_pdf) {
+      file = { key: cvField.key, name: app.cv_pdf.split("/").pop(), type: "application/pdf", base64: await toBase64(await fileUrl(app.cv_pdf)) };
+    }
+    const done = new Set();
+    for (const r of frames) {
+      const mine = new Set(r.result.map((x) => x.key));
+      const [{ result }] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id, frameIds: [r.frameId] }, func: fillForm,
+        args: [Object.fromEntries(Object.entries(values).filter(([k]) => mine.has(k))), file && mine.has(file.key) ? file : null],
+      });
+      (result || []).forEach((k) => done.add(k));
+    }
+    const label = (x) => x.label || x.kind.replace("_", " ");
+    fill = {
+      app,
+      filled: fields.filter((x) => done.has(x.key) && x.kind !== "question" && x.kind !== "cover_letter")
+        .map((x) => (x.kind === "cv" ? `CV: ${file.name}` : label(x))),
+      drafted: drafted.map((d) => ({ ...d, answered: d.answered && fields.some((x) => x.label === d.label && done.has(x.key)) })),
+      left: fields.filter((x) => !done.has(x.key) && !x.filled && (x.kind === "choice" || x.required || (x.kind === "cv" && !file)))
+        .filter((x) => !drafted.some((d) => d.label === x.label)).map(label),
+      noApp: !app,
+    };
+    await watchSite(origin);
+  } catch (e) {
+    fillError = e.message;
+  }
+  busy = ""; draw();
+}
+
+function fillCard() {
+  const app = currentApplication();
+  return h("section", { class: "card" },
+    h("h2", {}, "Application form"),
+    !fill && h("p", { class: "small muted" }, app
+      ? `Ezri fills your details, attaches the CV made for ${app.name} and drafts the open questions. It never presses Submit: you review and send.`
+      : "Ezri fills your details. Add this job first (above) to attach its tailored CV and draft the open questions."),
+    fill && [
+      fill.filled.length > 0 && [h("h3", {}, `Filled · ${fill.filled.length}`), h("ul", { class: "list" }, fill.filled.map((l) => h("li", {}, `✓ ${l}`)))],
+      fill.drafted.length > 0 && [h("h3", {}, "Drafted: read them before sending"),
+        h("ul", { class: "list" }, fill.drafted.map((d) => h("li", {}, d.answered ? `✎ ${d.label}` : h("span", { class: "warn" }, `⚠ ${d.label}${d.needs_you ? `: ${d.needs_you}` : ""}`))))],
+      fill.left.length > 0 && [h("h3", {}, `Left for you · ${fill.left.length}`), h("ul", { class: "list" }, fill.left.map((l) => h("li", {}, l)))],
+      h("p", { class: "small muted" }, "Nothing was sent: check the form, then press the site's own Submit button."),
+    ],
+    fillError && h("p", { class: "err small" }, fillError),
+    h("button", { class: fill ? "wide" : "primary wide", disabled: Boolean(busy), onclick: fillThisForm },
+      busy === "fill" ? [h("span", { class: "spin" }), "Filling…"] : fill ? "Fill again" : "Fill this form"));
+}
+
+// ---------------------------------------------------- applications sent
+async function watchSite(origin) {  // a site where you filled a form: its "thank you" page is watched too
+  if (!watchOn) return;
+  const { watch = { on: true, patterns: [] } } = await chrome.storage.local.get("watch");
+  const pattern = originPattern(origin);
+  if (!watch.patterns.includes(pattern)) {
+    watch.patterns.push(pattern);
+    await chrome.storage.local.set({ watch });
+    chrome.runtime.sendMessage({ type: "sync-watch" }).catch(() => {});
+  }
+}
+
+async function toggleWatch() {
+  if (!watchOn) {
+    const ok = await chrome.permissions.request({ origins: JOB_SITES }).catch(() => false);  // inside the click
+    if (!ok) return toast("Ezri needs to see those job sites' pages to notice the “thank you” page", true);
+  }
+  watchOn = !watchOn;
+  const { watch = { patterns: [] } } = await chrome.storage.local.get("watch");
+  await chrome.storage.local.set({ watch: { on: watchOn, patterns: [...new Set([...JOB_SITES, ...(watch.patterns || [])])] } });
+  chrome.runtime.sendMessage({ type: "sync-watch" }).catch(() => {});
+  toast(watchOn ? "On: applications are marked Applied when a job site says they were sent" : "Off");
+  draw();
+}
+
+function appliedCard() {
+  const e = appliedEvent;
+  const app = e.application;
+  const undo = async () => {
+    busy = "undo"; draw();
+    try {
+      await call("process.move", { company: app.id, status: e.previous });
+      appliedEvent = { ...e, undone: true };
+      const { applied = {} } = await chrome.storage.session.get("applied");
+      applied[tab.id] = appliedEvent;
+      await chrome.storage.session.set({ applied });
+      chrome.runtime.sendMessage({ type: "remark", tabId: tab.id, url: tab.url }).catch(() => {});
+    } catch (err) {
+      toast(err.message, true);
+    }
+    busy = ""; draw();
+  };
+  return h("section", { class: "card done" },
+    h("h2", { dir: "auto" }, e.undone ? `${app.name}: back to ${e.previous}` : e.changed ? `✓ ${app.name}: marked as applied` : `${app.name}: application sent`),
+    h("p", { class: "small muted" }, e.undone ? "Undone." : e.changed
+      ? "This page says your application was sent, so Ezri marked it Applied (today). Follow-up reminders start now."
+      : `This page says your application was sent. It was already ${app.status}: nothing changed.`),
+    h("div", { class: "row wrap" },
+      e.changed && !e.undone && h("button", { disabled: Boolean(busy), onclick: undo }, "Undo"),
+      h("button", { onclick: () => openInApp(`/company/${app.id}`) }, "Open in Ezri")));
+}
+
 function draw() {
   if (!tab || !/^https?:/.test(tab.url || "")) {
     return root.replaceChildren(h("div", { class: "card empty" }, "Open a job posting or a company's website: Ezri reads it here."));
@@ -367,8 +520,10 @@ function draw() {
   root.replaceChildren(...[
     siteLine(),
     apps.map(trackedCard),
+    appliedEvent && appliedCard(),
     about && aboutCard(),
     added && addedCard(),
+    page?.form && fillCard(),
     page && tracked?.company?.length && !tracked.job.length && !page.jobPosting && !showJob && !added
       ? h("div", { class: "foot" }, h("button", { class: "ghost small", onclick: () => { showJob = true; draw(); } }, "Is this a job posting? Add it"))
       : page ? jobCard() : h("section", { class: "card" },
@@ -377,7 +532,11 @@ function draw() {
       h("button", { class: "primary wide", onclick: () => readThisPage(true), disabled: busy === "read" },
         busy === "read" ? [h("span", { class: "spin" }), "Reading…"] : "Read this page")),
     matchResult && matchCard(),
-    h("div", { class: "foot" }, h("button", { class: "ghost small", onclick: () => renderSetup() }, "Ezri address…")),
+    h("div", { class: "foot" },
+      h("label", { class: "switch", title: "When a job site shows “thank you for applying”, mark that application Applied" },
+        h("input", { type: "checkbox", checked: watchOn, onchange: (e) => { e.target.checked = watchOn; toggleWatch(); } }),
+        "Mark applications Applied when sent"),
+      h("button", { class: "ghost small", onclick: () => renderSetup() }, "Ezri address…")),
   ].flat().filter(Boolean));
 }
 
@@ -408,7 +567,9 @@ async function refresh() {
   if (run !== refreshing) return;
   const sameUrl = tab && active && tab.url === active.url;
   tab = active || null;
-  if (!sameUrl) { page = null; tracked = null; matchResult = null; added = null; improve = null; about = null; showJob = false; error = ""; }
+  if (!sameUrl) { page = null; tracked = null; matchResult = null; added = null; improve = null; about = null; showJob = false; fill = null; fillError = ""; error = ""; }
+  watchOn = Boolean((await chrome.storage.local.get("watch")).watch?.on);
+  appliedEvent = tab ? (await chrome.storage.session.get("applied")).applied?.[tab.id] || null : null;
   draw();
   if (!tab || !/^https?:/.test(tab.url || "")) return;
   tracked = await call("browser.lookup", { url: tab.url }).catch((e) => { error = e.message; return null; });
@@ -421,5 +582,6 @@ document.getElementById("open-app").addEventListener("click", async () => {
   if (await server()) openInApp(); else renderSetup();
 });
 chrome.tabs.onActivated.addListener(() => refresh());
+chrome.runtime.onMessage.addListener((message) => { if (message?.type === "applied-event" && message.tabId === tab?.id) refresh(); });
 chrome.tabs.onUpdated.addListener((id, change) => { if (id === tab?.id && (change.url || change.status === "complete")) refresh(); });
 refresh();

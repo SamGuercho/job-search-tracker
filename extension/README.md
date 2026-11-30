@@ -13,6 +13,13 @@ A side panel on the page you are on:
 - **Update <company> info from this page:** on a company you track (its website, an article, its job page), Ezri
   reads what the page says (what they do, products, customers, size, funding, values, tech, news); tick what to
   save. It shows on the application page (*About the company*) and interview prep uses it.
+- **Fill this form** (on an application form, Greenhouse, Lever, Ashby, Workable… or a company's own): your name,
+  email, phone and links, the CV made for this job attached, and drafts for the form's open questions ("Why do you
+  want to work here?", a cover letter) written from your CV, the job and what you saved about the company. What
+  only you can say (visa, references, dropdowns) is listed for you. **Ezri never submits**: you review, then press
+  the site's own button.
+- **Mark applications Applied when sent** (switch at the bottom of the panel; Chrome asks once for the job sites):
+  when a job site shows "thank you for applying", that application is marked Applied, with *Undo* in the panel.
 - **Add & make my CV:** creates the application from the page (company, position, location, work model, salary,
   main qualities, the job description and its link), matches it and builds your one-page CV, like the assistant.
   Then **Download CV**: ready to apply. If Ezri suggests a summary written for the job, *Use it & remake the CV*.
@@ -45,7 +52,10 @@ asked the first time. Nothing else.
 
 Plain JavaScript, no build step: `panel.html/js/css` (the side panel), `page.js` (reads the page: the job data
 embedded for search engines, else its text; same reading as the app's "Send to Ezri" bookmark),
-`background.js` (the mark on the icon), `api.js` (calls `POST /api/actions/<name>` on your server).
-Server side: the `browser.lookup`, `browser.match`, `browser.add_job` and `browser.company_facts` actions
+`form.js` (reads and fills application forms, never submits), `applied.js` (the "thank you" page watcher,
+only on the sites you allowed), `background.js` (the mark on the icon, applications sent), `api.js` (calls
+`POST /api/actions/<name>` on your server).
+Server side: the `browser.lookup`, `browser.match`, `browser.add_job`, `browser.company_facts`, `browser.answers` and
+`browser.applied` actions
 (`jobtracker/services/browser.py`), which the assistant and MCP clients don't see; then the app's own
 `cv.keywords.place`, `cv.variant.add` and `company.set_info`.

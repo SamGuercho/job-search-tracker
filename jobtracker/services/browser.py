@@ -4,6 +4,7 @@
 - match: how much of the job your master CV covers, before any CV is made
 - facts: company, position and details of a job page, for creating the application
 - company_facts: what a company's own page says about it (product, size, funding, values…), for its application
+- answers: drafts for an application form's own questions ("Why do you want to work here?"), from your CV
 
 Pages are read in the user's own browser (their logins, LinkedIn included); only the text comes here.
 """
@@ -40,12 +41,19 @@ def _site(h: str) -> str:
     return ".".join(parts[-3:] if len(parts) > 2 and len(parts[-2]) <= 3 else parts[-2:]) if h else ""
 
 
+# The application form and its "thank you" page live under the job's own link: /jobs/123/apply, …/thanks
+_FORM_PAGES = re.compile(r"(/(apply\w*|application|applications|thanks|thank-you|confirmation|submitted|success))+/?$",
+                         re.IGNORECASE)
+
+
 def job_key(url: str) -> str:
-    """One key per job posting, whatever the link's tracking parameters: a job board's id, else host + path."""
+    """One key per job posting, whatever the link's tracking parameters (and its apply / thank-you pages): a job
+    board's id, else host + path."""
     h = host(url)
     if not h:
         return ""
     parts = urlsplit(url)
+    parts = parts._replace(path=_FORM_PAGES.sub("", parts.path))
     for board, pattern, param in _JOB_IDS:
         if h == board or h.endswith("." + board):
             found = pattern.search(parts.path) or None
@@ -199,3 +207,64 @@ def merge_info(current: CompanyInfo, given: dict, source: str = "") -> CompanyIn
         data["sources"] = list(dict.fromkeys([source, *data["sources"]]))[:10]
     data["updated_at"] = companies.today()
     return CompanyInfo(**data)
+
+
+# ------------------------------------------------- application form questions
+
+ANSWERS = """You fill in the open questions of a job application form for the candidate, in the first person, as
+they would write them. Use only facts from their CV, profile, stories and what they saved about the company: never
+invent experience, numbers, dates, visa status or salary. Answer in the question's language, plainly and briefly
+(2 to 5 sentences unless the question asks for more; a single value for factual questions such as notice period).
+Tie answers to the job and the company when it helps ("why us": their product or values, matched to the
+candidate's experience). When the answer needs something only the candidate knows (visa, references, a
+preference you can't find), leave `answer` empty and say what in `needs_you`."""
+
+
+class _Answer(BaseModel):
+    question: str
+    answer: str = ""
+    needs_you: str = Field("", description="What only the candidate can say, when `answer` is empty")
+
+
+class _Answers(BaseModel):
+    answers: list[_Answer]
+
+
+def answers(company: str, questions: list[str]) -> list[dict]:
+    """Draft answers to an application form's own questions, for the user to review in the form."""
+    from . import master_cv, profile, stories  # (heavier modules: only for this)
+    questions = [q.strip() for q in questions if q.strip()][:15]
+    if not questions:
+        return []
+    c = companies.resolve(company)
+    me = profile.get()
+    facts = {k: me.get(k) for k in ("name", "location", "linkedin", "github", "website", "salary_expectation",
+                                    "notice_period", "available_from", "target_roles", "work_models") if me.get(k)}
+    context = "\n\n".join(part for part in (
+        f"JOB: {c.position} at {c.name}" + (f" ({c.location})" if c.location else ""),
+        f"JOB DESCRIPTION:\n{c.job_description[:8000]}" if c.job_description else "",
+        f"ABOUT THE COMPANY (saved by the candidate):\n{c.info.as_text()}" if not c.info.is_empty() else "",
+        f"CANDIDATE PROFILE: {facts}",
+        "CANDIDATE CV (JSON): " + master_cv.get_master().model_dump_json(exclude_none=True)[:15000],
+        stories.summary_for_prep(),
+        "QUESTIONS:\n" + "\n".join(f"- {q}" for q in questions),
+    ) if part)
+    out = llm.structured(ANSWERS, context, _Answers)
+    by_question = {a.question.strip().lower(): a for a in out.answers}
+    found = [by_question.get(q.lower()) or (out.answers[i] if i < len(out.answers) else _Answer(question=q))
+             for i, q in enumerate(questions)]
+    return [{"question": q, "answer": a.answer.strip(), "needs_you": a.needs_you.strip()}
+            for q, a in zip(questions, found, strict=True)]
+
+
+def applied(url: str, company: str = "") -> dict:
+    """A "thank you for applying" page: the application (this job, else `company`, the job the tab showed before)
+    is marked Applied if it wasn't yet. `previous` lets the user undo."""
+    found = lookup(url)["job"]
+    c = companies.resolve(found[0]["id"]) if found else (companies.resolve(company) if company else None)
+    if c is None:
+        return {"application": None, "changed": False}
+    previous = c.status
+    if previous == "Not applied":
+        c, _ = companies.move_to(c.id, "Applied")
+    return {"application": _summary(c, "job"), "changed": previous == "Not applied", "previous": previous}

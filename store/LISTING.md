@@ -20,7 +20,7 @@ Upload `store/dist/ezri-extension-<version>.zip`.
 **Name** (from the manifest): Ezri
 
 **Summary** (from the manifest, max 132): Your job search coach on the page you're on: match score, CV fixes, the
-application and a tailored CV in one click.
+application, a tailored CV and the form filled.
 
 **Category**: Productivity → Workflow & planning management (or Tools)
 
@@ -35,6 +35,8 @@ Ezri is your job search coach. This extension brings it to the job posting you a
 • Your match score, before you write anything: how much of the job's requirements your CV already covers, what it says with other words (an applicant tracking system may miss them), and the real gaps.
 • Fix your CV for the job: tick what you really have, Ezri rewrites the right achievement with the job's word and saves the wording you choose.
 • Learn about the company: on its website, save what it does, its size, funding and values. Your interview prep uses it.
+• Fill the application form: your details, the CV made for this job, and drafts for the open questions ("Why us?"). You review and press Submit yourself: Ezri never sends anything.
+• Applications marked as sent: when a job site says "thank you for applying", Ezri marks it Applied (if you turn it on).
 • One click to apply ready: "Add & make my CV" saves the application (company, position, location, work model, salary, the job description and its link) and builds a one-page CV tailored to the job. Then "Download CV".
 
 The extension reads a page only when you click "Read this page", on sites you allow. It talks only to your own Ezri server (Ezri runs on your computer or your own server): the developer receives none of your data.
@@ -62,8 +64,9 @@ Screenshots are 1280×800, made from the real panel on a demo server with fictio
 **Single purpose**:
 
 ```
-Helps you run your job search with your own Ezri server: on the job page you are viewing, it shows whether you
-already track it and how well your CV matches it, and creates the application with a tailored CV to download.
+Helps you apply to jobs with your own Ezri server: on the job page you are viewing, it shows whether you already
+track it and how well your CV matches it, creates the application with a tailored CV, fills the application form for
+you to review, and marks the application Applied once the job site confirms it was sent.
 ```
 
 **Permission justifications**:
@@ -73,9 +76,9 @@ already track it and how well your CV matches it, and creates the application wi
 | `sidePanel` | The extension's whole interface is a side panel next to the job page. |
 | `storage` | Keeps one setting: the address of the user's own Ezri server. |
 | `tabs` | Reads the active tab's address to show on the icon whether the user already tracks that job or company, and to know which page the panel is about. |
-| `scripting` | When the user clicks "Read this page", reads the job text of the active tab (on a site the user allowed) to measure the match and create the application. |
+| `scripting` | When the user clicks "Read this page" or "Fill this form", reads the active tab (on a site the user allowed) to measure the match, create the application, or fill the form's fields for the user to review (never submitted). If the user turns on "Mark applications Applied when sent", a small script on the job sites they allowed looks for the "thank you for applying" message. |
 | `downloads` | Saves the tailored CV (PDF) when the user clicks "Download CV". |
-| Host permissions (optional, asked at run time) | The user's own Ezri server address (asked when connecting), and each site the user chooses to read (asked the first time on that site). No site is accessed without the user's consent. |
+| Host permissions (optional, asked at run time) | The user's own Ezri server address (asked when connecting); each site the user chooses to read or whose form they ask to fill (asked the first time on that site); and, only if the user turns on "Mark applications Applied when sent", the job application sites listed in that prompt. No site is accessed without the user's consent. |
 
 **Are you using remote code?** No, I am not using remote code. (All scripts are in the package; the extension
 only exchanges JSON with the user's own server.)
@@ -83,8 +86,9 @@ only exchanges JSON with the user's own server.)
 **Data usage**, what is collected (sent to the user's own Ezri server only):
 - ☑ **Web history**: the address of the tab, to check whether it is a tracked job or company.
 - ☑ **Website content**: the text, title and address of a page, only when the user asks.
-- ☐ everything else (personally identifiable information, health, financial, authentication, personal
-  communications, location, user activity).
+- ☑ **Personally identifiable information** (from 0.3.0): the user's name, email, phone and links, read from their own
+  Ezri server and written into an application form when they click "Fill this form".
+- ☐ everything else (health, financial, authentication, personal communications, location, user activity).
 
 Certify all three: not sold or transferred to third parties (outside the approved use cases), not used for
 purposes unrelated to the single purpose, not used for creditworthiness or lending.
