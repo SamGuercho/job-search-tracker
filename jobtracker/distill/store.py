@@ -104,6 +104,12 @@ def end_run(conn, run_id: str, status: str = "done", note: str = "") -> None:
     conn.commit()
 
 
+def progress(conn, run_id: str, text: str) -> None:
+    """What a running run is doing now (stage, model, count): the monitor shows it live. end_run's note replaces it."""
+    conn.execute("UPDATE runs SET note = ? WHERE run_id = ? AND status = 'running'", (text.strip()[:300], run_id))
+    conn.commit()
+
+
 def log_metrics(conn, run_id: str, step: int, values: dict[str, float]) -> None:
     now = time.time_ns()
     conn.executemany("INSERT INTO metrics (run_id, step, ts_ns, name, value) VALUES (?,?,?,?,?)",

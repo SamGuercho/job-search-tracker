@@ -221,6 +221,11 @@ def run(url: str, model: str, sources: tuple[str, ...] = ("real", "seed"), judge
     cfg = {"model": model, "url": url, "sources": list(sources), "judge": judge, "threads": threads,
            "server": "home server CPU (i5-7200U, llama.cpp)", "dataset": DATASET}
     ledger = Ledger.start(conn, "bench", model, cfg, load_caps(), DATASET)
+    shown = progress
+
+    def progress(msg: str) -> None:   # the log, and the run's live line in the monitor
+        shown(msg)
+        store.progress(conn, ledger.run_id, f"{model} · {msg.strip()}")
     try:
         progress(f"Run {ledger.run_id}: speed…")
         sp = speed(student)

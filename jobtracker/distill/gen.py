@@ -178,7 +178,7 @@ def stage_keywords(postings: list[dict], ledger: Ledger, workers: int = 8, progr
             have[p["id"]] = [k.model_dump() for k in out.keywords]
         return p["id"]
     try:
-        _parallel(one, todo, workers, progress, "keywords")
+        _parallel(one, todo, workers, progress, f"keywords · {t.name}")
     finally:
         _save("keywords.json", have)
     return have
@@ -265,7 +265,7 @@ def stage_personas(postings: list[dict], lex: dict, ledger: Ledger, per_family: 
             have.extend(made)
         return len(made)
     try:
-        _parallel(one, jobs, workers, progress, "personas")
+        _parallel(one, jobs, workers, progress, f"personas · {t.name}")
     finally:
         _assign_ids_and_splits(have)
         _save("personas.json", have)
@@ -431,7 +431,7 @@ def stage_labels(cases: list[dict], ledger: Ledger, limit: int | None, workers: 
     saved = llm.structured
     llm.structured = teacher.structured   # the drafting AND its fact check run on the teacher
     try:
-        outcomes = _parallel(one, todo, workers, progress, "labels")
+        outcomes = _parallel(one, todo, workers, progress, f"labels · {teacher.name}")
     finally:
         llm.structured = saved
     progress(f"labels: {len(outcomes)} new ({dict(Counter(outcomes))})")
@@ -477,7 +477,7 @@ def stage_place(personas: list[dict], postings: list[dict], keywords: dict, ledg
         with _lock:
             store.add_examples(conn, [row])
         return 1
-    n = len(_parallel(one, jobs, workers, progress, "place"))
+    n = len(_parallel(one, jobs, workers, progress, f"place · {teacher.name}"))
     progress(f"place: {n} new")
     return n
 
@@ -611,6 +611,12 @@ def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | 
            "personas_per_family": personas_per_family, "label_limit": label_limit, "bands": BANDS,
            "held_out": HELD_OUT_FAMILIES, "companies": len(companies)}
     ledger = Ledger.start(conn, "gen", f"{DATASET} {'pilot' if label_limit else 'full'}", cfg, caps, DATASET)
+    shown = progress
+
+    def progress(msg: str) -> None:   # the log, and the run's live line in the monitor
+        shown(msg)
+        with _lock:
+            store.progress(conn, ledger.run_id, msg)
     progress(f"Run {ledger.run_id}: cap ${caps.max_usd_claude:.2f} for this run, ceiling"
              f" ${caps.max_usd_claude_total:.2f} for all runs")
     status, note, m = "done", "", {}
@@ -622,11 +628,13 @@ def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | 
         lex = build_lexicon(postings, kws)
         _save("lexicon.json", lex)
         personas = stage_personas(postings, lex, ledger, personas_per_family, progress=progress)
+        progress(f"embed · openai/{EMBED_MODEL}")
         emb = stage_embed(personas, lex, ledger, progress=progress)
         cases = stage_cases(personas, lex, emb, progress=progress)
         if stop_after != "cases":
             stage_labels(cases, ledger, label_limit, progress=progress)
             stage_place(personas, postings, kws, ledger, place_per_persona, progress=progress)
+        progress("report · diversity and gate")
         m = report(conn, personas, postings, lex, emb, cases, ledger, label_limit)
     except BudgetExceeded as e:
         status, note = "stopped", str(e)

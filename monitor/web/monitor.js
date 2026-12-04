@@ -496,6 +496,17 @@ function lineChart(name, points) {
   return h("div", { class: "card chart" }, h("div", { class: "chart-head" }, h("b", {}, name), h("span", { class: "muted small" }, `last ${fmt(last[1])}`)), g);
 }
 
+// The models of a run (from its config), one per line: "teacher claude-sonnet-5-5:high"
+const modelList = (ms) => (ms && ms.length ? h("div", { class: "models" }, ms.map((m) => h("div", {}, h("span", { class: "muted" }, `${m.role} `), m.model))) : "–");
+const ago = (s) => (s < 60 ? `${s} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : `${(s / 3600).toFixed(1)} h ago`);
+// A running run: what it is doing now (its live line) and the model of its latest paid call
+function nowCard(r) {
+  return h("a", { class: "card now link", href: `#/distill/r/${encodeURIComponent(r.run_id)}` },
+    h("div", { class: "label" }, `◐ Now · ${PHASE_LABEL[r.phase] || r.phase}: ${r.name}`),
+    h("div", { class: "value" }, r.note || "starting…"),
+    r.last_call && h("div", { class: "sub muted small" }, `last paid call: ${r.last_call.model}, ${ago(r.last_call.seconds_ago)}`));
+}
+
 async function distillPage() {
   const d = await get("/api/distill/overview");
   mount(root,
@@ -506,9 +517,10 @@ async function distillPage() {
       budgetBar("GPU spend (Modal)", d.spent.gpu, d.caps.gpu),
       h("div", { class: "tile" }, h("div", { class: "label" }, "Runs"), h("div", { class: "value" }, num(d.runs.length)), h("div", { class: "sub" }, d.running ? "one is running · live" : "none running")),
       h("a", { class: `tile link ${d.to_tag ? "warn" : ""}`, href: "#/distill/review" }, h("div", { class: "label" }, "To tag"), h("div", { class: "value" }, num(d.to_tag)), h("div", { class: "sub" }, "outputs without your verdict"))),
-    h("div", { class: "card" }, h("h2", {}, "Runs"), table(["Started", "Phase", "Name", "Status", "Time", "API", "GPU", "Outputs"],
-      d.runs.map((r) => [when(r.started_ns), PHASE_LABEL[r.phase] || r.phase, r.name, chip(r.status), hrs(r.hours), usd(r.cost.api), usd(r.cost.gpu), num(r.predictions)]),
-      [4, 5, 6, 7], (j) => { location.hash = `#/distill/r/${encodeURIComponent(d.runs[j].run_id)}`; })));
+    d.runs.filter((r) => r.status === "running").map(nowCard),
+    h("div", { class: "card" }, h("h2", {}, "Runs"), table(["Started", "Phase", "Name", "Models", "Status", "Time", "API", "GPU", "Outputs"],
+      d.runs.map((r) => [when(r.started_ns), PHASE_LABEL[r.phase] || r.phase, r.name, modelList(r.models), chip(r.status), hrs(r.hours), usd(r.cost.api), usd(r.cost.gpu), num(r.predictions)]),
+      [5, 6, 7, 8], (j) => { location.hash = `#/distill/r/${encodeURIComponent(d.runs[j].run_id)}`; })));
   if (d.running) timer = setTimeout(() => route(true), 3000);
 }
 
@@ -519,7 +531,8 @@ async function distillRunPage(id) {
   mount(root,
     h("div", { class: "crumbs" }, h("a", { href: "#/distill" }, "← Distillation"), chip(r.status), h("span", { class: "muted small" }, r.run_id)),
     h("h1", {}, `${PHASE_LABEL[r.phase] || r.phase}: ${r.name}`),
-    r.note && h("div", { class: "card small" }, r.note),
+    r.status === "running" ? nowCard(r) : r.note && h("div", { class: "card small" }, r.note),
+    r.models.length ? h("div", { class: "card small" }, h("b", {}, "Models "), modelList(r.models)) : null,
     h("div", { class: "tiles" },
       budgetBar("Time", r.hours, caps.max_hours || 0, hrs),
       budgetBar("API spend", r.cost.api, caps.max_usd_claude || 0),

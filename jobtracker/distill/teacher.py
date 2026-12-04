@@ -148,8 +148,12 @@ def run(specs: tuple[str, ...] = DEFAULT, sources: tuple[str, ...] = ("real", "s
                                   Caps(**{**caps.__dict__, "max_usd_claude": max(left, 0.0)}), DATASET)
             teacher.ledger = ledger
             progress(f"Teacher {spec} → run {ledger.run_id} (${left:.2f} of the cap left)")
+
+            def live(msg: str, run_id=ledger.run_id, spec=spec) -> None:
+                progress(msg)
+                store.progress(conn, run_id, f"{spec} · {msg.strip()}")
             try:
-                summary, samples = quality(teacher, conn, ledger, cases, Teacher(judge) if judge else False, progress)
+                summary, samples = quality(teacher, conn, ledger, cases, Teacher(judge) if judge else False, live)
                 # bench.quality clears .calls per case: the teacher's own spend comes from the ledger, by model
                 teacher_usd = round(float(conn.execute(
                     "SELECT COALESCE(SUM(usd), 0) FROM costs WHERE run_id = ? AND model LIKE ?",

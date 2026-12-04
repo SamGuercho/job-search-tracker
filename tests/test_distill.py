@@ -312,8 +312,9 @@ class DistillMonitorTests(unittest.TestCase):
 
     def seed(self):
         conn = store.connect()
-        run_id = store.start_run(conn, "train", "sft 1.7b", {"lr": 1e-4}, {"max_usd_claude": 5, "max_usd_gpu": 10,
-                                                                         "max_hours": 4})
+        run_id = store.start_run(conn, "train", "sft 1.7b", {"lr": 1e-4, "model": "Qwen3-1.7B", "judge": "opus"},
+                                 {"max_usd_claude": 5, "max_usd_gpu": 10, "max_hours": 4})
+        store.progress(conn, run_id, "labels · claude-sonnet-5-5:high: 25/300")
         for step in range(1, 6):
             store.log_metrics(conn, run_id, step, {"train/loss": 2.0 / step})
         store.log_cost(conn, run_id, "train", "gpu", 1.5, "H100", gpu_seconds=1350)
@@ -337,6 +338,10 @@ class DistillMonitorTests(unittest.TestCase):
         self.assertTrue(overview["running"])
         self.assertEqual(overview["runs"][0]["cost"]["gpu"], 1.5)
         self.assertEqual(overview["to_tag"], 3)
+        live = overview["runs"][0]
+        self.assertEqual(live["models"], [{"role": "student", "model": "Qwen3-1.7B"}, {"role": "judge", "model": "opus"}])
+        self.assertEqual(live["note"], "labels · claude-sonnet-5-5:high: 25/300")   # the live line
+        self.assertEqual(live["last_call"]["model"], "H100")
 
         run = self.client.get(f"/api/distill/runs/{run_id}").json()
         self.assertEqual([p[1] for p in run["series"]["train/loss"]], [2.0, 1.0, 2 / 3, 0.5, 0.4])

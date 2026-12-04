@@ -215,3 +215,7 @@ input.note { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 10
 button.ok { border-color: var(--good); color: var(--good); }
 button.bad { border-color: var(--critical); color: var(--critical); }
 td .wrong { color: var(--critical); font-weight: 600; }
+
+.models div { white-space: nowrap; font-size: 12px; }
+.card.now { display: block; border-left: 3px solid var(--warning, #c90); text-decoration: none; color: inherit; }
+.card.now .value { font-size: 15px; margin: 4px 0; font-family: ui-monospace, monospace; }

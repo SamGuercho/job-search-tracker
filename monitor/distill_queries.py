@@ -18,6 +18,21 @@ def _cost_by_run(conn: sqlite3.Connection) -> dict[str, dict]:
     return out
 
 
+MODEL_ROLES = (("model", "student"), ("teacher", "teacher"), ("extractor", "keywords"), ("writer", "personas"),
+               ("judge", "judge"))
+
+
+def models(cfg: dict) -> list[dict]:
+    """The models a run uses, from its config: [{role, model}]."""
+    return [{"role": role, "model": str(cfg[key])} for key, role in MODEL_ROLES if cfg.get(key)]
+
+
+def last_call(conn: sqlite3.Connection, run_id: str) -> dict | None:
+    """The run's latest paid call: which model, how long ago (what is working right now)."""
+    r = conn.execute("SELECT model, ts_ns FROM costs WHERE run_id = ? ORDER BY ts_ns DESC LIMIT 1", (run_id,)).fetchone()
+    return {"model": r["model"], "seconds_ago": round((time.time_ns() - r["ts_ns"]) / 1e9)} if r else None
+
+
 def overview(conn: sqlite3.Connection) -> dict:
     caps = load_caps()
     costs = _cost_by_run(conn)
@@ -28,6 +43,9 @@ def overview(conn: sqlite3.Connection) -> dict:
         run["config"] = json.loads(run.pop("config_json") or "{}")
         run["cost"] = costs.get(run["run_id"], {"api": 0.0, "gpu": 0.0})
         run["hours"] = round(((run["ended_ns"] or time.time_ns()) - run["started_ns"]) / 3.6e12, 2)
+        run["models"] = models(run["config"])
+        if run["status"] == "running":
+            run["last_call"] = last_call(conn, run["run_id"])
         run["predictions"] = conn.execute("SELECT COUNT(*) FROM predictions WHERE run_id = ?",
                                           (run["run_id"],)).fetchone()[0]
         runs.append(run)
@@ -64,6 +82,8 @@ def run(conn: sqlite3.Connection, run_id: str) -> dict | None:
     out["cost"] = {"api": round(sum(c["usd"] for c in out["costs"] if c["source"] == "api"), 4),
                    "gpu": round(sum(c["usd"] for c in out["costs"] if c["source"] == "gpu"), 4)}
     out["hours"] = round(((out["ended_ns"] or time.time_ns()) - out["started_ns"]) / 3.6e12, 2)
+    out["models"] = models(out["config"])
+    out["last_call"] = last_call(conn, run_id) if out["status"] == "running" else None
     preds = [dict(r) for r in conn.execute(
         "SELECT p.checks_json, p.latency_ms, e.task, e.source FROM predictions p JOIN examples e USING (example_id)"
         " WHERE p.run_id = ?", (run_id,))]
