@@ -10,8 +10,8 @@ it. Modal GPU time is billed separately.
 
 1. **Phase 3: dataset** (`distill gen`, running on the server since 2026-12-04). **Don't push while it runs:** a
    push updates the server, which restarts the app container and stops the run (it resumes with `run_gen.sh`).
-   - It runs `/data/distill/run_gen.sh`: the pilot (300 drafting cases, cap $8), then the full run (cap $45) only
-     if the gate passes.
+   - It runs `/data/distill/run_gen.sh`: **the pilot only** (300 drafting cases, cap $8). The owner wants to see the
+     pilot converge before spending more: the full run (`distill gen --cap N`) waits for their go-ahead.
    - Logs: `/data/distill/gen-pilot.log`, `gen-full.log`. Report: `data/synth-v1/report.json` and the run's
      report.md.
    - Check the report, then read 50 random examples and write a teacher-quality note in the journal.
