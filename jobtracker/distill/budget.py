@@ -26,6 +26,7 @@ class Caps:
     max_usd_claude: float = 0.0
     max_usd_gpu: float = 0.0
     max_hours: float = 72.0
+    max_usd_claude_total: float = float("inf")   # all runs together, ever: the Claude credits there are
     gpu_usd_per_hour: dict[str, float] = field(default_factory=dict)
 
 
@@ -44,6 +45,12 @@ def claude_usd(model: str, input_tokens: int = 0, output_tokens: int = 0, cached
     if usd is None:
         raise ValueError(f"No price for anthropic/{model}: add it to jobtracker/prices.py")
     return usd * (BATCH_DISCOUNT if batch else 1.0)
+
+
+def claude_spent_ever(conn) -> float:
+    """What every distill run has spent on Claude (the credits), all phases."""
+    return float(conn.execute("SELECT COALESCE(SUM(usd), 0) FROM costs WHERE source = 'api' AND"
+                              " (model LIKE 'anthropic/%' OR model LIKE 'claude%')").fetchone()[0])
 
 
 class Ledger:
@@ -73,6 +80,12 @@ class Ledger:
         """Refuse a step that would take this run over a cap (or past its time limit)."""
         if self.hours() > self.caps.max_hours:
             raise BudgetExceeded(f"Run {self.run_id} is past its {self.caps.max_hours:g} h time cap.")
+        if source == "api":
+            ever = claude_spent_ever(self.conn) + more_usd
+            if ever > self.caps.max_usd_claude_total + 1e-9:
+                raise BudgetExceeded(
+                    f"Claude spend of all distill runs would reach ${ever:.2f}, over the"
+                    f" ${self.caps.max_usd_claude_total:.2f} ceiling (max_usd_claude_total in distill/budget.toml).")
         total, cap = self.spent(source) + more_usd, self.cap(source)
         if total > cap + 1e-9:
             raise BudgetExceeded(

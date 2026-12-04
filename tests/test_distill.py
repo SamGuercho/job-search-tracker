@@ -1,5 +1,6 @@
 """Distillation: the budget ledger, the cost estimate, distill.db, the student benchmark's scoring and the monitor's
 Distill pages (jobtracker/distill, monitor/distill_queries.py)."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -208,6 +209,83 @@ class DistillTests(unittest.TestCase):
         self.assertIn("| anthropic:model-a:medium | error", teacher.comparison(results))
         with self.assertRaises(ValueError):
             teacher.Teacher("gemini:x")
+
+    def test_generator_end_to_end_resumes_and_splits_by_persona(self):
+        import hashlib
+        import random as rnd_mod
+        import re
+        import shutil
+        from collections import Counter
+
+        from jobtracker.distill import gen, teacher
+        from jobtracker.services import push, wording
+        from jobtracker.services.bullet_builder import _Slot, _Slots
+        work = TMP / "gen"
+        shutil.rmtree(work, ignore_errors=True)
+        (work / "data" / gen.DATASET).mkdir(parents=True)
+        (work / "budget.toml").write_text("[caps]\nmax_usd_claude = 5.0\nmax_usd_claude_total = 5.0\n")
+        fams = ["backend", "technical-support", "technical-writing"]
+        postings = [{"id": f"{f}{i}", "company": f"co{i}", "platform": "greenhouse", "sector": "", "family": f,
+                     "title": f"{f} role", "location": "", "lines": [f"Experience with {f} thing {j}" for j in range(6)],
+                     "text": "x" * 500} for f in fams for i in range(3)]
+        saved = (config.DISTILL_DIR, teacher.Teacher._anthropic, gen.embed, push.notify_user)
+        config.DISTILL_DIR = work
+        gen._save("postings.json", postings)
+        calls = Counter()
+
+        def answer(self, instructions, text, schema):
+            calls[schema.__name__] += 1
+            if schema is gen._Kws:
+                return gen._Kws(keywords=[gen._Kw(keyword=f"kw{i}-{text[7:12]}", kind="tool", aliases=[])
+                                          for i in range(14)])
+            if schema is gen._Personas:
+                n = int(re.search(r"dataset: (\d+)", instructions).group(1))
+                return gen._Personas(personas=[gen._Persona(
+                    title="t", seniority="mid", company_type="startup",
+                    achievements=[f"Did distinct thing number {k} for persona {rnd_mod.random():.6f} carefully"
+                                  for k in range(8)]) for _ in range(n)])
+            if schema is wording._Drafts:
+                kw = text.split("KEYWORDS:")[-1].split("\n")[0].strip().split(",")[0] if "KEYWORDS:" in text else ""
+                original = text.split("\n")[0].removeprefix("ORIGINAL: ")
+                if "number 1 " in original or not kw:
+                    return wording._Drafts(drafts=[])
+                return wording._Drafts(drafts=[wording._Draft(evidence="thing", lead="", edit="swap", swaps=[],
+                                                              text=original.replace("thing", kw))])
+            if schema is wording._Verdicts:
+                return wording._Verdicts(verdicts=[wording._Verdict(draft=1, true=True, natural=True, why="ok")])
+            return _Slots(slots=[_Slot(keyword="kw0", bullet_id="a1", why="w"), _Slot(keyword="kw1", bullet_id="",
+                                                                                     why="gap")])
+
+        def fake_embed(texts, ledger=None):
+            out = []
+            for t in texts:
+                r = rnd_mod.Random(hashlib.md5(t.encode()).hexdigest())
+                out.append([r.gauss(0, 1) for _ in range(16)])
+            return out
+
+        teacher.Teacher._anthropic, gen.embed = answer, fake_embed
+        push.notify_user = lambda *a, **k: 1
+        try:
+            first = gen.run([], personas_per_family=2, label_limit=None, place_per_persona=1, progress=lambda *_: None)
+            again = gen.run([], personas_per_family=2, label_limit=None, place_per_persona=1, progress=lambda *_: None)
+        finally:
+            config.DISTILL_DIR, teacher.Teacher._anthropic, gen.embed, push.notify_user = saved
+        self.assertEqual(first["status"], "done")
+        self.assertEqual(first["personas"], 6)
+        self.assertGreater(first["draft_examples"], 0)
+        self.assertEqual(first["place_examples"], 6)
+        self.assertEqual(again["draft_examples"], first["draft_examples"])   # resumed: nothing paid twice
+        self.assertEqual(calls["_Personas"], 3)
+        rows = self.conn.execute("SELECT split, role_family, tags_json FROM examples WHERE dataset_version = ?",
+                                 (gen.DATASET,)).fetchall()
+        by_persona = {}
+        for split, family, tags in rows:
+            persona = next(t for t in json.loads(tags) if t.startswith("persona:"))
+            by_persona.setdefault(persona, set()).add(split)
+            if family == "technical-writing":
+                self.assertEqual(split, "test-unseen")
+        self.assertTrue(all(len(s) == 1 for s in by_persona.values()))   # one persona, one split
+        self.assertIn("gate", first)
 
     def test_seed_cases_are_well_formed(self):
         cases = bench.load_cases(("seed",))

@@ -13,3 +13,4 @@ pillow==13.0.0
 python-multipart==0.0.34
 certifi==2026.10.23
 mcp==2.3.0
+numpy==2.5.5

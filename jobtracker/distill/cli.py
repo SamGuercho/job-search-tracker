@@ -8,6 +8,9 @@
                                  Phase 2: the teacher bake-off (paid: needs max_usd_claude in distill/budget.toml);
                                  SPEC = provider:model[:effort], e.g. anthropic:claude-sonnet-5-5:medium; --smoke
                                  sends one tiny call per teacher to check they answer
+  gen [--pilot N] [--personas-per-family N] [--stop-after postings|cases] [--cap USD]
+                                 Phase 3: the synthetic dataset from real job-board postings (paid: see gen.py);
+                                 --pilot N labels only N drafting cases; resumable, run it again to continue
   watch [RUN_ID] [--every SECONDS]   wait for a run (default: the running one) to end, then push a notification
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
@@ -66,6 +69,16 @@ def main(argv: list[str]) -> int:
             return 0
         sources = ("seed",) if "--seed-only" in argv else ("real", "seed")
         out = teacher.run(specs, sources, judge=None if "--no-judge" in argv else teacher.JUDGE)
+        print(json.dumps(out, indent=2, default=str))
+        return 0
+    if cmd == "gen":
+        from .. import config
+        from . import gen
+        companies = json.loads((config.DISTILL_DIR / "seeds" / "companies.json").read_text(encoding="utf-8"))
+        pilot = _arg(argv, "--pilot")
+        cap = _arg(argv, "--cap")
+        out = gen.run(companies, int(_arg(argv, "--personas-per-family", "5")), int(pilot) if pilot else None,
+                      cap_usd=float(cap) if cap else None, stop_after=_arg(argv, "--stop-after", "") or "")
         print(json.dumps(out, indent=2, default=str))
         return 0
     if cmd == "watch":

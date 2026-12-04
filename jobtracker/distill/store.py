@@ -85,7 +85,11 @@ def start_run(conn, phase: str, name: str, cfg: dict, caps: dict | None = None, 
               run_id: str | None = None) -> str:
     if phase not in PHASES:
         raise ValueError(f"Unknown phase {phase!r}: one of {', '.join(PHASES)}")
-    run_id = run_id or new_run_id(phase, name)
+    if not run_id:
+        run_id = base = new_run_id(phase, name)
+        n = 2
+        while conn.execute("SELECT 1 FROM runs WHERE run_id = ?", (run_id,)).fetchone():   # two runs in one second
+            run_id, n = f"{base}-{n}", n + 1
     conn.execute("INSERT INTO runs (run_id, phase, name, status, config_json, config_hash, data_version, caps_json,"
                  " started_ns) VALUES (?,?,?,?,?,?,?,?,?)",
                  (run_id, phase, name, "running", json.dumps(cfg, default=str), config_hash(cfg), data_version,

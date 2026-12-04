@@ -40,13 +40,37 @@ fine-tuned student doesn't need the ~1.5k-token production instructions, so its 
 |---|---|---|---|
 | 0 | This skeleton: ledger, distill.db, monitor pages, docs | done | no |
 | 1 | Choose the student: speed and zero-shot quality of candidate GGUFs on the server CPU | `distill bench` | judge only (cents) |
-| 2 | Choose the teacher: Haiku / Sonnet / Opus 5.5 and astra (`gpt-6.2-astra` via Codex, $0 on the ChatGPT plan) on the real cases | to build | ~$5 |
-| 3 | Dataset: lexicon of keywords from real postings (Greenhouse, Lever, Ashby, SmartRecruiters, Comeet), blueprints, personas in ~40 tech roles, cases, labels, negatives, audit. Pilot of 10% first | to build | see `distill estimate` |
+| 2 | Choose the teacher: Haiku / Sonnet / Opus 5.5 and astra (`gpt-6.2-astra` via Codex, $0 on the ChatGPT plan) on the 64 bench cases, judged blind by Opus; gpt-5.4-mini (today's production model) as the baseline | `distill teacher` | ~$5 |
+| 3 | Dataset: real postings from public boards (Greenhouse, Lever, Ashby), keywords extracted per posting, personas in ~30 role families written from real requirement lines, cases drawn by embedding similarity bands, labels from the production drafting code with the teacher, placement examples, diversity report and gate. Pilot first | `distill gen` (below) | within the $66 ceiling |
 | 4 | Training on Modal: C0–C5 (below) | to build | GPU |
 | 5 | Evaluation on every split, regression gate, tagger | monitor `#/distill` | judge |
 
 Before any paid phase, Claude shows the estimate and waits for the owner's go-ahead and caps in
 [`budget.toml`](budget.toml). The caps are 0 by default, so nothing paid can run until the owner sets them.
+**Ceiling:** `max_usd_claude_total` (66) is every run together, ever: the Claude credits there are for this
+project. The ledger refuses any call that would pass it, whatever the run's own cap. The owner authorized Phases
+2–3 to run without asking within it (2026-12-04); Phase 4 waits for the owner's Modal account.
+
+### Phase 3: how the dataset is made (`jobtracker/distill/gen.py`)
+
+1. **Postings** (free): `seeds/companies.json` lists live public boards (checked with `lexicon.probe`). Whole boards
+   are fetched once (one request per company, cached in `data/boards/`), tagged with a role family from the title
+   (`lexicon.FAMILIES`), capped per company and family, then sampled round-robin across companies.
+2. **Keywords** (Haiku): per posting, canonical keyword, kind and aliases → `lexicon.json` with each keyword's
+   frequency per role family.
+3. **Personas** (Opus): per role family, 4 people per call, 8 achievements each, written from real requirement
+   lines and the family's vocabulary, with explicit style variety (length, verbs, numbers, acronyms).
+4. **Embeddings** (OpenAI `text-embedding-3-small`, 256 dims, ~free): achievements and keywords.
+5. **Cases** (free): near-duplicate achievements dropped (cosine > 0.93); for each achievement, keywords drawn by
+   similarity band so difficulty is spread: `close` (likely a swap), `mid` (synonym or restructure), `far` and
+   `other` family (likely traps), `pair` (two keywords).
+6. **Labels** (the teacher): `wording.draft_for`, the production code with its checks, fact check and retry, with
+   the teacher in place of the app's model. Kept drafts are targets; the drafts it rejected are kept as negatives.
+7. **Placement** (the teacher): the PLACE prompt on each persona's achievements with keywords of a real posting.
+8. **Report and gate**: near duplicates, first-word variety, family balance, trap share, coverage of real
+   requirement lines, leakage between splits, label yield. `data/<dataset>/report.json` and the run's report.md.
+
+Every stage saves to `data/<dataset>/` and is skipped when done, so `distill gen` resumes after a stop.
 
 ## Student and teacher for a generative model
 
@@ -98,9 +122,13 @@ llama.cpp with `--lora`. Only the champion is merged and quantized.
 | `jobtracker/distill/student.py` | llama-server client (JSON-schema output, server timings); `drafting_with()` runs the production drafting code with the student |
 | `jobtracker/distill/bench.py` | Phase 1 benchmark |
 | `jobtracker/distill/journal.py` | JOURNAL.md entries and `runs/<id>/` |
+| `jobtracker/distill/teacher.py` | Phase 2: teachers as `provider:model[:effort]` (Claude, OpenAI, Codex), the bake-off |
+| `jobtracker/distill/lexicon.py` | public job boards: probe, fetch, role families, requirement lines |
+| `jobtracker/distill/gen.py` | Phase 3: the synthetic dataset pipeline, report and gate |
+| `jobtracker/distill/notify.py` | push to the owner's phone when a run ends; `distill watch` |
 | `monitor/distill_queries.py`, `monitor/web/monitor.js` | Distill pages: runs, budget bars, live curves (polling every 3 s while a run is running), costs, tagger |
 | `distill/budget.toml` | caps and GPU hourly rates (the owner sets them) |
-| `distill/seeds/` | generic benchmark cases (drafting, placement) |
+| `distill/seeds/` | generic benchmark cases (drafting, placement) and `companies.json` (live public job boards) |
 | `distill/runs/<id>/` | per-run report, metrics, config; `samples.jsonl` is git-ignored |
 | `distill/data/`, `distill/adapters/` | datasets and LoRA adapters (git-ignored) |
 

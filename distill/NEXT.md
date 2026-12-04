@@ -3,6 +3,11 @@
 **Phase 1 is done for Qwen3-1.7B** (JOURNAL, 2026-12-04). Zero-shot: 42% accuracy, 37% on traps, 71 s per
 bullet. It is the C0 baseline, and fine-tuning is required.
 
+**Budget: $66 of Claude API credits in total, a hard ceiling** (set by the owner, 2026-12-04). The Phase 2
+bake-off uses about $5 of it. Phase 3 must fit what is left: the pilot plan (about $41) fits, the standard plan
+(about $193) does not. Use the Batch API (50% off), prompt caching and cheaper models for easy sub-tasks to stretch
+it. Modal GPU time is billed separately.
+
 1. **Phase 2: teacher bake-off** (paid, about $5; set `max_usd_claude` in `distill/budget.toml` first).
    - Run Haiku 5.5, Sonnet 5.5 (medium and high effort), Opus 5.5 and `gpt-6.2-astra` (Codex, $0) on the same 64
      cases with the production prompts, scored like the student, plus the judge.

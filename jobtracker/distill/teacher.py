@@ -150,7 +150,10 @@ def run(specs: tuple[str, ...] = DEFAULT, sources: tuple[str, ...] = ("real", "s
             progress(f"Teacher {spec} → run {ledger.run_id} (${left:.2f} of the cap left)")
             try:
                 summary, samples = quality(teacher, conn, ledger, cases, Teacher(judge) if judge else False, progress)
-                teacher_usd = round(sum(c["usd"] or 0 for c in teacher.calls), 4)
+                # bench.quality clears .calls per case: the teacher's own spend comes from the ledger, by model
+                teacher_usd = round(float(conn.execute(
+                    "SELECT COALESCE(SUM(usd), 0) FROM costs WHERE run_id = ? AND model LIKE ?",
+                    (ledger.run_id, f"%{teacher.model}%")).fetchone()[0]), 4) if spec != judge else None
                 metrics = {**summary, "teacher_usd": teacher_usd, "cost_usd": round(ledger.spent(), 4),
                            "calls": len(teacher.calls)}
                 journal.write_report(ledger.run_id, cfg, metrics, _report(ledger.run_id, spec, judge, metrics), samples)
@@ -177,9 +180,10 @@ def _row(r: dict) -> str:
         return f"| {r['teacher']} | error: {r['error'][:60]} |||||||||"
     d, p = r["drafting"], r["placement"]
     a, real = d.get("all", {}), d.get("real", {})
+    usd = "n/a (judge's model)" if r.get("teacher_usd") is None else f"${r['teacher_usd']:.2f}"
     return (f"| {r['teacher']} | {a.get('accuracy')} | {real.get('accuracy')} | {a.get('found_when_expected')} |"
             f" {a.get('empty_on_traps')} | {a.get('natural')} | {a.get('truthful')} | {p.get('slot_accuracy')} |"
-            f" {p.get('gap_accuracy')} | {a.get('wall_s_p50')} | ${r['teacher_usd']:.2f} |")
+            f" {p.get('gap_accuracy')} | {a.get('wall_s_p50')} | {usd} |")
 
 
 def comparison(results: list[dict]) -> str:
@@ -191,5 +195,5 @@ def comparison(results: list[dict]) -> str:
 def _report(run_id: str, spec: str, judge: str | None, m: dict) -> str:
     return "\n".join([f"# Teacher · {spec}", "", f"Run `{run_id}`. Production prompts, fact check off, judge: {judge}.",
                       "", comparison([{"teacher": spec, **m}]).split("\n", 2)[2], "",
-                      f"Calls: {m['calls']} · teacher ${m['teacher_usd']:.4f} · run total (with judge)"
+                      f"Calls: {m['calls']} · teacher ${m['teacher_usd'] or 0:.4f} · run total (with judge)"
                       f" ${m['cost_usd']:.4f}. Samples (may quote the owner's CV): `samples.jsonl`, not in git."])

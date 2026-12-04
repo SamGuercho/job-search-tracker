@@ -1,0 +1,647 @@
+"""Phase 3: the synthetic dataset, grounded in real job postings (see distill/README.md → Data).
+
+Stages. Each one saves to distill/data/<dataset>/ (git-ignored) and is skipped when its output exists, so a
+stopped run resumes where it was:
+
+  postings   real postings from public job boards (lexicon.collect), capped per company and role family   free
+  keywords   each sampled posting's keywords, canonical form, kind and aliases (EXTRACTOR)                  paid, small
+  personas   people of every role family with 8 CV achievements each, written in varied styles from the
+             requirement lines of real postings of that family (WRITER)                                     paid
+  embed      achievements and keywords as vectors (OpenAI text-embedding-3-small, 256 dims)                 ~free
+  cases      (achievement, keywords) pairs, keywords drawn by similarity band so difficulty is spread:
+             close (likely a swap), mid (a restructure or synonym), far and other-family (likely traps),
+             and pairs of two keywords                                                                    free
+  labels     the production drafting code (wording.draft_for: code checks, fact check, retry) with the
+             TEACHER in place of the app's model; kept drafts are the targets, rejected ones the negatives   paid
+  place      the PLACE prompt on each persona's achievements with keywords of a real posting (TEACHER)       paid
+  report     diversity, balance, coverage of the real postings, leakage between splits, and the gate       ~free
+
+Splits are by persona: train / val / test, and whole role families held out as test-unseen. The owner's CV is
+never used: personas come from postings, and the real eval cases stay in evals/local.
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import statistics
+import threading
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+from .. import config
+from . import journal, lexicon, notify, store
+from .budget import BudgetExceeded, Ledger, load_caps
+from .teacher import Teacher
+
+DATASET = "synth-v1"
+EXTRACTOR = "anthropic:claude-haiku-5-5:low"
+WRITER = "anthropic:claude-opus-5-5:medium"
+TEACHER = "anthropic:claude-sonnet-5-5:high"   # Phase 2 bake-off: Opus quality at half the price
+EMBED_MODEL, EMBED_DIMS, EMBED_USD_PER_M = "text-embedding-3-small", 256, 0.02   # OpenAI list price (estimate)
+HELD_OUT_FAMILIES = ("technical-writing", "program-management")   # the "unseen roles" test: never trained on
+# Not the focus (the owner targets high-tech roles: R&D, support, DevOps, health, cyber…): half the personas
+NON_TECH = ("finance", "people-ops", "sales", "marketing", "legal", "operations")
+SPLIT = (0.8, 0.1, 0.1)
+BANDS = {"close": 0.35, "mid": 0.25, "far": 0.15, "other": 0.10, "pair": 0.15}
+
+_lock = threading.Lock()
+
+
+def ddir(dataset: str = DATASET) -> Path:
+    return config.DISTILL_DIR / "data" / dataset
+
+
+def _load(name: str, dataset: str = DATASET):
+    path = ddir(dataset) / name
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _save(name: str, data, dataset: str = DATASET) -> None:
+    path = ddir(dataset) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _parallel(fn, items, workers: int, progress, label: str) -> list:
+    """Run fn over items in threads; a budget stop ends the stage (what is done is kept), other errors skip the
+    item."""
+    out, done = [], 0
+    with ThreadPoolExecutor(workers) as pool:
+        futures = {pool.submit(fn, it): it for it in items}
+        for f in as_completed(futures):
+            done += 1
+            try:
+                r = f.result()
+                if r is not None:
+                    out.append(r)
+            except BudgetExceeded:
+                for other in futures:
+                    other.cancel()
+                raise
+            except Exception as e:
+                progress(f"  {label}: skipped one ({type(e).__name__}: {str(e)[:120]})")
+            if done % 25 == 0 or done == len(items):
+                progress(f"  {label}: {done}/{len(items)}")
+    return out
+
+
+class _Locked(Teacher):
+    """A teacher shared by threads: the budget check and the cost records are serialized (one SQLite connection).
+    Its own `ledger` stays None; `budget` is the run's ledger."""
+    budget: Ledger | None = None
+
+    def structured(self, instructions, text, schema):
+        from jobtracker.services import usage
+        if self.budget:
+            with _lock:
+                self.budget.check("api", 0.08)
+        with usage.tally() as spent:
+            out = super().structured(instructions, text, schema)
+        if self.budget:
+            with _lock:
+                self.budget.record_usage(spent)
+        return out
+
+
+def _teacher(spec: str, ledger: Ledger | None) -> _Locked:
+    t = _Locked(spec)
+    t.budget = ledger
+    return t
+
+
+# ----------------------------------------------------------------------------- postings
+
+def stage_postings(companies: list[dict], per_family: int = 30, progress=print) -> list[dict]:
+    if (have := _load("postings.json")) is not None:
+        return have
+    postings = lexicon.collect(companies, progress=progress)
+    rnd = random.Random(7)
+    by_family = defaultdict(list)
+    for p in postings:
+        if p["family"] != "other" and len(p["lines"]) >= 5:
+            by_family[p["family"]].append(p)
+    sample = []
+    for _fam, ps in sorted(by_family.items()):
+        rnd.shuffle(ps)
+        # spread over companies: round-robin by company
+        by_co = defaultdict(list)
+        for p in ps:
+            by_co[p["company"]].append(p)
+        picked = []
+        while len(picked) < per_family and any(by_co.values()):
+            for co in list(by_co):
+                if by_co[co] and len(picked) < per_family:
+                    picked.append(by_co[co].pop())
+        sample += picked
+    _save("postings.json", sample)
+    progress(f"postings: {len(sample)} from {len({p['company'] for p in sample})} companies,"
+             f" {len({p['family'] for p in sample})} families")
+    return sample
+
+
+# ----------------------------------------------------------------------------- keywords
+
+class _Kw(BaseModel):
+    keyword: str
+    kind: Literal["tool", "skill", "method", "domain", "certification", "language", "soft"]
+    aliases: list[str]
+
+
+class _Kws(BaseModel):
+    keywords: list[_Kw]
+
+
+EXTRACT = """You list the keywords a CV screener (human or ATS) would look for in this job posting: tools, technologies,
+programming languages, methods, domains, certifications and the few soft skills the posting insists on.
+- keyword: as written in the posting, in its usual canonical form ("Kubernetes", "SQL", "incident management",
+  "HIPAA", "root cause analysis"). One concept per keyword; no sentences, no company names, no benefits.
+- kind: tool | skill | method | domain | certification | language (programming or spoken) | soft.
+- aliases: other spellings or forms people write for the same thing (["k8s"], ["RCA"]), [] if none.
+At most 25, the most important first."""
+
+
+def stage_keywords(postings: list[dict], ledger: Ledger, workers: int = 8, progress=print) -> dict:
+    have = _load("keywords.json") or {}
+    todo = [p for p in postings if p["id"] not in have]
+    t = _teacher(EXTRACTOR, ledger)
+
+    def one(p):
+        out = t.structured(EXTRACT, f"TITLE: {p['title']}\n\n{p['text'][:5000]}", _Kws)
+        with _lock:
+            have[p["id"]] = [k.model_dump() for k in out.keywords]
+        return p["id"]
+    try:
+        _parallel(one, todo, workers, progress, "keywords")
+    finally:
+        _save("keywords.json", have)
+    return have
+
+
+def build_lexicon(postings: list[dict], keywords: dict) -> dict:
+    """keyword (lowercase canonical) -> {keyword, kind, aliases, families {family: count}, count}"""
+    fam_of = {p["id"]: p["family"] for p in postings}
+    lex: dict[str, dict] = {}
+    for pid, kws in keywords.items():
+        for k in kws:
+            name = re.sub(r"\s+", " ", k["keyword"]).strip()
+            if not (2 <= len(name) <= 40) or len(name.split()) > 4:
+                continue
+            e = lex.setdefault(name.lower(), {"keyword": name, "kind": k["kind"], "aliases": set(),
+                                              "families": Counter(), "count": 0})
+            e["aliases"].update(a for a in k["aliases"] if a and a.lower() != name.lower())
+            e["families"][fam_of.get(pid, "other")] += 1
+            e["count"] += 1
+    for e in lex.values():
+        e["aliases"] = sorted(e["aliases"])[:5]
+        e["families"] = dict(e["families"])
+    return lex
+
+
+# ----------------------------------------------------------------------------- personas
+
+class _Persona(BaseModel):
+    title: str
+    seniority: Literal["junior", "mid", "senior", "lead"]
+    company_type: str
+    achievements: list[str]
+
+
+class _Personas(BaseModel):
+    personas: list[_Persona]
+
+
+PERSONAS = """You invent realistic people for a CV-writing dataset: {n} different professionals of one role family,
+each with exactly 8 CV achievements (bullet points of past work).
+Ground them in the REAL REQUIREMENT LINES of job postings of that family and its VOCABULARY, below: they show what
+these people really do and the words of the field. Never copy a line; achievements are past results, not duties.
+Make them as different from each other as real CVs are:
+- seniority (junior to lead), company type (startup, enterprise, agency, hospital, public sector, …), sub-field.
+- writing style: some terse (6–10 words), some long (25–40 words); some with numbers, most without; varied verbs
+  (never start two achievements of one person with the same verb; avoid "Led", "Spearheaded", "Leveraged");
+  some passive or noun-phrase bullets; some with acronyms or product names, some plain language.
+- content: concrete tools, methods, people, customers, incidents, audits, launches; a few modest or messy ones.
+Achievements must be specific to the person, never generic ("worked on projects", "improved efficiency").
+Write in English. No names of real people."""
+
+
+def stage_personas(postings: list[dict], lex: dict, ledger: Ledger, per_family: int, workers: int = 4,
+                   progress=print) -> list[dict]:
+    have = _load("personas.json") or []
+    done = Counter(p["family"] for p in have)
+    rnd = random.Random(11)
+    by_family = defaultdict(list)
+    for p in postings:
+        by_family[p["family"]].append(p)
+    jobs = []
+    for fam, ps in sorted(by_family.items()):
+        missing = (max(2, per_family // 2) if fam in NON_TECH else per_family) - done[fam]
+        vocab = [e["keyword"] for e in sorted(lex.values(), key=lambda e: -e["families"].get(fam, 0))
+                 if e["families"].get(fam)][:60]
+        while missing > 0:
+            n = min(4, missing)
+            lines = [ln for p in rnd.sample(ps, min(len(ps), 8)) for ln in rnd.sample(p["lines"], min(3, len(p["lines"])))]
+            jobs.append((fam, n, lines, vocab, ps[0]["title"]))
+            missing -= n
+    t = _teacher(WRITER, ledger)
+
+    def one(job):
+        fam, n, lines, vocab, example_title = job
+        text = (f"ROLE FAMILY: {fam} (e.g. \"{example_title}\")\n\nREAL REQUIREMENT LINES:\n"
+                + "\n".join(f"- {ln}" for ln in lines) + f"\n\nVOCABULARY: {', '.join(vocab)}")
+        out = t.structured(PERSONAS.format(n=n), text, _Personas)
+        made = []
+        for per in out.personas[:n]:
+            ach = [a.strip() for a in per.achievements if 20 <= len(a.strip()) <= 300][:8]
+            if len(ach) >= 6:
+                made.append({"family": fam, **per.model_dump(), "achievements": ach})
+        with _lock:
+            have.extend(made)
+        return len(made)
+    try:
+        _parallel(one, jobs, workers, progress, "personas")
+    finally:
+        _assign_ids_and_splits(have)
+        _save("personas.json", have)
+    return have
+
+
+def _assign_ids_and_splits(personas: list[dict]) -> None:
+    for i, p in enumerate(personas):
+        p.setdefault("id", f"p{i:04d}")
+        if "split" not in p:
+            if p["family"] in HELD_OUT_FAMILIES:
+                p["split"] = "test-unseen"
+            else:
+                r = random.Random(p["id"]).random()
+                p["split"] = "train" if r < SPLIT[0] else "val" if r < SPLIT[0] + SPLIT[1] else "test"
+
+
+# ----------------------------------------------------------------------------- embeddings
+
+def embed(texts: list[str], ledger: Ledger | None = None) -> list[list[float]]:
+    from jobtracker.services import llm
+    out = []
+    for i in range(0, len(texts), 500):
+        r = llm.client().embeddings.create(model=EMBED_MODEL, input=texts[i:i + 500], dimensions=EMBED_DIMS)
+        out += [d.embedding for d in r.data]
+        if ledger:
+            with _lock:
+                store.log_cost(ledger.conn, ledger.run_id, ledger.phase, "api",
+                               r.usage.total_tokens * EMBED_USD_PER_M / 1e6, f"openai/{EMBED_MODEL}",
+                               r.usage.total_tokens)
+    return out
+
+
+def stage_embed(personas: list[dict], lex: dict, ledger: Ledger, progress=print) -> dict:
+    have = _load("embeddings.json") or {"achievements": {}, "keywords": {}}
+    ach = {f"{p['id']}:{i}": a for p in personas for i, a in enumerate(p["achievements"])}
+    todo = [k for k in ach if k not in have["achievements"]]
+    if todo:
+        for k, v in zip(todo, embed([ach[k] for k in todo], ledger), strict=True):
+            have["achievements"][k] = v
+    kws = [k for k in lex if k not in have["keywords"]]
+    if kws:
+        for k, v in zip(kws, embed([lex[k]["keyword"] for k in kws], ledger), strict=True):
+            have["keywords"][k] = v
+    _save("embeddings.json", have)
+    progress(f"embed: {len(have['achievements'])} achievements, {len(have['keywords'])} keywords")
+    return have
+
+
+def _np():
+    import numpy as np
+    return np
+
+
+def _matrix(vectors: list[list[float]]):
+    np = _np()
+    m = np.asarray(vectors, dtype=np.float32)
+    return m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-8)
+
+
+# ----------------------------------------------------------------------------- cases
+
+def dedupe(keys: list[str], vectors, threshold: float = 0.93) -> set[str]:
+    """Keys of near-duplicates to drop (keeps the first of each group)."""
+    np = _np()
+    sims = vectors @ vectors.T
+    np.fill_diagonal(sims, 0)
+    drop = set()
+    for i in range(len(keys)):
+        if keys[i] in drop:
+            continue
+        for j in np.nonzero(sims[i, i + 1:] > threshold)[0]:
+            drop.add(keys[i + 1 + j])
+    return drop
+
+
+def stage_cases(personas: list[dict], lex: dict, emb: dict, per_achievement: float = 1.5,
+                progress=print) -> list[dict]:
+    if (have := _load("cases.json")) is not None:
+        return have
+    np = _np()
+    rnd = random.Random(23)
+    keys = [f"{p['id']}:{i}" for p in personas for i in range(len(p["achievements"]))]
+    if not keys:
+        raise RuntimeError("No personas: the personas stage made none (see the log for skipped calls)")
+    A = _matrix([emb["achievements"][k] for k in keys])
+    dropped = dedupe(keys, A)
+    kw_names = [k for k in lex if lex[k]["count"] >= 1]
+    K = _matrix([emb["keywords"][k] for k in kw_names])
+    fam_kw = {f: np.array([i for i, k in enumerate(kw_names) if lex[k]["families"].get(f)])
+              for f in {p["family"] for p in personas}}
+    sims = A @ K.T
+    cases = []
+    for row, key in enumerate(keys):
+        if key in dropped:
+            continue
+        pid, idx = key.split(":")
+        per = next(p for p in personas if p["id"] == pid)
+        text = per["achievements"][int(idx)]
+        own = fam_kw.get(per["family"], np.array([], dtype=int))
+        if len(own) < 10:
+            continue
+        order = own[np.argsort(-sims[row, own])]
+        # keywords already written in the achievement are trivial: skip them
+        order = [i for i in order if kw_names[i] not in text.lower()]
+        own_set = set(own.tolist())
+        n = int(per_achievement) + (rnd.random() < per_achievement % 1)
+        for band in rnd.choices(list(BANDS), weights=list(BANDS.values()), k=n):
+            if band == "close":
+                picks = [rnd.choice(order[:3])]
+            elif band == "mid":
+                picks = [rnd.choice(order[3:20])]
+            elif band == "far":
+                picks = [rnd.choice(order[len(order) // 2:])]
+            elif band == "other":
+                others = [i for i in range(len(kw_names)) if i not in own_set and kw_names[i] not in text.lower()]
+                picks = [rnd.choice(others)]
+            else:
+                picks = [rnd.choice(order[:3]), rnd.choice(order[3:15])]
+            kws = list(dict.fromkeys(lex[kw_names[i]]["keyword"] for i in picks))
+            cid = f"{key}:{'+'.join(k.lower() for k in kws)}"
+            if any(c["id"] == cid for c in cases):
+                continue
+            cases.append({"id": cid, "persona": pid, "family": per["family"], "split": per["split"], "text": text,
+                          "keywords": kws, "band": band,
+                          "similarity": round(float(max(sims[row, i] for i in picks)), 3)})
+    _save("cases.json", cases)
+    progress(f"cases: {len(cases)} ({len(dropped)} near-duplicate achievements dropped);"
+             f" bands {dict(Counter(c['band'] for c in cases))}")
+    return cases
+
+
+# ----------------------------------------------------------------------------- labels
+
+def stage_labels(cases: list[dict], ledger: Ledger, limit: int | None, workers: int = 6,
+                 progress=print) -> int:
+    from jobtracker.services import llm, wording
+    from jobtracker.services.master_cv import Bullet
+    conn = ledger.conn
+    done = {r[0] for r in conn.execute("SELECT example_id FROM examples WHERE dataset_version = ? AND task = 'draft'",
+                                       (DATASET,))}
+    todo = [c for c in cases if f"{DATASET}:draft:{c['id']}" not in done]
+    if limit is not None:
+        todo = todo[:max(0, limit - len(done))]
+    teacher = _teacher(TEACHER, ledger)
+
+    def one(c):
+        result = wording.draft_for(Bullet(text=c["text"], lead=""), c["keywords"], 2)
+        drafts = [{k: d[k] for k in ("lead", "text", "edit", "evidence", "swaps")} for d in result["drafts"]]
+        outcome = "draft" if drafts else "none"
+        edit = drafts[0]["edit"] if drafts else ""
+        row = {"example_id": f"{DATASET}:draft:{c['id']}", "dataset_version": DATASET, "task": "draft",
+               "split": c["split"], "role_family": c["family"],
+               "difficulty": f"{c['band']}/{outcome}{'/' + edit if edit else ''}",
+               "tags": [c["band"], outcome, edit, f"persona:{c['persona']}"], "source": "synthetic",
+               "input": {"text": c["text"], "keywords": c["keywords"]},
+               "target": {"drafts": drafts},
+               "checks": {"rejected": result["rejected"], "similarity": c["similarity"]}}
+        with _lock:
+            store.add_examples(conn, [row])
+        return outcome
+
+    saved = llm.structured
+    llm.structured = teacher.structured   # the drafting AND its fact check run on the teacher
+    try:
+        outcomes = _parallel(one, todo, workers, progress, "labels")
+    finally:
+        llm.structured = saved
+    progress(f"labels: {len(outcomes)} new ({dict(Counter(outcomes))})")
+    return len(outcomes)
+
+
+def stage_place(personas: list[dict], postings: list[dict], keywords: dict, ledger: Ledger, per_persona: int = 2,
+                workers: int = 6, progress=print) -> int:
+    from jobtracker.services.bullet_builder import PLACE, _Slots
+    conn = ledger.conn
+    done = {r[0] for r in conn.execute("SELECT example_id FROM examples WHERE dataset_version = ? AND task = 'place'",
+                                       (DATASET,))}
+    by_family = defaultdict(list)
+    for p in postings:
+        if keywords.get(p["id"]):
+            by_family[p["family"]].append(p)
+    rnd = random.Random(31)
+    jobs = []
+    for per in personas:
+        pool = by_family.get(per["family"]) or []
+        for j in range(per_persona):
+            eid = f"{DATASET}:place:{per['id']}:{j}"
+            if eid in done or not pool:
+                continue
+            posting = rnd.choice(pool)
+            kws = [k["keyword"] for k in keywords[posting["id"]]][:12]
+            jobs.append((eid, per, rnd.sample(kws, min(len(kws), 6)), posting["id"]))
+    teacher = _teacher(TEACHER, ledger)
+
+    def one(job):
+        eid, per, kws, posting_id = job
+        ach = [{"id": f"a{i + 1}", "text": a} for i, a in enumerate(per["achievements"])]
+        owner = f"{per['title']}, {per['company_type']}"
+        listing = "\n".join(f"[{a['id']}] ({owner}) {a['text']}" for a in ach)
+        out = teacher.structured(PLACE, f"KEYWORDS: {', '.join(kws)}\n\nACHIEVEMENTS:\n{listing}", _Slots)
+        valid = {a["id"] for a in ach}
+        slots = {s.keyword: (s.bullet_id if s.bullet_id in valid else "") for s in out.slots}
+        row = {"example_id": eid, "dataset_version": DATASET, "task": "place", "split": per["split"],
+               "role_family": per["family"], "difficulty": f"{sum(1 for v in slots.values() if not v)}-gaps",
+               "tags": [f"persona:{per['id']}", f"posting:{posting_id}"], "source": "synthetic",
+               "input": {"keywords": kws, "achievements": ach, "owner": owner},
+               "target": {"slots": slots, "why": {s.keyword: s.why for s in out.slots}}}
+        with _lock:
+            store.add_examples(conn, [row])
+        return 1
+    n = len(_parallel(one, jobs, workers, progress, "place"))
+    progress(f"place: {n} new")
+    return n
+
+
+# ----------------------------------------------------------------------------- report and gate
+
+GATE = {"near_duplicate_share_max": 0.03, "top_verb_share_max": 0.08, "largest_family_share_max": 0.10,
+        "none_share_min": 0.15, "none_share_max": 0.45, "leak_pairs_max": 0, "label_yield_min": 0.85}
+
+
+def report(conn, personas: list[dict], postings: list[dict], lex: dict, emb: dict, cases: list[dict],
+           ledger: Ledger | None = None, label_limit: int | None = None) -> dict:
+    np = _np()
+    rows = [dict(r) for r in conn.execute("SELECT * FROM examples WHERE dataset_version = ?", (DATASET,))]
+    drafts = [r for r in rows if r["task"] == "draft"]
+    places = [r for r in rows if r["task"] == "place"]
+    targets = [json.loads(r["target_json"]) for r in drafts]
+    none = sum(1 for t in targets if not t["drafts"])
+    tags = [json.loads(r["tags_json"]) for r in drafts]
+    keys = [f"{p['id']}:{i}" for p in personas for i in range(len(p["achievements"]))]
+    texts = {f"{p['id']}:{i}": a for p in personas for i, a in enumerate(p["achievements"])}
+    A = _matrix([emb["achievements"][k] for k in keys])
+    sims = A @ A.T
+    np.fill_diagonal(sims, 0)
+    near_dup_pairs = int((np.triu(sims, 1) > 0.93).sum())
+    split_of = {p["id"]: p["split"] for p in personas}
+    k_split = np.array([split_of[k.split(":")[0]] for k in keys])
+    train = k_split == "train"
+    held = ~train
+    leak = int((sims[np.ix_(held, train)] > 0.95).sum()) if held.any() and train.any() else 0
+    verbs = Counter(re.split(r"\W+", texts[k].strip().lower())[0] for k in keys)
+    lengths = [len(texts[k].split()) for k in keys]
+    fam = Counter(c["family"] for c in cases)
+    # coverage of the real postings: each real requirement line's nearest synthetic achievement
+    rnd = random.Random(5)
+    real_lines = [ln for p in postings for ln in p["lines"]]
+    real_lines = rnd.sample(real_lines, min(400, len(real_lines)))
+    cover = None
+    if real_lines:
+        R = _matrix(embed(real_lines, ledger))
+        nearest = (R @ A.T).max(axis=1)
+        cover = {"mean_nearest": round(float(nearest.mean()), 3), "share_above_0.5": round(float((nearest > 0.5).mean()), 3),
+                 "worst_lines": [real_lines[i] for i in np.argsort(nearest)[:8]]}
+    # pairwise spread: mean cosine between random achievement pairs (lower = more diverse)
+    idx = np.array([rnd.randrange(len(keys)) for _ in range(4000)])
+    jdx = np.array([rnd.randrange(len(keys)) for _ in range(4000)])
+    spread = round(float((A[idx] * A[jdx]).sum(axis=1).mean()), 3)
+    kw_used = Counter(k for r in drafts for k in json.loads(r["input_json"])["keywords"])
+    out = {
+        "personas": len(personas), "achievements": len(keys), "families": len({p["family"] for p in personas}),
+        "companies_in_postings": len({p["company"] for p in postings}), "postings": len(postings),
+        "lexicon_keywords": len(lex), "keywords_used": len(kw_used),
+        "keyword_kinds_used": dict(Counter(lex[k.lower()]["kind"] for k in kw_used if k.lower() in lex)),
+        "cases": len(cases), "draft_examples": len(drafts), "place_examples": len(places),
+        "label_yield": round(len(drafts) / max(1, min(len(cases), label_limit or len(cases))), 3),
+        "none_share": round(none / max(1, len(drafts)), 3),
+        "bands": dict(Counter(t[0] for t in tags)), "edits": dict(Counter(t[2] for t in tags if t[2])),
+        "splits": dict(Counter(r["split"] for r in drafts)),
+        "largest_family_share": round(max(fam.values()) / max(1, sum(fam.values())), 3) if fam else 0,
+        "families_cases": dict(fam.most_common()),
+        "near_duplicate_pairs": near_dup_pairs, "near_duplicate_share": round(near_dup_pairs / max(1, len(keys)), 4),
+        "mean_pair_cosine": spread,
+        "top_verbs": verbs.most_common(10), "top_verb_share": round(verbs.most_common(1)[0][1] / len(keys), 3),
+        "words_per_achievement": {"p10": sorted(lengths)[len(lengths) // 10], "median": statistics.median(lengths),
+                                  "p90": sorted(lengths)[9 * len(lengths) // 10]},
+        "leak_pairs": leak, "coverage_of_real_postings": cover,
+        "places_with_gaps": round(sum(1 for r in places if not all(json.loads(r["target_json"])["slots"].values()))
+                                  / max(1, len(places)), 3),
+    }
+    out["gate"] = {
+        "near_duplicates": out["near_duplicate_share"] <= GATE["near_duplicate_share_max"],
+        "verb_variety": out["top_verb_share"] <= GATE["top_verb_share_max"],
+        "family_balance": out["largest_family_share"] <= GATE["largest_family_share_max"],
+        "trap_share": GATE["none_share_min"] <= out["none_share"] <= GATE["none_share_max"] if drafts else True,
+        "no_leakage": out["leak_pairs"] <= GATE["leak_pairs_max"],
+        "label_yield": out["label_yield"] >= GATE["label_yield_min"] if drafts else True,
+    }
+    out["gate_passed"] = all(out["gate"].values())
+    return out
+
+
+def report_md(m: dict, spent: float) -> str:
+    gate = "\n".join(f"- {'✅' if ok else '❌'} {k}" for k, ok in m["gate"].items())
+    cov = m.get("coverage_of_real_postings") or {}
+    return f"""# Synthetic dataset {DATASET}: report
+
+Spent so far on this dataset: ${spent:.2f}
+
+## Gate ({'passed' if m['gate_passed'] else 'NOT passed'})
+{gate}
+
+## Size
+{m['personas']} personas · {m['achievements']} achievements · {m['families']} role families · {m['postings']} real
+postings from {m['companies_in_postings']} companies · lexicon {m['lexicon_keywords']} keywords, {m['keywords_used']} used
+· {m['cases']} cases → {m['draft_examples']} drafting examples (yield {m['label_yield']}), {m['place_examples']} placement
+examples ({m['places_with_gaps']} with at least one gap).
+
+## Balance
+- No draft (traps): {m['none_share']} · bands {m['bands']} · edits {m['edits']}
+- Splits {m['splits']} · largest family share {m['largest_family_share']}
+- Keyword kinds {m['keyword_kinds_used']}
+
+## Diversity
+- Near-duplicate achievement pairs (cosine > 0.93): {m['near_duplicate_pairs']} ({m['near_duplicate_share']})
+- Mean cosine of random achievement pairs: {m['mean_pair_cosine']} (lower = more varied)
+- Most common first words: {m['top_verbs']} (top share {m['top_verb_share']})
+- Words per achievement: {m['words_per_achievement']}
+- Held-out ↔ train near-twins (cosine > 0.95): {m['leak_pairs']}
+
+## Coverage of real postings
+Nearest synthetic achievement to 400 real requirement lines: mean cosine {cov.get('mean_nearest')}, share above 0.5:
+{cov.get('share_above_0.5')}. Least covered lines:
+""" + "\n".join(f"- {ln}" for ln in cov.get("worst_lines", [])) + f"""
+
+## Cases per family
+{json.dumps(m['families_cases'])}
+"""
+
+
+# ----------------------------------------------------------------------------- pipeline
+
+def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | None = None,
+        place_per_persona: int = 2, cap_usd: float | None = None, stop_after: str = "", progress=print) -> dict:
+    """The whole pipeline, resumable. `label_limit` caps the drafting examples (the pilot); `stop_after` ends after
+    a stage (e.g. "cases" to look before paying for labels)."""
+    conn = store.connect()
+    caps = load_caps()
+    if cap_usd is not None:
+        caps.max_usd_claude = cap_usd
+    cfg = {"dataset": DATASET, "extractor": EXTRACTOR, "writer": WRITER, "teacher": TEACHER,
+           "personas_per_family": personas_per_family, "label_limit": label_limit, "bands": BANDS,
+           "held_out": HELD_OUT_FAMILIES, "companies": len(companies)}
+    ledger = Ledger.start(conn, "gen", f"{DATASET} {'pilot' if label_limit else 'full'}", cfg, caps, DATASET)
+    progress(f"Run {ledger.run_id}: cap ${caps.max_usd_claude:.2f} for this run, ceiling"
+             f" ${caps.max_usd_claude_total:.2f} for all runs")
+    status, note, m = "done", "", {}
+    try:
+        postings = stage_postings(companies, progress=progress)
+        if stop_after == "postings":
+            return {"postings": lexicon.stats(postings)}
+        kws = stage_keywords(postings, ledger, progress=progress)
+        lex = build_lexicon(postings, kws)
+        _save("lexicon.json", lex)
+        personas = stage_personas(postings, lex, ledger, personas_per_family, progress=progress)
+        emb = stage_embed(personas, lex, ledger, progress=progress)
+        cases = stage_cases(personas, lex, emb, progress=progress)
+        if stop_after != "cases":
+            stage_labels(cases, ledger, label_limit, progress=progress)
+            stage_place(personas, postings, kws, ledger, place_per_persona, progress=progress)
+        m = report(conn, personas, postings, lex, emb, cases, ledger, label_limit)
+    except BudgetExceeded as e:
+        status, note = "stopped", str(e)
+        progress(f"Budget stop: {e}")
+    except BaseException as e:
+        status, note = "error", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        spent = ledger.spent()
+        if m:
+            journal.write_report(ledger.run_id, cfg, m, report_md(m, spent))
+            _save("report.json", m)
+        store.end_run(conn, ledger.run_id, status, note)
+        summary = (f"{m.get('draft_examples', 0)} drafting + {m.get('place_examples', 0)} placement examples,"
+                   f" gate {'passed' if m.get('gate_passed') else 'not passed'}, ${spent:.2f}") if m else note[:150]
+        notify.finished(conn, ledger.run_id, summary)
+        conn.close()
+    return {"run_id": ledger.run_id, "status": status, "spent_usd": round(spent, 4), **m}

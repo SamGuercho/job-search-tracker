@@ -6,6 +6,7 @@
 max_usd_claude = 10.0     # LLM APIs: the Claude teacher (batch prices where batched) and judges. 10 = Phase 2 bake-off (2026-12-04)
 max_usd_gpu = 0.0         # Modal GPU time
 max_hours = 72.0          # wall clock for one run, from its start
+max_usd_claude_total = 66.0   # every distill run together, ever: the owner's Claude credits for this project (2026-12-04)
 
 # Modal list prices per GPU hour, used to turn GPU-seconds into dollars. Estimates: check https://modal.com/pricing
 # before a run and correct them here (the ledger reads this file at every run).
