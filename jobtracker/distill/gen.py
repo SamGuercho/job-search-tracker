@@ -400,47 +400,93 @@ def stage_cases(personas: list[dict], lex: dict, emb: dict, per_achievement: flo
 
 # ----------------------------------------------------------------------------- labels
 
-def stage_labels(cases: list[dict], ledger: Ledger, limit: int | None, workers: int = 6,
-                 progress=print) -> int:
+def _label(c: dict, structured) -> dict:
+    """One drafting example: the production drafting code (checks, fact check, retry) with `structured` as the model."""
     from jobtracker.services import llm, wording
     from jobtracker.services.master_cv import Bullet
+    if llm.structured is structured:   # threads (sync mode): _make set it once for all of them
+        result = wording.draft_for(Bullet(text=c["text"], lead=""), c["keywords"], 2)
+    else:                               # one thread (batch replay): swap around this item only
+        saved = llm.structured
+        llm.structured = structured     # the drafting AND its fact check
+        try:
+            result = wording.draft_for(Bullet(text=c["text"], lead=""), c["keywords"], 2)
+        finally:
+            llm.structured = saved
+    drafts = [{k: d[k] for k in ("lead", "text", "edit", "evidence", "swaps")} for d in result["drafts"]]
+    outcome = "draft" if drafts else "none"
+    edit = drafts[0]["edit"] if drafts else ""
+    return {"example_id": f"{DATASET}:draft:{c['id']}", "dataset_version": DATASET, "task": "draft",
+            "split": c["split"], "role_family": c["family"],
+            "difficulty": f"{c['band']}/{outcome}{'/' + edit if edit else ''}",
+            "tags": [c["band"], outcome, edit, f"persona:{c['persona']}"], "source": "synthetic",
+            "input": {"text": c["text"], "keywords": c["keywords"]},
+            "target": {"drafts": drafts},
+            "checks": {"rejected": result["rejected"], "similarity": c["similarity"]}}
+
+
+def _place(job: tuple, structured) -> dict:
+    from jobtracker.services.bullet_builder import PLACE, _Slots
+    eid, per, kws, posting_id = job
+    ach = [{"id": f"a{i + 1}", "text": a} for i, a in enumerate(per["achievements"])]
+    owner = f"{per['title']}, {per['company_type']}"
+    listing = "\n".join(f"[{a['id']}] ({owner}) {a['text']}" for a in ach)
+    out = structured(PLACE, f"KEYWORDS: {', '.join(kws)}\n\nACHIEVEMENTS:\n{listing}", _Slots)
+    valid = {a["id"] for a in ach}
+    slots = {s.keyword: (s.bullet_id if s.bullet_id in valid else "") for s in out.slots}
+    return {"example_id": eid, "dataset_version": DATASET, "task": "place", "split": per["split"],
+            "role_family": per["family"], "difficulty": f"{sum(1 for v in slots.values() if not v)}-gaps",
+            "tags": [f"persona:{per['id']}", f"posting:{posting_id}"], "source": "synthetic",
+            "input": {"keywords": kws, "achievements": ach, "owner": owner},
+            "target": {"slots": slots, "why": {s.keyword: s.why for s in out.slots}}}
+
+
+def _make(items: list, fn, ledger: Ledger, mode: str, label: str, workers: int, progress, service=None,
+          poll_s: float = 60.0) -> list[dict]:
+    """Rows for the items: "sync" calls the teacher now, in threads (full price); "batch" replays through the
+    Message Batches API (half price, results within hours; see batch.py). Rows are saved as they come."""
+    conn = ledger.conn
+    if mode == "batch":
+        from . import batch
+        state = ddir() / "batch"
+        done = batch.rounds(items, fn, service or batch.AnthropicBatches(TEACHER), batch.Cache(state / "cache.jsonl"),
+                            ledger, state / f"{label}-in-flight.json", progress, f"{label} · {TEACHER} · batch",
+                            poll_s, _lock)
+        rows = [row for _, row in done]
+        with _lock:
+            store.add_examples(conn, rows)
+        return rows
+    teacher = _teacher(TEACHER, ledger)
+
+    def one(item):
+        row = fn(item, teacher.structured)
+        with _lock:
+            store.add_examples(conn, [row])
+        return row
+    from jobtracker.services import llm
+    saved = llm.structured
+    llm.structured = teacher.structured   # once for all threads: swapping per item would race
+    try:
+        return _parallel(one, items, workers, progress, f"{label} · {teacher.name}")
+    finally:
+        llm.structured = saved
+
+
+def stage_labels(cases: list[dict], ledger: Ledger, limit: int | None, mode: str = "sync", workers: int = 6,
+                 progress=print, service=None, poll_s: float = 60.0) -> int:
     conn = ledger.conn
     done = {r[0] for r in conn.execute("SELECT example_id FROM examples WHERE dataset_version = ? AND task = 'draft'",
                                        (DATASET,))}
     todo = [c for c in cases if f"{DATASET}:draft:{c['id']}" not in done]
     if limit is not None:
         todo = todo[:max(0, limit - len(done))]
-    teacher = _teacher(TEACHER, ledger)
-
-    def one(c):
-        result = wording.draft_for(Bullet(text=c["text"], lead=""), c["keywords"], 2)
-        drafts = [{k: d[k] for k in ("lead", "text", "edit", "evidence", "swaps")} for d in result["drafts"]]
-        outcome = "draft" if drafts else "none"
-        edit = drafts[0]["edit"] if drafts else ""
-        row = {"example_id": f"{DATASET}:draft:{c['id']}", "dataset_version": DATASET, "task": "draft",
-               "split": c["split"], "role_family": c["family"],
-               "difficulty": f"{c['band']}/{outcome}{'/' + edit if edit else ''}",
-               "tags": [c["band"], outcome, edit, f"persona:{c['persona']}"], "source": "synthetic",
-               "input": {"text": c["text"], "keywords": c["keywords"]},
-               "target": {"drafts": drafts},
-               "checks": {"rejected": result["rejected"], "similarity": c["similarity"]}}
-        with _lock:
-            store.add_examples(conn, [row])
-        return outcome
-
-    saved = llm.structured
-    llm.structured = teacher.structured   # the drafting AND its fact check run on the teacher
-    try:
-        outcomes = _parallel(one, todo, workers, progress, f"labels · {teacher.name}")
-    finally:
-        llm.structured = saved
-    progress(f"labels: {len(outcomes)} new ({dict(Counter(outcomes))})")
-    return len(outcomes)
+    rows = _make(todo, _label, ledger, mode, "labels", workers, progress, service, poll_s)
+    progress(f"labels: {len(rows)} new ({dict(Counter(r['tags'][1] for r in rows))})")
+    return len(rows)
 
 
 def stage_place(personas: list[dict], postings: list[dict], keywords: dict, ledger: Ledger, per_persona: int = 2,
-                workers: int = 6, progress=print) -> int:
-    from jobtracker.services.bullet_builder import PLACE, _Slots
+                mode: str = "sync", workers: int = 6, progress=print, service=None, poll_s: float = 60.0) -> int:
     conn = ledger.conn
     done = {r[0] for r in conn.execute("SELECT example_id FROM examples WHERE dataset_version = ? AND task = 'place'",
                                        (DATASET,))}
@@ -454,30 +500,14 @@ def stage_place(personas: list[dict], postings: list[dict], keywords: dict, ledg
         pool = by_family.get(per["family"]) or []
         for j in range(per_persona):
             eid = f"{DATASET}:place:{per['id']}:{j}"
-            if eid in done or not pool:
+            if not pool:
                 continue
-            posting = rnd.choice(pool)
+            posting = rnd.choice(pool)   # drawn even when done, so the draws stay the same on a resumed run
             kws = [k["keyword"] for k in keywords[posting["id"]]][:12]
-            jobs.append((eid, per, rnd.sample(kws, min(len(kws), 6)), posting["id"]))
-    teacher = _teacher(TEACHER, ledger)
-
-    def one(job):
-        eid, per, kws, posting_id = job
-        ach = [{"id": f"a{i + 1}", "text": a} for i, a in enumerate(per["achievements"])]
-        owner = f"{per['title']}, {per['company_type']}"
-        listing = "\n".join(f"[{a['id']}] ({owner}) {a['text']}" for a in ach)
-        out = teacher.structured(PLACE, f"KEYWORDS: {', '.join(kws)}\n\nACHIEVEMENTS:\n{listing}", _Slots)
-        valid = {a["id"] for a in ach}
-        slots = {s.keyword: (s.bullet_id if s.bullet_id in valid else "") for s in out.slots}
-        row = {"example_id": eid, "dataset_version": DATASET, "task": "place", "split": per["split"],
-               "role_family": per["family"], "difficulty": f"{sum(1 for v in slots.values() if not v)}-gaps",
-               "tags": [f"persona:{per['id']}", f"posting:{posting_id}"], "source": "synthetic",
-               "input": {"keywords": kws, "achievements": ach, "owner": owner},
-               "target": {"slots": slots, "why": {s.keyword: s.why for s in out.slots}}}
-        with _lock:
-            store.add_examples(conn, [row])
-        return 1
-    n = len(_parallel(one, jobs, workers, progress, f"place · {teacher.name}"))
+            picked = rnd.sample(kws, min(len(kws), 6))
+            if eid not in done:
+                jobs.append((eid, per, picked, posting["id"]))
+    n = len(_make(jobs, _place, ledger, mode, "place", workers, progress, service, poll_s))
     progress(f"place: {n} new")
     return n
 
@@ -600,7 +630,8 @@ Nearest synthetic achievement to 400 real requirement lines: mean cosine {cov.ge
 # ----------------------------------------------------------------------------- pipeline
 
 def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | None = None,
-        place_per_persona: int = 2, cap_usd: float | None = None, stop_after: str = "", progress=print) -> dict:
+        place_per_persona: int = 2, cap_usd: float | None = None, stop_after: str = "", mode: str = "sync",
+        progress=print, service=None, poll_s: float = 60.0) -> dict:
     """The whole pipeline, resumable. `label_limit` caps the drafting examples (the pilot); `stop_after` ends after
     a stage (e.g. "cases" to look before paying for labels)."""
     conn = store.connect()
@@ -609,7 +640,7 @@ def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | 
         caps.max_usd_claude = cap_usd
     cfg = {"dataset": DATASET, "extractor": EXTRACTOR, "writer": WRITER, "teacher": TEACHER,
            "personas_per_family": personas_per_family, "label_limit": label_limit, "bands": BANDS,
-           "held_out": HELD_OUT_FAMILIES, "companies": len(companies)}
+           "held_out": HELD_OUT_FAMILIES, "companies": len(companies), "mode": mode}
     ledger = Ledger.start(conn, "gen", f"{DATASET} {'pilot' if label_limit else 'full'}", cfg, caps, DATASET)
     shown = progress
 
@@ -632,8 +663,9 @@ def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | 
         emb = stage_embed(personas, lex, ledger, progress=progress)
         cases = stage_cases(personas, lex, emb, progress=progress)
         if stop_after != "cases":
-            stage_labels(cases, ledger, label_limit, progress=progress)
-            stage_place(personas, postings, kws, ledger, place_per_persona, progress=progress)
+            stage_labels(cases, ledger, label_limit, mode, progress=progress, service=service, poll_s=poll_s)
+            stage_place(personas, postings, kws, ledger, place_per_persona, mode, progress=progress, service=service,
+                        poll_s=poll_s)
         progress("report · diversity and gate")
         m = report(conn, personas, postings, lex, emb, cases, ledger, label_limit)
     except BudgetExceeded as e:

@@ -8,9 +8,10 @@
                                  Phase 2: the teacher bake-off (paid: needs max_usd_claude in distill/budget.toml);
                                  SPEC = provider:model[:effort], e.g. anthropic:claude-sonnet-5-5:medium; --smoke
                                  sends one tiny call per teacher to check they answer
-  gen [--pilot N] [--personas-per-family N] [--stop-after postings|cases] [--cap USD]
+  gen [--pilot N] [--personas-per-family N] [--stop-after postings|cases] [--cap USD] [--batch]
                                  Phase 3: the synthetic dataset from real job-board postings (paid: see gen.py);
-                                 --pilot N labels only N drafting cases; resumable, run it again to continue
+                                 --pilot N labels only N drafting cases; --batch labels through the Message
+                                 Batches API (half price, hours); resumable, run it again to continue
   watch [RUN_ID] [--every SECONDS]   wait for a run (default: the running one) to end, then push a notification
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
@@ -78,7 +79,8 @@ def main(argv: list[str]) -> int:
         pilot = _arg(argv, "--pilot")
         cap = _arg(argv, "--cap")
         out = gen.run(companies, int(_arg(argv, "--personas-per-family", "5")), int(pilot) if pilot else None,
-                      cap_usd=float(cap) if cap else None, stop_after=_arg(argv, "--stop-after", "") or "")
+                      cap_usd=float(cap) if cap else None, stop_after=_arg(argv, "--stop-after", "") or "",
+                      mode="batch" if "--batch" in argv else "sync")
         print(json.dumps(out, indent=2, default=str))
         return 0
     if cmd == "watch":

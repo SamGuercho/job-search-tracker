@@ -287,6 +287,59 @@ class DistillTests(unittest.TestCase):
         self.assertTrue(all(len(s) == 1 for s in by_persona.values()))   # one persona, one split
         self.assertIn("gate", first)
 
+    def test_batch_replay_matches_direct_calls_and_resumes(self):
+        import shutil
+
+        from jobtracker.distill import batch, gen
+        from jobtracker.services import wording
+        student = FakeStudent()
+
+        def answer(instructions, text, schema):   # FakeStudent's drafts, and a fact check that passes them
+            if schema is wording._Verdicts:
+                n = text.count("DRAFT ")
+                return wording._Verdicts(verdicts=[wording._Verdict(draft=i, true=True, natural=True, why="ok")
+                                                   for i in range(1, n + 1)])
+            return student.structured(instructions, text, schema)
+
+        class FakeBatches:
+            def __init__(self):
+                self.batches, self.sent = {}, 0
+
+            def submit(self, requests):
+                self.sent += len(requests)
+                bid = f"b{len(self.batches)}"
+                self.batches[bid] = requests
+                return bid
+
+            def ended(self, bid):
+                return True, {}
+
+            def results(self, bid):
+                for k, (instructions, text, schema) in self.batches[bid].items():
+                    out = answer(instructions, text, schema)
+                    yield k, out.model_dump_json(), {"input_tokens": 1000, "output_tokens": 200, "cached_tokens": 0,
+                                                     "cache_write_tokens": 0}, "claude-sonnet-5-5"
+
+        cases = [{"id": c["id"], "text": c["text"], "keywords": c["keywords"], "split": "train", "family": "x",
+                  "band": "close", "persona": "p0", "similarity": 0.5}
+                 for c in bench.load_cases(("seed",)) if c["id"] in ("sre-observability", "fe-a11y", "data-eng-spark-trap")]
+        direct = [gen._label(c, answer) for c in cases]
+        work = TMP / "batch"
+        shutil.rmtree(work, ignore_errors=True)
+        service, ledger, lines = FakeBatches(), self.ledger(), []
+        cache = batch.Cache(work / "cache.jsonl")
+        done = batch.rounds(cases, gen._label, service, cache, ledger, work / "flight.json", lines.append, "labels",
+                            poll_s=0)
+        self.assertEqual([row for _, row in done], direct)                 # same labels as calling the model directly
+        self.assertEqual(len(service.batches), 2)                          # round 1 drafts, round 2 fact checks
+        self.assertEqual(service.sent, 3 + 2)                              # 3 drafts, 2 fact checks (the trap has none)
+        per_call = 1000 * 2.00 / 1e6 + 200 * 10.00 / 1e6
+        self.assertAlmostEqual(ledger.spent(), 5 * per_call / 2)           # half price
+        again = batch.rounds(cases, gen._label, service, batch.Cache(work / "cache.jsonl"), ledger,
+                             work / "flight.json", lines.append, "labels", poll_s=0)
+        self.assertEqual(len(again), 3)
+        self.assertEqual(service.sent, 5)                                  # resumed from the cache: nothing sent
+
     def test_seed_cases_are_well_formed(self):
         cases = bench.load_cases(("seed",))
         self.assertEqual(len({c["id"] for c in cases}), len(cases))
