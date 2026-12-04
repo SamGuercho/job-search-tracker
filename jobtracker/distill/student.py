@@ -24,6 +24,7 @@ class Student:
     max_tokens: int = 700
     timeout: float = 300.0
     calls: list[dict] = field(default_factory=list)   # timings of every call, for the benchmark
+    cache: bool = True          # reuse llama.cpp's cached prompt prefix (off for a cold measurement)
 
     def info(self) -> dict:
         with urllib.request.urlopen(f"{self.url.rstrip('/')}/props", timeout=10) as r:
@@ -34,7 +35,7 @@ class Student:
             "messages": [{"role": "system", "content": instructions}, {"role": "user", "content": text}],
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()}},
-            "max_tokens": self.max_tokens, "temperature": 0.2, "cache_prompt": True,
+            "max_tokens": self.max_tokens, "temperature": 0.2, "cache_prompt": self.cache,
             "chat_template_kwargs": {"enable_thinking": False},   # Qwen3: answer directly
         }
         req = urllib.request.Request(f"{self.url.rstrip('/')}/v1/chat/completions", json.dumps(body).encode(),

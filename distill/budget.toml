@@ -3,7 +3,7 @@
 # yourself before a paid phase (`python -m jobtracker distill estimate` shows what each phase should cost).
 
 [caps]
-max_usd_claude = 0.0      # LLM APIs: the Claude teacher (batch prices where batched) and judges
+max_usd_claude = 10.0     # LLM APIs: the Claude teacher (batch prices where batched) and judges. 10 = Phase 2 bake-off (2026-12-04)
 max_usd_gpu = 0.0         # Modal GPU time
 max_hours = 72.0          # wall clock for one run, from its start
 

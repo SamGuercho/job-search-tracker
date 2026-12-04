@@ -84,8 +84,9 @@ class PrepUnavailable(RuntimeError):
 
 # -------------------------------------------------------------------- brief
 
-def strict_schema() -> dict:
-    """PrepResult's JSON schema in the strict form structured output needs (every field required, no extras)."""
+def strict_schema(model=None) -> dict:
+    """A model's JSON schema (default PrepResult) in the strict form structured output needs (every field
+    required, no extras)."""
     def fix(node):
         if isinstance(node, dict):
             if isinstance(node.get("title"), str):  # the schema's label, not a property named "title"
@@ -100,7 +101,7 @@ def strict_schema() -> dict:
             for value in node:
                 fix(value)
         return node
-    return fix(PrepResult.model_json_schema())
+    return fix((model or PrepResult).model_json_schema())
 
 
 def _context(company) -> str:

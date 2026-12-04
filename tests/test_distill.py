@@ -172,6 +172,43 @@ class DistillTests(unittest.TestCase):
         self.assertGreater(summary["placement"]["keywords"], 0)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0], 3 + len(bench.load_placement()))
 
+    def test_teacher_bakeoff_shares_one_cap(self):
+        import shutil
+
+        from jobtracker.distill import teacher
+        from jobtracker.services import push, usage
+        work = TMP / "bakeoff"
+        shutil.rmtree(work, ignore_errors=True)
+        shutil.copytree(config.DISTILL_DIR / "seeds", work / "seeds")
+        (work / "budget.toml").write_text("[caps]\nmax_usd_claude = 1.0\nmax_usd_gpu = 0.0\nmax_hours = 1.0\n")
+        fake, calls = FakeStudent(), []
+
+        def answer(self, instructions, text, schema):   # a teacher that answers like FakeStudent, $0.30 a call
+            calls.append(self.model)
+            usage._add(usage.UsageEntry(provider="anthropic", model=self.model, input_tokens=100, output_tokens=50,
+                                        cost_usd=0.3))
+            return fake.structured(instructions, text, schema)
+
+        saved = config.DISTILL_DIR, teacher.Teacher._anthropic, push.notify_user
+        config.DISTILL_DIR, teacher.Teacher._anthropic = work, answer
+        push.notify_user = lambda *a, **k: 1
+        try:
+            results = teacher.run(("anthropic:model-a:medium", "anthropic:model-b"), ("seed",), judge=None,
+                                  progress=lambda *_: None)
+        finally:
+            config.DISTILL_DIR, teacher.Teacher._anthropic, push.notify_user = saved
+        a, b = results
+        # $1 cap, $0.08 reserved per call: the 4th call passes the check (0.90 + 0.08), the 5th is refused
+        self.assertIn("BudgetExceeded", a["error"])
+        self.assertEqual(calls.count("model-a"), 4)
+        self.assertIn("BudgetExceeded", b["error"])        # model-b gets what is left: not enough for one call
+        self.assertNotIn("model-b", calls)
+        spent = self.conn.execute("SELECT SUM(usd) FROM costs").fetchone()[0]
+        self.assertAlmostEqual(spent, 1.2)   # over by one call's excess over the $0.08 reserved
+        self.assertIn("| anthropic:model-a:medium | error", teacher.comparison(results))
+        with self.assertRaises(ValueError):
+            teacher.Teacher("gemini:x")
+
     def test_seed_cases_are_well_formed(self):
         cases = bench.load_cases(("seed",))
         self.assertEqual(len({c["id"] for c in cases}), len(cases))

@@ -18,11 +18,20 @@ import time
 
 from .. import config
 from . import journal, notify, store
-from .budget import Ledger, load_caps
+from .budget import BudgetExceeded, Ledger, load_caps
 from .student import Student, drafting_with
 
 DATASET = "bench-v1"
 REAL_CASES = config.ROOT / "evals" / "local" / "drafting" / "cases.json"
+
+
+def real_cases_path():
+    """The owner's eval cases (never trained on, git-ignored): the repo's evals/local, or on the server, where the
+    image has none, distill/local/drafting_cases.json in the distill data folder (survives updates)."""
+    for path in (REAL_CASES, config.DISTILL_DIR / "local" / "drafting_cases.json"):
+        if path.exists():
+            return path
+    return None
 SHORT_INSTRUCTIONS = ("Rewrite the CV achievement so it contains the target keyword, changing as little as possible "
                       "and only if it is true. Return JSON drafts with evidence (exact words of the original the "
                       "keyword names), lead, text, edit (swap|restructure) and swaps. Return no drafts if untrue.")
@@ -30,8 +39,8 @@ SHORT_INSTRUCTIONS = ("Rewrite the CV achievement so it contains the target keyw
 
 def load_cases(sources: tuple[str, ...] = ("real", "seed")) -> list[dict]:
     cases = []
-    if "real" in sources and REAL_CASES.exists():
-        cases += [{**c, "source": "real", "role": c.get("role", "owner")} for c in json.loads(REAL_CASES.read_text())]
+    if "real" in sources and (path := real_cases_path()):
+        cases += [{**c, "source": "real", "role": c.get("role", "owner")} for c in json.loads(path.read_text())]
     if "seed" in sources:
         cases += [{**c, "source": "seed"} for c in
                   json.loads((config.DISTILL_DIR / "seeds" / "drafting.json").read_text(encoding="utf-8"))]
@@ -65,12 +74,14 @@ def speed(student: Student, repeats: int = 3) -> dict:
                                 ("short", SHORT_INSTRUCTIONS)):
         student.calls.clear()
         for i in range(repeats):
+            student.cache = i > 0   # the first call is really cold: no cached prefix from an earlier run
             student.structured(instructions, user + ("" if i == 0 else f"\n(run {i})"), wording._Drafts)
         calls = list(student.calls)
         out[label] = {"prompt_tokens": calls[0]["prompt_n"], "gen_tokens": _median([c["gen_n"] for c in calls]),
                       "prompt_tps_cold": calls[0]["prompt_tps"], "gen_tps": _median([c["gen_tps"] for c in calls]),
                       "wall_ms_cold": round(calls[0]["wall_ms"]), "wall_ms_warm": _median([c["wall_ms"] for c in calls[1:]])}
     student.calls.clear()
+    student.cache = True
     return out
 
 
@@ -99,6 +110,8 @@ def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bo
             with drafting_with(student):
                 result = wording.draft_for(Bullet(text=case["text"], lead=case.get("lead", "")), case["keywords"], 2)
             error = None
+        except BudgetExceeded:   # the cap stops the run; it is not the model's mistake
+            raise
         except Exception as e:  # a model that can't follow the schema at all is a result, not a crash
             result, error = {"original": case["text"], "drafts": [], "rejected": []}, f"{type(e).__name__}: {e}"
         wall = (time.perf_counter() - start) * 1000
@@ -107,7 +120,7 @@ def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bo
                   "gen_tokens": sum(c["gen_n"] or 0 for c in student.calls)}
         grades = {}
         if judge and result["drafts"]:
-            grades = _judge(ledger, result["original"], case["keywords"], result["drafts"])
+            grades = _judge(ledger, result["original"], case["keywords"], result["drafts"], judge)
         example_id = f"{DATASET}:draft:{case['source']}:{case['id']}"
         store.add_prediction(conn, ledger.run_id, example_id, {"drafts": result["drafts"], "rejected": result["rejected"]},
                              checks, grades, wall)
@@ -132,6 +145,8 @@ def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bo
             out = student.structured(PLACE, f"KEYWORDS: {', '.join(case['keywords'])}\n\nACHIEVEMENTS:\n{listing}",
                                      _Slots)
             got = {s.keyword.strip().lower(): s.bullet_id for s in out.slots}
+        except BudgetExceeded:
+            raise
         except Exception:
             got = {}
         wall = (time.perf_counter() - start) * 1000
@@ -148,12 +163,19 @@ def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bo
     return summarize(rows, place_rows), samples
 
 
-def _judge(ledger: Ledger, original: str, keywords: list[str], drafts: list[dict]) -> dict:
+def _judge(ledger: Ledger, original: str, keywords: list[str], drafts: list[dict], judge=True) -> dict:
+    """`judge` True: the app's own LLM grades; a model object (teacher.Teacher): that model grades."""
     from jobtracker.evals.drafting import _grade
-    from jobtracker.services import usage
-    ledger.check("api", 0.01)
-    with usage.tally() as spent:
-        grades = _grade(original, keywords, drafts)
+    from jobtracker.services import llm, usage
+    ledger.check("api", 0.05)
+    saved = llm.structured
+    if hasattr(judge, "structured"):
+        llm.structured = judge.structured
+    try:
+        with usage.tally() as spent:
+            grades = _grade(original, keywords, drafts)
+    finally:
+        llm.structured = saved
     ledger.record_usage(spent)
     if not grades:
         return {}
