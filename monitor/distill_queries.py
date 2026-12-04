@@ -1,0 +1,101 @@
+"""Queries over distill.db for the monitor's Distill pages (runs, live curves, costs, the tagger's queue)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+
+from jobtracker.distill import store
+from jobtracker.distill.budget import load_caps
+
+MAX_POINTS = 400   # per curve: longer series are thinned evenly (the last point is always kept)
+
+
+def _cost_by_run(conn: sqlite3.Connection) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for r in conn.execute("SELECT run_id, source, SUM(usd) AS usd FROM costs GROUP BY run_id, source"):
+        out.setdefault(r["run_id"], {"api": 0.0, "gpu": 0.0})[r["source"]] = round(r["usd"], 4)
+    return out
+
+
+def overview(conn: sqlite3.Connection) -> dict:
+    caps = load_caps()
+    costs = _cost_by_run(conn)
+    runs = []
+    for r in conn.execute("SELECT * FROM runs ORDER BY started_ns DESC"):
+        run = dict(r)
+        run["caps"] = json.loads(run.pop("caps_json") or "{}")
+        run["config"] = json.loads(run.pop("config_json") or "{}")
+        run["cost"] = costs.get(run["run_id"], {"api": 0.0, "gpu": 0.0})
+        run["hours"] = round(((run["ended_ns"] or time.time_ns()) - run["started_ns"]) / 3.6e12, 2)
+        run["predictions"] = conn.execute("SELECT COUNT(*) FROM predictions WHERE run_id = ?",
+                                          (run["run_id"],)).fetchone()[0]
+        runs.append(run)
+    total = {"api": round(sum(c["api"] for c in costs.values()), 4), "gpu": round(sum(c["gpu"] for c in costs.values()), 4)}
+    todo = conn.execute("SELECT COUNT(*) FROM predictions p LEFT JOIN annotations a ON a.prediction_id = p.id"
+                        " WHERE a.id IS NULL").fetchone()[0]
+    return {"caps": {"api": caps.max_usd_claude, "gpu": caps.max_usd_gpu, "hours": caps.max_hours},
+            "spent": total, "runs": runs, "running": any(r["status"] == "running" for r in runs), "to_tag": todo}
+
+
+def _thin(points: list[list[float]]) -> list[list[float]]:
+    if len(points) <= MAX_POINTS:
+        return points
+    step = len(points) / MAX_POINTS
+    return [points[int(i * step)] for i in range(MAX_POINTS - 1)] + [points[-1]]
+
+
+def run(conn: sqlite3.Connection, run_id: str) -> dict | None:
+    row = conn.execute("SELECT * FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+    if not row:
+        return None
+    out = dict(row)
+    out["caps"] = json.loads(out.pop("caps_json") or "{}")
+    out["config"] = json.loads(out.pop("config_json") or "{}")
+    series: dict[str, list] = {}
+    for m in conn.execute("SELECT name, step, value FROM metrics WHERE run_id = ? ORDER BY name, step, ts_ns",
+                          (run_id,)):
+        series.setdefault(m["name"], []).append([m["step"], m["value"]])
+    out["series"] = {k: _thin(v) for k, v in series.items()}
+    out["costs"] = [dict(r) for r in conn.execute(
+        "SELECT phase, source, model, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,"
+        " SUM(cached_tokens) AS cached_tokens, SUM(gpu_seconds) AS gpu_seconds, SUM(usd) AS usd, COUNT(*) AS items"
+        " FROM costs WHERE run_id = ? GROUP BY phase, source, model ORDER BY usd DESC", (run_id,))]
+    out["cost"] = {"api": round(sum(c["usd"] for c in out["costs"] if c["source"] == "api"), 4),
+                   "gpu": round(sum(c["usd"] for c in out["costs"] if c["source"] == "gpu"), 4)}
+    out["hours"] = round(((out["ended_ns"] or time.time_ns()) - out["started_ns"]) / 3.6e12, 2)
+    preds = [dict(r) for r in conn.execute(
+        "SELECT p.checks_json, p.latency_ms, e.task, e.source FROM predictions p JOIN examples e USING (example_id)"
+        " WHERE p.run_id = ?", (run_id,))]
+    out["predictions"] = {"n": len(preds),
+                          "correct": sum(1 for p in preds if json.loads(p["checks_json"]).get("correct") is True)}
+    return out
+
+
+def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool = True, limit: int = 50) -> dict:
+    """Predictions to tag, the most useful first: untagged, then those the code checks found wrong, then the lowest
+    judge scores (where the owner's eye matters most)."""
+    where, args = ["1=1"], []
+    if run_id:
+        where.append("p.run_id = ?")
+        args.append(run_id)
+    if only_todo:
+        where.append("a.id IS NULL")
+    rows = conn.execute(
+        "SELECT p.id, p.run_id, p.example_id, p.output_json, p.checks_json, p.judge_json, p.latency_ms,"
+        " e.task, e.role_family, e.difficulty, e.source, e.input_json, e.target_json,"
+        " a.verdict, a.reasons_json, a.note FROM predictions p JOIN examples e USING (example_id)"
+        f" LEFT JOIN annotations a ON a.prediction_id = p.id WHERE {' AND '.join(where)}", args).fetchall()
+    items = []
+    for r in rows:
+        checks, judge = json.loads(r["checks_json"]), json.loads(r["judge_json"])
+        items.append({"id": r["id"], "run_id": r["run_id"], "example_id": r["example_id"], "task": r["task"],
+                      "role_family": r["role_family"], "difficulty": r["difficulty"], "source": r["source"],
+                      "input": json.loads(r["input_json"]), "target": json.loads(r["target_json"] or "null"),
+                      "output": json.loads(r["output_json"]), "checks": checks, "judge": judge,
+                      "latency_ms": r["latency_ms"],
+                      "annotation": None if r["verdict"] is None else
+                      {"verdict": r["verdict"], "reasons": json.loads(r["reasons_json"]), "note": r["note"]}})
+    items.sort(key=lambda x: (x["annotation"] is not None, x["checks"].get("correct") is not False,
+                              x["judge"].get("natural", 6)))
+    return {"items": items[:limit], "total": len(items), "reasons": store.REASONS}

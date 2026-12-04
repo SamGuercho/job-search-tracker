@@ -49,6 +49,10 @@ TELEMETRY_BACKUP_KEEP = int(os.environ.get("JOBTRACKER_TELEMETRY_BACKUP_KEEP", "
 # Detectors (telemetry/detect.py) suggest a flag for turns above these (0 = never)
 FLAG_COST_USD = float(os.environ.get("JOBTRACKER_FLAG_COST_USD", "0.10"))
 FLAG_SLOW_S = float(os.environ.get("JOBTRACKER_FLAG_SLOW_S", "60"))
+# Distilling drafting into a local small model (jobtracker/distill, distill/README.md): runs, costs, metrics and
+# annotations in their own SQLite file next to the telemetry (the monitor reads it); datasets and adapters on disk.
+DISTILL_DIR = Path(os.environ.get("JOBTRACKER_DISTILL_DIR", ROOT / "distill")).expanduser()
+DISTILL_DB = Path(os.environ.get("JOBTRACKER_DISTILL_DB", TELEMETRY_DB.parent / "distill.db")).expanduser()
 MONITOR_PORT = int(os.environ.get("MONITOR_PORT", "8100"))
 # Where the fixing process (`python -m jobtracker eval`) reaches the monitor: the server's, over Tailscale
 MONITOR_URL = os.environ.get("JOBTRACKER_MONITOR_URL", f"http://127.0.0.1:{MONITOR_PORT}")

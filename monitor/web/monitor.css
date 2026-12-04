@@ -71,8 +71,11 @@ a:hover { text-decoration: underline; }
 .brand:hover { text-decoration: none; }
 .brand img { width: 28px; height: 28px; border-radius: 7px; background: #fff; }
 .brand span { color: var(--brand-muted); font-weight: 500; }
-nav { display: flex; gap: 4px; }
-nav a { padding: 6px 12px; border-radius: 8px; color: var(--brand-muted); font-weight: 500; }
+/* The tabs scroll sideways inside the bar when they don't fit, instead of spilling past its colour */
+nav { display: flex; gap: 4px; min-width: 0; flex: 1; overflow-x: auto; scrollbar-width: none; padding: 8px 0; }
+nav::-webkit-scrollbar { display: none; }
+.brand { flex-shrink: 0; }
+nav a { padding: 6px 12px; border-radius: 8px; color: var(--brand-muted); font-weight: 500; white-space: nowrap; flex-shrink: 0; }
 nav a:hover { text-decoration: none; background: var(--brand-hover); color: var(--brand-text); }
 nav a.active { background: var(--brand-hover); color: var(--brand-text); box-shadow: inset 0 -2px 0 var(--lime); }
 main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 60px; }
@@ -147,6 +150,8 @@ svg .gridline { stroke: var(--grid); }
 @media (max-width: 600px) {
   main { padding: 16px; }
   .top { padding: 0 16px; gap: 12px; }
+  .brand span { display: none; }
+  nav a { padding: 6px 9px; }
   .wf-row, .wf-axis { grid-template-columns: 110px minmax(0, 1fr); }
 }
 
@@ -185,3 +190,28 @@ dialog select, dialog textarea { font: inherit; width: 100%; padding: 6px 8px; b
 .shared-mail { border-top: 1px solid var(--border); padding: 8px 0; }
 .shared-mail summary { cursor: pointer; }
 .mail-text { white-space: pre-wrap; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-2, rgba(127,127,127,.08)); padding: 10px; border-radius: 6px; max-height: 360px; overflow: auto; }
+
+/* distillation */
+.tile .bar { height: 6px; border-radius: 3px; background: var(--surface-2); margin: 6px 0 4px; overflow: hidden; }
+.tile .bar i { display: block; height: 100%; background: var(--series-1); border-radius: 3px; }
+.tile.warn .bar i { background: var(--warning); }
+.tile.bad .bar i { background: var(--critical); }
+a.tile.link { color: inherit; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.charts .card { margin-bottom: 0; padding: 12px; }
+.chart-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 4px; overflow-wrap: anywhere; }
+pre.json { white-space: pre-wrap; font-size: 12px; overflow-wrap: anywhere; }
+.tag-card { max-width: 820px; }
+.tag-meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.tag-label { color: var(--text-2); font-size: 12px; margin-top: 10px; }
+.tag-original { font-size: 15px; margin: 4px 0; }
+.tag-drafts li { margin: 6px 0; font-size: 15px; }
+.chip.kw { margin-right: 6px; }
+.tag-reasons { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 8px; }
+button.reason.on { border-color: var(--critical); color: var(--critical); background: var(--critical-soft); }
+input.note { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.tag-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+.tag-actions .spacer { flex: 1; }
+button.ok { border-color: var(--good); color: var(--good); }
+button.bad { border-color: var(--critical); color: var(--critical); }
+td .wrong { color: var(--critical); font-weight: 600; }

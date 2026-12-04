@@ -1,0 +1,202 @@
+"""Distillation: the budget ledger, the cost estimate, distill.db, the student benchmark's scoring and the monitor's
+Distill pages (jobtracker/distill, monitor/distill_queries.py)."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from jobtracker import config
+from jobtracker.distill import bench, estimate, store
+from jobtracker.distill.budget import BudgetExceeded, Caps, Ledger, claude_usd
+from jobtracker.distill.student import drafting_with
+from jobtracker.services import llm, wording
+from monitor import app as monitor
+from tests.test_core import reset
+
+TMP = Path(tempfile.mkdtemp(prefix="jobtracker-distill-tests-"))
+
+
+class FakeStudent:
+    """Answers like a model that only finds what is literally there: a draft when the original has the evidence
+    word, none otherwise."""
+    EVIDENCE = {"observability": "Prometheus metrics and Grafana dashboards", "accessibility": "usable with screen readers"}
+
+    def __init__(self):
+        self.calls = []
+
+    def structured(self, instructions, text, schema):
+        self.calls.append({"prompt_n": 100, "gen_n": 40, "wall_ms": 5.0, "prompt_tps": 50.0, "gen_tps": 10.0})
+        if schema is wording._Drafts:
+            kw = next((k for k in self.EVIDENCE if k in text), None)
+            if not kw:
+                return wording._Drafts(drafts=[])
+            original = text.split("\n")[0].removeprefix("ORIGINAL: ")
+            return wording._Drafts(drafts=[wording._Draft(evidence=self.EVIDENCE[kw], lead="", edit="swap", swaps=[],
+                                                          text=original.replace(self.EVIDENCE[kw], kw))])
+        from jobtracker.services.bullet_builder import _Slot, _Slots
+        return _Slots(slots=[_Slot(keyword="observability", bullet_id="a1", why="dashboards")])
+
+
+class DistillTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        self._db = config.DISTILL_DB
+        config.DISTILL_DB = TMP / f"{self.id().rsplit('.', 1)[-1]}.db"
+        self.conn = store.connect()
+
+    def tearDown(self):
+        self.conn.close()
+        config.DISTILL_DB = self._db
+
+    def ledger(self, **caps):
+        return Ledger.start(self.conn, "gen", "test", {"x": 1}, Caps(**{"max_usd_claude": 1.0, "max_usd_gpu": 2.0,
+                                                                         "gpu_usd_per_hour": {"H100": 4.0}, **caps}))
+
+    def test_claude_cost_and_batch_discount(self):
+        self.assertAlmostEqual(claude_usd("claude-sonnet-5-5", input_tokens=1_000_000), 2.0)
+        self.assertAlmostEqual(claude_usd("claude-sonnet-5-5", output_tokens=1_000_000, batch=True), 5.0)
+        self.assertAlmostEqual(claude_usd("claude-opus-5-5", cached_tokens=1_000_000), 0.2)
+        with self.assertRaises(ValueError):
+            claude_usd("claude-unknown-9")
+
+    def test_ledger_refuses_over_the_cap(self):
+        ledger = self.ledger()
+        ledger.check("api", 0.9)
+        ledger.record_claude("claude-sonnet-5-5", input_tokens=400_000)   # $0.80
+        self.assertAlmostEqual(ledger.spent("api"), 0.8)
+        with self.assertRaises(BudgetExceeded):
+            ledger.check("api", 0.25)
+        ledger.check("gpu", 1.9)
+        self.assertAlmostEqual(ledger.record_gpu("H100", 1800), 2.0)
+        with self.assertRaises(BudgetExceeded):
+            ledger.check("gpu", 0.01)
+        with self.assertRaises(ValueError):
+            ledger.record_gpu("TPU", 10)
+
+    def test_zero_caps_block_every_paid_step(self):
+        ledger = self.ledger(max_usd_claude=0.0)
+        with self.assertRaises(BudgetExceeded):
+            ledger.check("api", 0.001)
+
+    def test_time_cap(self):
+        ledger = self.ledger(max_hours=0.0)
+        ledger.started_ns -= 10**10
+        with self.assertRaises(BudgetExceeded):
+            ledger.check("api", 0)
+
+    def test_estimate(self):
+        standard, pilot = estimate.estimate("standard"), estimate.estimate("pilot")
+        self.assertLess(pilot["total_usd"], standard["total_usd"])
+        self.assertAlmostEqual(standard["total_usd"], standard["claude_usd"] + standard["gpu_usd"], places=1)
+        self.assertGreater(standard["claude_by_phase"]["gen"], standard["claude_by_phase"]["lexicon"])
+        with self.assertRaises(ValueError):
+            estimate.estimate("huge")
+
+    def test_annotation_rules(self):
+        run_id = store.start_run(self.conn, "eval", "x", {})
+        store.add_examples(self.conn, [{"example_id": "e1", "dataset_version": "v", "task": "draft", "split": "test",
+                                        "input": {"text": "t"}}])
+        store.add_prediction(self.conn, run_id, "e1", {"drafts": []})
+        pid = self.conn.execute("SELECT id FROM predictions").fetchone()[0]
+        self.assertEqual(store.annotate(self.conn, pid, "bad", ["clumsy"])["verdict"], "bad")
+        store.annotate(self.conn, pid, "ok")  # a second verdict replaces the first
+        self.assertEqual(self.conn.execute("SELECT COUNT(*), verdict FROM annotations").fetchone()[:], (1, "ok"))
+        with self.assertRaises(ValueError):
+            store.annotate(self.conn, pid, "maybe")
+        with self.assertRaises(ValueError):
+            store.annotate(self.conn, pid, "bad", ["ugly"])
+        with self.assertRaises(LookupError):
+            store.annotate(self.conn, 999, "ok")
+        with self.assertRaises(ValueError):
+            store.start_run(self.conn, "dance", "x", {})
+
+    def test_drafting_with_swaps_and_restores_the_model(self):
+        before = llm.structured, wording.fact_check
+        with drafting_with(FakeStudent()):
+            self.assertIsNot(llm.structured, before[0])
+        self.assertEqual((llm.structured, wording.fact_check), before)
+
+    def test_bench_quality_scores_found_and_traps(self):
+        cases = [c for c in bench.load_cases(("seed",)) if c["id"] in ("sre-observability", "fe-a11y", "data-eng-spark-trap")]
+        ledger = self.ledger()
+        summary, samples = bench.quality(FakeStudent(), self.conn, ledger, cases, progress=lambda *_: None)
+        d = summary["drafting"]["all"]
+        self.assertEqual((d["cases"], d["accuracy"], d["empty_on_traps"], d["schema_errors"]), (3, 1.0, 1.0, 0))
+        self.assertEqual(samples[0]["drafts"][0], "Set up observability for 40 microservices, cutting incident detection"
+                                                  " time from 20 to 4 minutes.")
+        self.assertGreater(summary["placement"]["keywords"], 0)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM predictions").fetchone()[0], 3 + len(bench.load_placement()))
+
+    def test_seed_cases_are_well_formed(self):
+        cases = bench.load_cases(("seed",))
+        self.assertEqual(len({c["id"] for c in cases}), len(cases))
+        self.assertGreaterEqual(len({c["role"] for c in cases}), 15)   # many professions, not the owner's
+        for c in cases:
+            self.assertIn(c["expect"], ("draft", "none"))
+            self.assertTrue(c["keywords"])
+        for p in bench.load_placement():
+            ids = {a["id"] for a in p["achievements"]} | {""}
+            self.assertEqual(set(p["expected"]), set(p["keywords"]))
+            self.assertTrue(set(p["expected"].values()) <= ids)
+
+
+class DistillMonitorTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        self._db = config.DISTILL_DB
+        config.DISTILL_DB = TMP / f"monitor-{self.id().rsplit('.', 1)[-1]}.db"
+        self.client = TestClient(monitor.app)
+
+    def tearDown(self):
+        config.DISTILL_DB = self._db
+
+    def seed(self):
+        conn = store.connect()
+        run_id = store.start_run(conn, "train", "sft 1.7b", {"lr": 1e-4}, {"max_usd_claude": 5, "max_usd_gpu": 10,
+                                                                         "max_hours": 4})
+        for step in range(1, 6):
+            store.log_metrics(conn, run_id, step, {"train/loss": 2.0 / step})
+        store.log_cost(conn, run_id, "train", "gpu", 1.5, "H100", gpu_seconds=1350)
+        store.add_examples(conn, [{"example_id": f"e{i}", "dataset_version": "v1", "task": "draft", "split": "test",
+                                   "input": {"text": f"t{i}", "keywords": ["k"]}, "target": {"expect": "draft"}}
+                                  for i in range(3)])
+        store.add_prediction(conn, run_id, "e0", {"drafts": [], "rejected": []}, {"correct": True}, {"natural": 4})
+        store.add_prediction(conn, run_id, "e1", {"drafts": [], "rejected": []}, {"correct": False})
+        store.add_prediction(conn, run_id, "e2", {"drafts": [], "rejected": []}, {"correct": True}, {"natural": 2})
+        conn.close()
+        return run_id
+
+    def test_empty(self):
+        body = self.client.get("/api/distill/overview").json()
+        self.assertEqual((body["runs"], body["running"], body["to_tag"]), ([], False, 0))
+        self.assertEqual(self.client.get("/api/distill/runs/nope").status_code, 404)
+
+    def test_runs_curves_costs_and_tagging(self):
+        run_id = self.seed()
+        overview = self.client.get("/api/distill/overview").json()
+        self.assertTrue(overview["running"])
+        self.assertEqual(overview["runs"][0]["cost"]["gpu"], 1.5)
+        self.assertEqual(overview["to_tag"], 3)
+
+        run = self.client.get(f"/api/distill/runs/{run_id}").json()
+        self.assertEqual([p[1] for p in run["series"]["train/loss"]], [2.0, 1.0, 2 / 3, 0.5, 0.4])
+        self.assertEqual(run["cost"], {"api": 0, "gpu": 1.5})
+        self.assertEqual(run["predictions"], {"n": 3, "correct": 2})
+
+        queue = self.client.get(f"/api/distill/review?run_id={run_id}").json()
+        self.assertEqual([x["example_id"] for x in queue["items"]], ["e1", "e2", "e0"])   # wrong first, then low judge
+        self.assertIn("clumsy", queue["reasons"])
+
+        first = queue["items"][0]["id"]
+        ok = self.client.post("/api/distill/annotations", json={"prediction_id": first, "verdict": "bad",
+                                                                 "reasons": ["not_true"], "note": " invented "})
+        self.assertEqual(ok.json()["note"], "invented")
+        self.assertEqual(self.client.get("/api/distill/review").json()["total"], 2)
+        self.assertEqual(self.client.get("/api/distill/review?todo=false").json()["total"], 3)
+        self.assertEqual(self.client.post("/api/distill/annotations", json={"prediction_id": first, "verdict": "meh"}).status_code, 422)
+        self.assertEqual(self.client.post("/api/distill/annotations", json={"prediction_id": 999, "verdict": "ok"}).status_code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,7 +3,8 @@
   python -m jobtracker serve [--port 8000] [--host 127.0.0.1]
   python -m jobtracker monitor [--port 8100] [--host 127.0.0.1]   # chat telemetry dashboard (owner only)
   python -m jobtracker eval <command>               # the fixing process: flagged turns → eval cases (eval --help)
-  python -m jobtracker mcp                          # MCP server over stdio (for Cursor, Claude…)
+  python -m jobtracker distill <command>            # distilling drafting into a local model (distill/README.md)
+  python -m jobtracker mcp                    # MCP server over stdio (for Cursor, Claude…)
   python -m jobtracker mcp-config                   # print the MCP configuration for this machine
   python -m jobtracker actions                      # list actions + schemas
   python -m jobtracker <action> '<json payload>'    # run one action
@@ -51,6 +52,9 @@ def main(argv: list[str]) -> int:
     if argv[:2] == ["eval", "drafting"]:
         from .evals.drafting import main as run_drafting
         return run_drafting(argv[2:])
+    if argv[0] == "distill":
+        from .distill.cli import main as run_distill
+        return run_distill(argv[1:])
     if argv[0] == "eval":
         from .evals.runner import main as run_eval
         return run_eval(argv[1:])

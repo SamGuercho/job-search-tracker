@@ -1,0 +1,16 @@
+# Budget caps for distillation runs. The ledger (jobtracker/distill/budget.py) refuses any paid step that would go
+# over a cap, and training jobs checkpoint and stop when they reach one. 0 = nothing paid may run: set the caps
+# yourself before a paid phase (`python -m jobtracker distill estimate` shows what each phase should cost).
+
+[caps]
+max_usd_claude = 0.0      # LLM APIs: the Claude teacher (batch prices where batched) and judges
+max_usd_gpu = 0.0         # Modal GPU time
+max_hours = 72.0          # wall clock for one run, from its start
+
+# Modal list prices per GPU hour, used to turn GPU-seconds into dollars. Estimates: check https://modal.com/pricing
+# before a run and correct them here (the ledger reads this file at every run).
+[gpu_usd_per_hour]
+H100 = 3.95
+A100-80GB = 2.50
+L40S = 1.95
+A10G = 1.10

@@ -1,0 +1,39 @@
+[
+  {"id": "place-sre", "role": "devops-sre", "keywords": ["observability", "Terraform", "Kubernetes", "incident response"],
+   "achievements": [
+     {"id": "a1", "owner": "Fleetly", "text": "Set up Prometheus metrics and Grafana dashboards for 40 microservices, cutting detection time from 20 to 4 minutes."},
+     {"id": "a2", "owner": "Fleetly", "text": "Rewrote the hand-built AWS environments as Terraform modules reused by 6 teams."},
+     {"id": "a3", "owner": "Shopwise", "text": "Led the weekly on-call rotation and wrote blameless postmortems for every major outage."},
+     {"id": "a4", "owner": "Shopwise", "text": "Containerized 12 legacy services with Docker and ran them on Amazon ECS."}],
+   "expected": {"observability": "a1", "Terraform": "a2", "Kubernetes": "", "incident response": "a3"}},
+  {"id": "place-support", "role": "support", "keywords": ["ticketing system", "knowledge base", "SQL", "customer satisfaction"],
+   "achievements": [
+     {"id": "b1", "owner": "Calendo", "text": "Answered 60 customer requests a day in Zendesk with a 95% satisfaction score."},
+     {"id": "b2", "owner": "Calendo", "text": "Wrote 150 help-center articles that cut repeat questions by a third."},
+     {"id": "b3", "owner": "Telcom", "text": "Escalated billing bugs to engineering with clear reproduction steps."}],
+   "expected": {"ticketing system": "b1", "knowledge base": "b2", "SQL": "", "customer satisfaction": "b1"}},
+  {"id": "place-health", "role": "health-tech", "keywords": ["FHIR", "HIPAA", "EHR integration", "Python"],
+   "achievements": [
+     {"id": "c1", "owner": "LabLink", "text": "Connected the lab system to 14 hospital record systems through HL7 messages and FHIR resources."},
+     {"id": "c2", "owner": "LabLink", "text": "Encrypted patient records at rest and logged every access, passing the yearly HIPAA audit."},
+     {"id": "c3", "owner": "MedNote", "text": "Built the clinician dashboard in React used in 30 clinics."}],
+   "expected": {"FHIR": "c1", "HIPAA": "c2", "EHR integration": "c1", "Python": ""}},
+  {"id": "place-pm", "role": "product", "keywords": ["user research", "OKRs", "A/B testing", "roadmap"],
+   "achievements": [
+     {"id": "d1", "owner": "Clinicly", "text": "Interviewed 30 clinic managers and turned their needs into the scheduling plan for 2025."},
+     {"id": "d2", "owner": "Clinicly", "text": "Set quarterly goals and measurable key results with engineering and sales."},
+     {"id": "d3", "owner": "Booksy", "text": "Compared two onboarding flows on 20,000 new users and kept the one that raised activation by 9%."}],
+   "expected": {"user research": "d1", "OKRs": "d2", "A/B testing": "d3", "roadmap": "d1"}},
+  {"id": "place-sec", "role": "security", "keywords": ["SIEM", "penetration testing", "IAM", "security awareness"],
+   "achievements": [
+     {"id": "e1", "owner": "Bankr", "text": "Wrote 80 Splunk detection rules for lateral movement and triaged their alerts."},
+     {"id": "e2", "owner": "Bankr", "text": "Ran the quarterly phishing simulations and training for 1,200 employees."},
+     {"id": "e3", "owner": "Retailo", "text": "Rolled out single sign-on and least-privilege roles across 45 SaaS tools with Okta."}],
+   "expected": {"SIEM": "e1", "penetration testing": "", "IAM": "e3", "security awareness": "e2"}},
+  {"id": "place-data", "role": "data-engineering", "keywords": ["ETL", "Spark", "data modeling", "Airflow"],
+   "achievements": [
+     {"id": "f1", "owner": "Grocera", "text": "Built jobs that load sales data from 9 sources into Snowflake every night."},
+     {"id": "f2", "owner": "Grocera", "text": "Modelled the finance tables in dbt and documented every metric."},
+     {"id": "f3", "owner": "Adzy", "text": "Cut the reporting warehouse bill by 35% by partitioning the largest tables."}],
+   "expected": {"ETL": "f1", "Spark": "", "data modeling": "f2", "Airflow": ""}}
+]

@@ -531,6 +531,14 @@ scheduled task pulls each new image (continuous deployment to a home server), wi
 Python 3.11 and 3.13; on `main`, build the Docker image, start it and check `/health` (including the PDF engine),
 then publish it to the GitHub Container Registry as `ghcr.io/<owner>/job-search-tracker:latest`.
 
+### Distilling drafting into a local model
+
+Work in progress: a small open-weights model, served on the home server's CPU, learns to draft CV variants from
+Claude. The plan, the history of runs and the next step are in [`distill/README.md`](distill/README.md),
+[`distill/JOURNAL.md`](distill/JOURNAL.md) and [`distill/NEXT.md`](distill/NEXT.md). Commands:
+`python -m jobtracker distill status | estimate | bench`. The monitor's **Distill** tab shows the runs, spend against
+the budget caps, live training curves and a tagger.
+
 ### Docker image
 `Dockerfile`: Python 3.13 slim + LibreOffice (PDF export) + STIX Two Text (pinned release) · non-root user ·
 `/data`, `/output` and `/telemetry` volumes · health check on `/health` · JSON logs. `compose.yaml` runs it locally on the same

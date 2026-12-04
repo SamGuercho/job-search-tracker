@@ -1,0 +1,21 @@
+{
+  "speed": {
+    "long": {
+      "prompt_tokens": 1344,
+      "gen_tokens": 328,
+      "prompt_tps_cold": 37.50620777970282,
+      "gen_tps": 6.7,
+      "wall_ms_cold": 79744,
+      "wall_ms_warm": 60336.6
+    },
+    "short": {
+      "prompt_tokens": 135,
+      "gen_tokens": 145,
+      "prompt_tps_cold": 36.04640854946047,
+      "gen_tps": 11.1,
+      "wall_ms_cold": 15234,
+      "wall_ms_warm": 27178.7
+    }
+  },
+  "cost_usd": 0.0
+}

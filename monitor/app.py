@@ -1,4 +1,5 @@
-"""The monitor: a separate web app over the chat telemetry (reads it; writes only flags and eval cases).
+"""The monitor: a separate web app over the chat telemetry (reads it; writes only flags and eval cases) and over the
+distillation runs (distill.db: reads it; writes only the owner's annotations).
 
 Run it next to the app: `python -m jobtracker monitor [--port 8100]`. Owner only: behind `tailscale serve`
 (JOBTRACKER_TAILSCALE_USERS=1) the Tailscale login must be the owner's; with a password, the app's login cookie
@@ -19,7 +20,7 @@ from jobtracker import __version__, auth, config, users
 from jobtracker.evals import fixture
 from jobtracker.telemetry import flags, review
 
-from . import queries
+from . import distill_queries, queries
 
 WEB = Path(__file__).parent / "web"
 app = FastAPI(title="Ezri monitor", version=__version__)
@@ -223,6 +224,66 @@ def review_data(user: str = ""):
 def review_queue(full: bool = True):
     """What still needs fixing, with each flagged turn's whole trace (for the fixing process)."""
     return query(queries.review_queue, full)
+
+
+# ------------------------------------------------------------------ distillation (jobtracker/distill)
+
+_distill: dict = {"path": None, "conn": None}
+_distill_rw: dict = {"path": None, "conn": None}
+
+
+def _distill_conn(slot: dict, readonly: bool):
+    from jobtracker.distill import store as dstore
+    path = str(config.DISTILL_DB)
+    if slot["path"] != path:
+        if slot["conn"] is not None:
+            slot["conn"].close()
+        slot["conn"], slot["path"] = dstore.connect(config.DISTILL_DB, readonly=readonly), path
+    return slot["conn"]
+
+
+def distill_query(fn, *args):
+    with _lock:
+        return fn(_distill_conn(_distill, True), *args)
+
+
+class Annotation(BaseModel):
+    prediction_id: int
+    verdict: str
+    reasons: list[str] = []
+    note: str = ""
+
+
+@app.get("/api/distill/overview")
+def distill_overview():
+    """Runs, spend against the budget caps, and whether something is running (the page then polls)."""
+    return distill_query(distill_queries.overview)
+
+
+@app.get("/api/distill/runs/{run_id}")
+def distill_run(run_id: str):
+    out = distill_query(distill_queries.run, run_id)
+    if out is None:
+        raise HTTPException(404, "No such run")
+    return out
+
+
+@app.get("/api/distill/review")
+def distill_review(run_id: str = "", todo: bool = True, limit: int = 50):
+    return distill_query(distill_queries.review, run_id or None, todo, max(1, min(limit, 500)))
+
+
+@app.post("/api/distill/annotations")
+def distill_annotate(body: Annotation):
+    from jobtracker.distill import store as dstore
+    with _write_lock:
+        try:
+            return dstore.annotate(_distill_conn(_distill_rw, False), body.prediction_id, body.verdict, body.reasons,
+                                   body.note.strip())
+        except LookupError as e:
+            raise HTTPException(404, str(e)) from e
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
 
 
 @app.get("/")

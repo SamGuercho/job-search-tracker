@@ -1,0 +1,162 @@
+"""distill.db: everything a distillation run produces that the monitor shows (stdlib sqlite3, WAL).
+
+  runs         one row per run (bench, teacher, gen, train, eval): config, status, budget caps
+  metrics      time series per run (train/loss, val/loss, kl, eval/*, bench/*): what the live charts draw
+  costs        every paid unit: Claude tokens or GPU seconds, in USD (the budget ledger writes them)
+  examples     dataset rows: input, the teacher's target, tags (role family, difficulty), split
+  predictions  a run's output for an example, with code checks, judge scores and latency
+  annotations  the owner's ok / bad on a prediction (the tagger in the monitor writes them)
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from pathlib import Path
+
+from .. import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS runs (
+  run_id TEXT PRIMARY KEY, phase TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}', config_hash TEXT NOT NULL DEFAULT '', data_version TEXT NOT NULL DEFAULT '',
+  caps_json TEXT NOT NULL DEFAULT '{}', started_ns INTEGER NOT NULL, ended_ns INTEGER, note TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS metrics (
+  run_id TEXT NOT NULL, step INTEGER NOT NULL, ts_ns INTEGER NOT NULL, name TEXT NOT NULL, value REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS metrics_run ON metrics(run_id, name, step);
+CREATE TABLE IF NOT EXISTS costs (
+  id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, ts_ns INTEGER NOT NULL, phase TEXT NOT NULL, source TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_tokens INTEGER NOT NULL DEFAULT 0, gpu_seconds REAL NOT NULL DEFAULT 0, usd REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS costs_run ON costs(run_id);
+CREATE TABLE IF NOT EXISTS examples (
+  example_id TEXT PRIMARY KEY, dataset_version TEXT NOT NULL, task TEXT NOT NULL, split TEXT NOT NULL,
+  role_family TEXT NOT NULL DEFAULT '', difficulty TEXT NOT NULL DEFAULT '', tags_json TEXT NOT NULL DEFAULT '[]',
+  input_json TEXT NOT NULL, target_json TEXT, checks_json TEXT NOT NULL DEFAULT '{}', source TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS predictions (
+  id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, example_id TEXT NOT NULL, output_json TEXT NOT NULL,
+  checks_json TEXT NOT NULL DEFAULT '{}', judge_json TEXT NOT NULL DEFAULT '{}', latency_ms REAL, ts_ns INTEGER NOT NULL,
+  UNIQUE(run_id, example_id)
+);
+CREATE TABLE IF NOT EXISTS annotations (
+  id INTEGER PRIMARY KEY, prediction_id INTEGER NOT NULL, verdict TEXT NOT NULL, reasons_json TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '', ts_ns INTEGER NOT NULL, UNIQUE(prediction_id)
+);
+"""
+
+PHASES = ("bench", "teacher", "lexicon", "gen", "train", "eval")
+VERDICTS = ("ok", "bad")
+# The draft 👎 reasons of the app (telemetry/flags.py), so tags mean the same thing everywhere
+REASONS = {"not_true": "Not true", "clumsy": "Clumsy", "too_different": "Too different",
+           "missed_word": "Missed the word", "nothing_found": "Should have found one", "should_be_empty": "Should be empty"}
+
+
+def connect(path: Path | None = None, readonly: bool = False) -> sqlite3.Connection:
+    path = Path(path or config.DISTILL_DB)
+    if readonly:
+        if not path.exists():
+            connect(path).close()  # the monitor may open it before the first run
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30, check_same_thread=False)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.executescript(SCHEMA)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def config_hash(cfg: dict) -> str:
+    return hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def new_run_id(phase: str, name: str) -> str:
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    slug = "".join(c if c.isalnum() else "-" for c in name.lower()).strip("-")[:40]
+    return f"{stamp}-{phase}-{slug}" if slug else f"{stamp}-{phase}"
+
+
+def start_run(conn, phase: str, name: str, cfg: dict, caps: dict | None = None, data_version: str = "",
+              run_id: str | None = None) -> str:
+    if phase not in PHASES:
+        raise ValueError(f"Unknown phase {phase!r}: one of {', '.join(PHASES)}")
+    run_id = run_id or new_run_id(phase, name)
+    conn.execute("INSERT INTO runs (run_id, phase, name, status, config_json, config_hash, data_version, caps_json,"
+                 " started_ns) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (run_id, phase, name, "running", json.dumps(cfg, default=str), config_hash(cfg), data_version,
+                  json.dumps(caps or {}), time.time_ns()))
+    conn.commit()
+    return run_id
+
+
+def end_run(conn, run_id: str, status: str = "done", note: str = "") -> None:
+    conn.execute("UPDATE runs SET status = ?, ended_ns = ?, note = ? WHERE run_id = ?",
+                 (status, time.time_ns(), note, run_id))
+    conn.commit()
+
+
+def log_metrics(conn, run_id: str, step: int, values: dict[str, float]) -> None:
+    now = time.time_ns()
+    conn.executemany("INSERT INTO metrics (run_id, step, ts_ns, name, value) VALUES (?,?,?,?,?)",
+                     [(run_id, step, now, k, float(v)) for k, v in values.items() if v is not None])
+    conn.commit()
+
+
+def log_cost(conn, run_id: str, phase: str, source: str, usd: float, model: str = "", input_tokens: int = 0,
+             output_tokens: int = 0, cached_tokens: int = 0, gpu_seconds: float = 0.0) -> None:
+    conn.execute("INSERT INTO costs (run_id, ts_ns, phase, source, model, input_tokens, output_tokens, cached_tokens,"
+                 " gpu_seconds, usd) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                 (run_id, time.time_ns(), phase, source, model, input_tokens, output_tokens, cached_tokens,
+                  gpu_seconds, usd))
+    conn.commit()
+
+
+def spent(conn, run_id: str | None = None, source: str | None = None) -> float:
+    sql, args = "SELECT COALESCE(SUM(usd), 0) FROM costs WHERE 1=1", []
+    if run_id:
+        sql, args = sql + " AND run_id = ?", [*args, run_id]
+    if source:
+        sql, args = sql + " AND source = ?", [*args, source]
+    return float(conn.execute(sql, args).fetchone()[0])
+
+
+def add_examples(conn, rows: list[dict]) -> int:
+    conn.executemany(
+        "INSERT OR REPLACE INTO examples (example_id, dataset_version, task, split, role_family, difficulty, tags_json,"
+        " input_json, target_json, checks_json, source) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        [(r["example_id"], r["dataset_version"], r["task"], r["split"], r.get("role_family", ""),
+          r.get("difficulty", ""), json.dumps(r.get("tags", [])), json.dumps(r["input"]),
+          None if r.get("target") is None else json.dumps(r["target"]), json.dumps(r.get("checks", {})),
+          r.get("source", "")) for r in rows])
+    conn.commit()
+    return len(rows)
+
+
+def add_prediction(conn, run_id: str, example_id: str, output: dict, checks: dict | None = None,
+                   judge: dict | None = None, latency_ms: float | None = None) -> None:
+    conn.execute("INSERT OR REPLACE INTO predictions (run_id, example_id, output_json, checks_json, judge_json,"
+                 " latency_ms, ts_ns) VALUES (?,?,?,?,?,?,?)",
+                 (run_id, example_id, json.dumps(output), json.dumps(checks or {}), json.dumps(judge or {}),
+                  latency_ms, time.time_ns()))
+    conn.commit()
+
+
+def annotate(conn, prediction_id: int, verdict: str, reasons: list[str] = (), note: str = "") -> dict:
+    if verdict not in VERDICTS:
+        raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
+    unknown = [r for r in reasons if r not in REASONS]
+    if unknown:
+        raise ValueError(f"Unknown reason(s): {', '.join(unknown)}")
+    if not conn.execute("SELECT 1 FROM predictions WHERE id = ?", (prediction_id,)).fetchone():
+        raise LookupError("No such prediction")
+    conn.execute("INSERT INTO annotations (prediction_id, verdict, reasons_json, note, ts_ns) VALUES (?,?,?,?,?)"
+                 " ON CONFLICT(prediction_id) DO UPDATE SET verdict = excluded.verdict,"
+                 " reasons_json = excluded.reasons_json, note = excluded.note, ts_ns = excluded.ts_ns",
+                 (prediction_id, verdict, json.dumps(list(reasons)), note, time.time_ns()))
+    conn.commit()
+    return {"prediction_id": prediction_id, "verdict": verdict, "reasons": list(reasons), "note": note}

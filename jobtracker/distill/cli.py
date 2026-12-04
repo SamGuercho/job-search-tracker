@@ -1,0 +1,55 @@
+"""python -m jobtracker distill <command>   (see distill/README.md)
+
+  status                         runs so far, their status and spend; the budget caps
+  estimate [--plan pilot|standard]   what a data-generation + training run should cost, step by step (sends nothing)
+  bench --url URL --model NAME [--seed-only] [--speed-only] [--judge]
+                                 Phase 1: speed and zero-shot quality of a student served by llama-server at URL
+"""
+from __future__ import annotations
+
+import json
+
+from . import store
+from .budget import load_caps
+
+
+def _arg(argv: list[str], name: str, default: str | None = None) -> str | None:
+    return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
+
+
+def status() -> dict:
+    conn = store.connect()
+    try:
+        runs = [dict(r) for r in conn.execute(
+            "SELECT r.run_id, r.phase, r.name, r.status, r.started_ns, r.ended_ns,"
+            " COALESCE((SELECT SUM(usd) FROM costs c WHERE c.run_id = r.run_id), 0) AS usd"
+            " FROM runs r ORDER BY r.started_ns")]
+        return {"caps": load_caps().__dict__, "spent_usd": round(store.spent(conn), 4), "runs": runs}
+    finally:
+        conn.close()
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in {"-h", "--help", "help"}:
+        print(__doc__)
+        return 0
+    cmd = argv[0]
+    if cmd == "status":
+        print(json.dumps(status(), indent=2))
+        return 0
+    if cmd == "estimate":
+        from .estimate import estimate
+        print(json.dumps(estimate(_arg(argv, "--plan", "standard")), indent=2))
+        return 0
+    if cmd == "bench":
+        from .bench import run
+        url, model = _arg(argv, "--url", "http://127.0.0.1:8090"), _arg(argv, "--model")
+        if not model:
+            print("bench needs --model <name> (the GGUF the server runs, e.g. Qwen3-1.7B-Q4_K_M)")
+            return 2
+        sources = ("seed",) if "--seed-only" in argv else ("real", "seed")
+        out = run(url, model, sources, judge="--judge" in argv, speed_only="--speed-only" in argv)
+        print(json.dumps(out, indent=2, default=str))
+        return 0
+    print(f"Unknown distill command {cmd!r}.\n{__doc__}")
+    return 2

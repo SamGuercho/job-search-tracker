@@ -31,3 +31,8 @@ deploy/home-server/codex/
 
 # Browser extension packages (built by store/build.sh)
 store/dist/
+
+# Distillation (distill/README.md): datasets, adapters, and samples that may quote the owner's CV
+distill/data/
+distill/adapters/
+distill/runs/*/samples.jsonl

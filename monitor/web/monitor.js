@@ -457,7 +457,135 @@ async function reviewPage(tab) {
         Object.entries(cats).map(([, flags]) => flags.map((f) => flagItem(f, reload))))));
 }
 
-// ------------------------------------------------------------------ routing
+// ------------------------------------------------------------------ distillation (jobtracker/distill)
+// Runs of the student-teacher work: spend against the budget caps, live curves while a run trains, and the tagger.
+const hrs = (v) => (v === null || v === undefined ? "–" : v < 1 ? `${Math.round(v * 60)} min` : `${v.toFixed(1)} h`);
+const PHASE_LABEL = { bench: "Student benchmark", teacher: "Teacher choice", lexicon: "Keyword lexicon", gen: "Dataset", train: "Training", eval: "Evaluation" };
+
+function budgetBar(label, spent, cap, fmt = usd) {
+  const share = cap > 0 ? Math.min(1, spent / cap) : spent > 0 ? 1 : 0;
+  const cls = (cap > 0 ? spent / cap >= 0.9 : spent > 0) ? "bad" : cap > 0 && spent / cap >= 0.7 ? "warn" : "";
+  return h("div", { class: `tile ${cls}` }, h("div", { class: "label" }, label), h("div", { class: "value" }, fmt(spent)),
+    h("div", { class: "bar", role: "meter", "aria-valuenow": spent, "aria-valuemax": cap, "aria-label": label }, h("i", { style: { width: `${Math.round(share * 100)}%` } })),
+    h("div", { class: "sub" }, cap > 0 ? `of ${fmt(cap)} cap` : "no cap set: paid steps refuse to run"));
+}
+
+function lineChart(name, points) {
+  const W = 320, H = 130, L = 40, B = 18, T = 8, R = 8;
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pad = (y1 - y0) * 0.08 || Math.abs(y1) * 0.1 || 1;
+  const lo = y0 - pad, hi = y1 + pad;
+  const X = (v) => L + (W - L - R) * (x1 === x0 ? 0.5 : (v - x0) / (x1 - x0));
+  const Y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const fmt = (v) => (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString() : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3));
+  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": `${name} by step` });
+  for (const v of [lo, (lo + hi) / 2, hi]) g.append(svg("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), class: "gridline" }), svg("text", { x: L - 4, y: Y(v) + 4, "text-anchor": "end" }, fmt(v)));
+  g.append(svg("text", { x: L, y: H - 4 }, `step ${x0}`), svg("text", { x: W - R, y: H - 4, "text-anchor": "end" }, `${x1}`));
+  if (points.length === 1) g.append(svg("circle", { cx: X(xs[0]), cy: Y(ys[0]), r: 3, fill: "var(--series-1)" }));
+  else g.append(svg("polyline", { points: points.map((p) => `${X(p[0])},${Y(p[1])}`).join(" "), fill: "none", stroke: "var(--series-1)", "stroke-width": 2, "stroke-linejoin": "round" }));
+  const last = points[points.length - 1];
+  return h("div", { class: "card chart" }, h("div", { class: "chart-head" }, h("b", {}, name), h("span", { class: "muted small" }, `last ${fmt(last[1])}`)), g);
+}
+
+async function distillPage() {
+  const d = await get("/api/distill/overview");
+  mount(root,
+    h("h1", {}, "Distillation"),
+    h("div", { class: "muted small" }, "A small local model learning to draft CV variants from Claude. Plan, history and next step: distill/README.md, JOURNAL.md, NEXT.md."),
+    h("div", { class: "tiles" },
+      budgetBar("API spend (teacher, judges)", d.spent.api, d.caps.api),
+      budgetBar("GPU spend (Modal)", d.spent.gpu, d.caps.gpu),
+      h("div", { class: "tile" }, h("div", { class: "label" }, "Runs"), h("div", { class: "value" }, num(d.runs.length)), h("div", { class: "sub" }, d.running ? "one is running · live" : "none running")),
+      h("a", { class: `tile link ${d.to_tag ? "warn" : ""}`, href: "#/distill/review" }, h("div", { class: "label" }, "To tag"), h("div", { class: "value" }, num(d.to_tag)), h("div", { class: "sub" }, "outputs without your verdict"))),
+    h("div", { class: "card" }, h("h2", {}, "Runs"), table(["Started", "Phase", "Name", "Status", "Time", "API", "GPU", "Outputs"],
+      d.runs.map((r) => [when(r.started_ns), PHASE_LABEL[r.phase] || r.phase, r.name, chip(r.status), hrs(r.hours), usd(r.cost.api), usd(r.cost.gpu), num(r.predictions)]),
+      [4, 5, 6, 7], (j) => { location.hash = `#/distill/r/${encodeURIComponent(d.runs[j].run_id)}`; })));
+  if (d.running) timer = setTimeout(() => route(true), 3000);
+}
+
+async function distillRunPage(id) {
+  const r = await get(`/api/distill/runs/${encodeURIComponent(id)}`);
+  const caps = r.caps || {};
+  const names = Object.keys(r.series).sort();
+  mount(root,
+    h("div", { class: "crumbs" }, h("a", { href: "#/distill" }, "← Distillation"), chip(r.status), h("span", { class: "muted small" }, r.run_id)),
+    h("h1", {}, `${PHASE_LABEL[r.phase] || r.phase}: ${r.name}`),
+    r.note && h("div", { class: "card small" }, r.note),
+    h("div", { class: "tiles" },
+      budgetBar("Time", r.hours, caps.max_hours || 0, hrs),
+      budgetBar("API spend", r.cost.api, caps.max_usd_claude || 0),
+      budgetBar("GPU spend", r.cost.gpu, caps.max_usd_gpu || 0),
+      h("a", { class: "tile link", href: `#/distill/review/${encodeURIComponent(r.run_id)}` }, h("div", { class: "label" }, "Outputs"), h("div", { class: "value" }, num(r.predictions.n)),
+        h("div", { class: "sub" }, r.predictions.n ? `${num(r.predictions.correct)} pass the checks · tag them →` : "none"))),
+    names.length ? h("div", { class: "charts" }, names.map((n) => lineChart(n, r.series[n]))) : h("div", { class: "card empty" }, "No metrics yet."),
+    h("div", { class: "card" }, h("h2", {}, "Costs"), table(["Phase", "Source", "Model / GPU", "Items", "Input", "Cached", "Output", "GPU time", "Cost"],
+      r.costs.map((c) => [c.phase, c.source, c.model, num(c.items), num(c.input_tokens), num(c.cached_tokens), num(c.output_tokens), c.gpu_seconds ? hrs(c.gpu_seconds / 3600) : "–", usd(c.usd)]), [3, 4, 5, 6, 7, 8])),
+    h("details", { class: "card" }, h("summary", {}, `Config ${r.config_hash} · data ${r.data_version || "–"}`), h("pre", { class: "json" }, JSON.stringify(r.config, null, 2))));
+  if (r.status === "running") timer = setTimeout(() => route(true), 3000);
+}
+
+let tagIndex = 0;
+async function distillReview(runId) {
+  const showAll = location.hash.includes("all=1");
+  const d = await get(`/api/distill/review?run_id=${encodeURIComponent(runId || "")}&todo=${!showAll}&limit=500`);
+  if (tagIndex >= d.items.length) tagIndex = Math.max(0, d.items.length - 1);
+  const x = d.items[tagIndex];
+  const reasons = new Set(x?.annotation?.reasons || []);
+  const note = h("input", { type: "text", placeholder: "Note (optional)", value: x?.annotation?.note || "", class: "note" });
+  const save = async (verdict) => {
+    await send("POST", "/api/distill/annotations", { prediction_id: x.id, verdict, reasons: [...reasons], note: note.value });
+    if (showAll) tagIndex += 1;
+    route(true);
+  };
+  const keys = (e) => {
+    if (!x || e.target.tagName === "INPUT") return;
+    if (e.key === "o" || e.key === "1") save("ok");
+    else if (e.key === "b" || e.key === "2") save("bad");
+    else if (e.key === "j" || e.key === "ArrowRight") { tagIndex = Math.min(d.items.length - 1, tagIndex + 1); route(true); }
+    else if (e.key === "k" || e.key === "ArrowLeft") { tagIndex = Math.max(0, tagIndex - 1); route(true); }
+  };
+  document.onkeydown = keys;
+  const base = `#/distill/review${runId ? `/${encodeURIComponent(runId)}` : ""}`;
+  mount(root,
+    h("div", { class: "crumbs" }, h("a", { href: runId ? `#/distill/r/${encodeURIComponent(runId)}` : "#/distill" }, runId ? "← Run" : "← Distillation"),
+      h("a", { href: showAll ? base : `${base}?all=1` }, showAll ? "Only untagged" : "Show tagged too")),
+    h("h1", {}, "Tag outputs"),
+    h("div", { class: "muted small" }, "Most useful first: outputs the code checks found wrong, then the lowest judge scores. Keys: o = ok, b = bad, j / k = next / previous."),
+    !x ? h("div", { class: "card empty" }, "Nothing to tag.") : h("div", { class: "card tag-card" },
+      h("div", { class: "tag-meta" }, h("b", {}, `${tagIndex + 1} of ${d.total}`),
+        x.checks.correct === false ? h("span", { class: "chip critical" }, "✕ fails the checks") : x.checks.correct === true ? h("span", { class: "chip good" }, "✓ passes the checks") : null,
+        h("span", { class: "chip" }, x.task), x.role_family && h("span", { class: "chip" }, x.role_family), x.difficulty && h("span", { class: "chip" }, x.difficulty),
+        h("span", { class: "chip" }, x.source), h("span", { class: "muted small" }, `${ms(x.latency_ms)} · ${x.run_id}`)),
+      x.task === "draft" ? [
+        h("div", { class: "tag-label" }, "Original"), h("p", { class: "tag-original" }, `${x.input.lead || ""} ${x.input.text}`.trim()),
+        h("div", { class: "tag-label" }, "Keywords"), h("p", {}, (x.input.keywords || []).map((k) => h("span", { class: "chip kw" }, k))),
+        h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
+        h("div", { class: "tag-label" }, `Drafts (${x.output.drafts.length})`),
+        x.output.drafts.length ? h("ol", { class: "tag-drafts" }, x.output.drafts.map((dr) => h("li", {}, `${dr.lead || ""} ${dr.text}`.trim(), dr.evidence && h("div", { class: "muted small" }, `evidence: “${dr.evidence}” · ${dr.edit}`))))
+          : h("p", { class: "muted" }, "No draft."),
+        x.output.rejected?.length > 0 && h("details", {}, h("summary", { class: "small" }, `${x.output.rejected.length} rejected by the code checks`),
+          h("ul", { class: "small" }, x.output.rejected.map((rj) => h("li", {}, rj.text, h("span", { class: "muted" }, ` · ${rj.reason}`))))),
+      ] : [
+        h("div", { class: "tag-label" }, "Keywords → achievement (expected / given)"),
+        table(["Keyword", "Expected", "Given"], Object.entries(x.target || {}).map(([k, want]) => {
+          const got = x.output.slots?.[k.toLowerCase()];
+          return [k, want || "(gap)", h("span", { class: got === want ? "" : "wrong" }, got === undefined ? "–" : got || "(gap)")];
+        })),
+        h("details", {}, h("summary", { class: "small" }, "Achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
+      ],
+      x.judge && Object.keys(x.judge).length > 0 && h("div", { class: "small muted" }, `Judge: natural ${x.judge.natural ?? "–"} · minimal ${x.judge.minimal ?? "–"} · truthful ${x.judge.truthful ?? "–"}`),
+      h("div", { class: "tag-reasons" }, Object.entries(d.reasons).map(([id, label]) => h("button", { class: `reason ${reasons.has(id) ? "on" : ""}`, "aria-pressed": reasons.has(id),
+        onclick: (e) => { reasons.has(id) ? reasons.delete(id) : reasons.add(id); e.currentTarget.classList.toggle("on"); e.currentTarget.setAttribute("aria-pressed", reasons.has(id)); } }, label))),
+      note,
+      h("div", { class: "tag-actions" },
+        h("button", { class: "ok", onclick: () => save("ok") }, "✓ OK"), h("button", { class: "bad", onclick: () => save("bad") }, "✕ Bad"),
+        h("span", { class: "spacer" }),
+        h("button", { onclick: () => { tagIndex = Math.max(0, tagIndex - 1); route(true); }, disabled: tagIndex === 0 }, "← Previous"),
+        h("button", { onclick: () => { tagIndex = Math.min(d.items.length - 1, tagIndex + 1); route(true); }, disabled: tagIndex >= d.items.length - 1 }, "Next →")),
+      x.annotation && h("div", { class: "small muted" }, `Tagged ${x.annotation.verdict}${x.annotation.reasons.length ? ` (${x.annotation.reasons.map((r) => d.reasons[r] || r).join(", ")})` : ""}`)));
+}
+
 // ---------------------------------------------------------------------- email
 // The email check (services/mail.py): counts and traits only, never an email's content, except those shared on purpose.
 const pct = (v) => (v === null || v === undefined ? "–" : `${Math.round(100 * v)}%`);
@@ -522,8 +650,10 @@ async function route(refresh = false) {
   clearTimeout(timer);
   hideTip();
   const hash = location.hash.slice(1) || "/";
-  const section = hash === "/" ? "dashboard" : hash.startsWith("/review") ? "review" : hash.startsWith("/mail") ? "mail" : "conversations";
+  const section = hash === "/" ? "dashboard" : hash.startsWith("/review") ? "review" : hash.startsWith("/mail") ? "mail" : hash.startsWith("/distill") ? "distill" : "conversations";
+  if (!hash.startsWith("/distill/review")) document.onkeydown = null;
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === section);
+  document.querySelector("nav a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });  // narrow screens: the bar scrolls
   refreshReviewCount();
   const y = scrollY;
   try {
@@ -532,6 +662,9 @@ async function route(refresh = false) {
     else if (hash.startsWith("/conversations")) await conversationList();
     else if (hash.startsWith("/review")) await reviewPage(hash.split("/")[2] || "queue");
     else if (hash.startsWith("/mail")) await mailPage();
+    else if (hash.startsWith("/distill/review")) await distillReview(decodeURIComponent((hash.split("?")[0].split("/")[3]) || ""));
+    else if (hash.startsWith("/distill/r/")) await distillRunPage(decodeURIComponent(hash.slice(11)));
+    else if (hash.startsWith("/distill")) await distillPage();
     else await dashboard();
     if (refresh) scrollTo(0, y);
   } catch (e) {
