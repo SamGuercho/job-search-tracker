@@ -575,18 +575,27 @@ async function distillReview(runId) {
     h("div", { class: "muted small" }, "Most useful first: outputs the code checks found wrong, then the lowest judge scores. Keys: o = ok, b = bad, j / k = next / previous."),
     !x ? h("div", { class: "card empty" }, "Nothing to tag.") : h("div", { class: "card tag-card" },
       h("div", { class: "tag-meta" }, h("b", {}, `${tagIndex + 1} of ${d.total}`),
-        x.checks.correct === false ? h("span", { class: "chip critical" }, "✕ fails the checks") : x.checks.correct === true ? h("span", { class: "chip good" }, "✓ passes the checks") : null,
+        x.checks.teacher_label ? h("span", { class: "chip" }, "teacher label") : x.checks.correct === false ? h("span", { class: "chip critical" }, "✕ fails the checks") : x.checks.correct === true ? h("span", { class: "chip good" }, "✓ passes the checks") : null,
         h("span", { class: "chip" }, x.task), x.role_family && h("span", { class: "chip" }, x.role_family), x.difficulty && h("span", { class: "chip" }, x.difficulty),
         h("span", { class: "chip" }, x.source), h("span", { class: "muted small" }, `${ms(x.latency_ms)} · ${x.run_id}`)),
       x.task === "draft" ? [
         h("div", { class: "tag-label" }, "Original"), h("p", { class: "tag-original" }, `${x.input.lead || ""} ${x.input.text}`.trim()),
         h("div", { class: "tag-label" }, "Keywords"), h("p", {}, (x.input.keywords || []).map((k) => h("span", { class: "chip kw" }, k))),
-        h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
+        x.checks.teacher_label
+          ? h("div", { class: "tag-label" }, "The teacher's label: are these drafts right, or is no draft right?")
+          : h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
         h("div", { class: "tag-label" }, `Drafts (${x.output.drafts.length})`),
         x.output.drafts.length ? h("ol", { class: "tag-drafts" }, x.output.drafts.map((dr) => h("li", {}, `${dr.lead || ""} ${dr.text}`.trim(), dr.evidence && h("div", { class: "muted small" }, `evidence: “${dr.evidence}” · ${dr.edit}`))))
           : h("p", { class: "muted" }, "No draft."),
         x.output.rejected?.length > 0 && h("details", {}, h("summary", { class: "small" }, `${x.output.rejected.length} rejected by the code checks`),
           h("ul", { class: "small" }, x.output.rejected.map((rj) => h("li", {}, rj.text, h("span", { class: "muted" }, ` · ${rj.reason}`))))),
+      ] : x.checks.teacher_label ? [
+        h("div", { class: "tag-label" }, `The teacher's placement (${x.input.owner || ""}): is each keyword on the right achievement, and each gap right?`),
+        table(["Keyword", "Achievement", "Why"], Object.entries(x.output.slots || {}).map(([k, id]) => {
+          const a = (x.input.achievements || []).find((a) => a.id === id);
+          return [k, a ? a.text : h("span", { class: "muted" }, "(gap: none fits)"), h("span", { class: "muted small" }, x.output.why?.[k] || "")];
+        })),
+        h("details", {}, h("summary", { class: "small" }, "All achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
       ] : [
         h("div", { class: "tag-label" }, "Keywords → achievement (expected / given)"),
         table(["Keyword", "Expected", "Given"], Object.entries(x.target || {}).map(([k, want]) => {

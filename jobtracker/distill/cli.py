@@ -13,6 +13,7 @@
                                  --pilot N labels only N drafting cases; --batch labels through the Message
                                  Batches API (half price, hours); resumable, run it again to continue
   watch [RUN_ID] [--every SECONDS]   wait for a run (default: the running one) to end, then push a notification
+  tag [--draft 80] [--place 20]  queue a sample of the teacher's labels in the monitor's tagger (free)
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -82,6 +83,12 @@ def main(argv: list[str]) -> int:
                       cap_usd=float(cap) if cap else None, stop_after=_arg(argv, "--stop-after", "") or "",
                       mode="batch" if "--batch" in argv else "sync")
         print(json.dumps(out, indent=2, default=str))
+        return 0
+    if cmd == "tag":
+        from . import gen, store
+        conn = store.connect()
+        rid = gen.tag_sample(conn, int(_arg(argv, "--draft", "80")), int(_arg(argv, "--place", "20")))
+        print(f"Queued in the tagger: run {rid} (monitor #/distill/review/{rid})")
         return 0
     if cmd == "watch":
         from .notify import watch

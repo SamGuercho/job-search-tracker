@@ -21,6 +21,7 @@ from pathlib import Path
 from .budget import Ledger
 
 EST_USD_PER_CALL = 0.004    # reserved per request against the cap before a batch is sent (Sonnet high ≈ $0.002)
+EST_USD_PER_CALL_BY_MODEL = {"haiku": 0.001}   # cheaper models reserve less (Haiku low ≈ $0.0004 in batch)
 MAX_ATTEMPTS = 2            # a request that errors twice fails its item
 MAX_ROUNDS = 6
 CHUNK = 5_000               # requests per batch (the API takes up to 100k / 256 MB)
@@ -85,6 +86,8 @@ class AnthropicBatches:
         from .teacher import Teacher
         t = Teacher(spec)
         self.model, self.effort = t.model, t.effort
+        self.est_usd_per_call = next((v for k, v in EST_USD_PER_CALL_BY_MODEL.items() if k in self.model),
+                                     EST_USD_PER_CALL)
         # one client for the whole run: a throwaway client is closed by Python while its results still stream
         self.client = claude.client()
 
@@ -136,7 +139,7 @@ def send(service, requests: dict[str, tuple], cache: Cache, ledger: Ledger, stat
     for i in range(0, len(items), CHUNK):
         chunk = dict(items[i:i + CHUNK])
         with lock:
-            ledger.check("api", EST_USD_PER_CALL * len(chunk))
+            ledger.check("api", getattr(service, "est_usd_per_call", EST_USD_PER_CALL) * len(chunk))
         bid = service.submit(chunk)
         flight[bid] = list(chunk)
         state.parent.mkdir(parents=True, exist_ok=True)

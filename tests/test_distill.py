@@ -238,6 +238,10 @@ class DistillTests(unittest.TestCase):
             if schema is gen._Kws:
                 return gen._Kws(keywords=[gen._Kw(keyword=f"kw{i}-{text[7:12]}", kind="tool", aliases=[])
                                           for i in range(14)])
+            if schema is gen._Screen:
+                cands = text.split("KEYWORDS:\n")[1].splitlines()
+                return gen._Screen(keywords=[gen._Check(keyword=k, verdict=("supported", "near_miss", "unrelated")[i % 3])
+                                             for i, k in enumerate(cands)])
             if schema is gen._Personas:
                 n = int(re.search(r"dataset: (\d+)", instructions).group(1))
                 return gen._Personas(personas=[gen._Persona(
@@ -276,6 +280,8 @@ class DistillTests(unittest.TestCase):
         self.assertEqual(first["place_examples"], 6)
         self.assertEqual(again["draft_examples"], first["draft_examples"])   # resumed: nothing paid twice
         self.assertEqual(calls["_Personas"], 3)
+        self.assertEqual(calls["_Screen"], 48)                              # once per achievement, not again
+        self.assertTrue({"close", "near"} <= set(first["bands"]))
         rows = self.conn.execute("SELECT split, role_family, tags_json FROM examples WHERE dataset_version = ?",
                                  (gen.DATASET,)).fetchall()
         by_persona = {}
@@ -351,6 +357,39 @@ class DistillTests(unittest.TestCase):
             ids = {a["id"] for a in p["achievements"]} | {""}
             self.assertEqual(set(p["expected"]), set(p["keywords"]))
             self.assertTrue(set(p["expected"].values()) <= ids)
+
+
+    def test_tag_sample_queues_teacher_labels_for_the_tagger(self):
+        from jobtracker.distill import gen
+        work = TMP / "tag"
+        (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        try:
+            cases = [{"id": f"p{i}:0:kw{i}", "band": band} for i, band in enumerate(["close"] * 6 + ["near"] * 3 + ["far"] * 2)]
+            gen._save(gen.CASES, cases)
+            rows = [{"example_id": f"{gen.DATASET}:draft:{c['id']}", "dataset_version": gen.DATASET, "task": "draft",
+                     "split": "train", "tags": [c["band"], "draft", "swap", "persona:p"], "input": {"text": "t", "keywords": ["k"]},
+                     "target": {"drafts": [{"text": "d"}]}, "checks": {"rejected": [{"text": "r", "reason": "x"}]}}
+                    for c in cases]
+            rows.append({"example_id": f"{gen.DATASET}:draft:old", "dataset_version": gen.DATASET, "task": "draft",
+                         "split": "train", "tags": ["close", "none"], "input": {}, "target": {"drafts": []}, "checks": {}})
+            rows += [{"example_id": f"{gen.DATASET}:place2:p{i}:0", "dataset_version": gen.DATASET, "task": "place",
+                      "split": "train", "tags": [], "input": {"achievements": [{"id": "a1", "text": "x"}]},
+                      "target": {"slots": {"k": "a1"}, "why": {"k": "w"}}} for i in range(3)]
+            store.add_examples(self.conn, rows)
+            rid = gen.tag_sample(self.conn, n_draft=5, n_place=2)
+        finally:
+            config.DISTILL_DIR = saved
+        preds = self.conn.execute("SELECT example_id, output_json, checks_json FROM predictions WHERE run_id = ?",
+                                  (rid,)).fetchall()
+        ids = [p[0] for p in preds]
+        self.assertEqual(sum(":place2:" in i for i in ids), 2)
+        self.assertNotIn(f"{gen.DATASET}:draft:old", ids)              # only labels of the current cases
+        self.assertGreaterEqual(sum(":draft:" in i for i in ids), 3)
+        draft = next(json.loads(p[1]) for p in preds if ":draft:" in p[0])
+        self.assertEqual(draft["rejected"][0]["reason"], "x")          # the drafts the teacher's checks rejected
+        self.assertTrue(all(json.loads(p[2])["teacher_label"] for p in preds))
+        self.assertEqual(self.conn.execute("SELECT status FROM runs WHERE run_id = ?", (rid,)).fetchone()[0], "done")
 
 
 class DistillMonitorTests(unittest.TestCase):

@@ -61,13 +61,17 @@ project. The ledger refuses any call that would pass it, whatever the run's own 
 3. **Personas** (Opus): per role family, 4 people per call, 8 achievements each, written from real requirement
    lines and the family's vocabulary, with explicit style variety (length, verbs, numbers, acronyms).
 4. **Embeddings** (OpenAI `text-embedding-3-small`, 256 dims, ~free): achievements and keywords.
-5. **Cases** (free): near-duplicate achievements dropped (cosine > 0.93); for each achievement, keywords drawn by
-   similarity band so difficulty is spread: `close` (likely a swap), `mid` (synonym or restructure), `far` and
-   `other` family (likely traps), `pair` (two keywords).
-6. **Labels** (the teacher): `wording.draft_for`, the production code with its checks, fact check and retry, with
+5. **Support screen** (Haiku, batch, ~$0.25): each achievement's 15 nearest canonical keywords (seen in ≥ 2
+   postings, ≤ 3 words) marked supported / near miss / unrelated. Embedding similarity alone measures topic, not
+   truth: the pilot's similarity bands gave 72% cases with nothing true to draft.
+6. **Cases** (free, `cases-v3.json`): near-duplicate achievements dropped (cosine > 0.93); per achievement, bands
+   `close` (a supported keyword), `pair` (two supported, or supported + near miss), `near` (a near miss: the hard
+   trap), `far` and `other` (easy traps from the own family far away, or another family). About 25% traps.
+7. **Labels** (the teacher): `wording.draft_for`, the production code with its checks, fact check and retry, with
    the teacher in place of the app's model. Kept drafts are targets; the drafts it rejected are kept as negatives.
-7. **Placement** (the teacher): the PLACE prompt on each persona's achievements with keywords of a real posting.
-8. **Report and gate**: near duplicates, first-word variety, family balance, trap share, coverage of real
+8. **Placement** (the teacher): the PLACE prompt on each persona's achievements with a mix of supported keywords,
+   near misses and keywords of a real posting.
+9. **Report and gate**: near duplicates, first-word variety, family balance, trap share, coverage of real
    requirement lines, leakage between splits, label yield. `data/<dataset>/report.json` and the run's report.md.
 
 Every stage saves to `data/<dataset>/` and is skipped when done, so `distill gen` resumes after a stop.

@@ -47,7 +47,17 @@ HELD_OUT_FAMILIES = ("technical-writing", "program-management")   # the "unseen 
 # Not the focus (the owner targets high-tech roles: R&D, support, DevOps, health, cyber…): half the personas
 NON_TECH = ("finance", "people-ops", "sales", "marketing", "legal", "operations")
 SPLIT = (0.8, 0.1, 0.1)
-BANDS = {"close": 0.35, "mid": 0.25, "far": 0.15, "other": 0.10, "pair": 0.15}
+# Case sampling, v3. The pilot (v1, embedding bands): 72% of cases had nothing true to draft. v2 (canonical keywords,
+# nearest in the whole lexicon) still 73% on a 60-label check: embedding similarity measures topic, not truth. So a
+# cheap screen (Haiku) first marks each achievement's nearest keywords supported / near miss / unrelated, and:
+# - close = a supported keyword (should get a draft); pair = two supported, or supported + near miss
+# - near  = a near miss: related but not true, the hard trap (today's production model inserts those)
+# - far / other = easy traps: the persona's own family far away (similarity < FAR_SIM), or another family
+CASES = "cases-v3.json"
+BANDS = {"close": 0.58, "near": 0.14, "far": 0.06, "other": 0.04, "pair": 0.18}
+KW_MIN_COUNT, KW_MAX_WORDS = 2, 3     # canonical keywords only: one-off phrases read clumsily when forced in
+SCREEN_N, FAR_SIM = 15, 0.35
+SCREENER = EXTRACTOR
 
 _lock = threading.Lock()
 
@@ -342,57 +352,125 @@ def dedupe(keys: list[str], vectors, threshold: float = 0.93) -> set[str]:
     return drop
 
 
-def stage_cases(personas: list[dict], lex: dict, emb: dict, per_achievement: float = 1.5,
-                progress=print) -> list[dict]:
-    if (have := _load("cases.json")) is not None:
-        return have
+def _canonical(lex: dict, emb: dict) -> list[str]:
+    return [k for k in lex if lex[k]["count"] >= KW_MIN_COUNT and len(k.split()) <= KW_MAX_WORDS
+            and k in emb["keywords"]]
+
+
+class _Check(BaseModel):
+    keyword: str
+    verdict: Literal["supported", "near_miss", "unrelated"]
+
+
+class _Screen(BaseModel):
+    keywords: list[_Check]
+
+
+SCREEN = """You check keywords from job postings against one CV achievement (a bullet point of past work).
+For each keyword, say whether a careful CV writer could work it into this achievement truthfully:
+- supported: the achievement already shows it: the same activity or skill in other words, the standard or broader
+  name for what was done, a tool or method the text clearly involves. Using it would add no new claim.
+- near_miss: same topic, but claiming it would overstate or change what was done: a different tool of the same kind,
+  a bigger scope, a role or activity the text doesn't show, a result it doesn't state.
+- unrelated: nothing to do with this achievement.
+Judge only from the text; don't assume what the person probably also did. Return every keyword once, spelled as
+given."""
+
+
+def _screen(item: tuple, structured) -> dict:
+    key, text, cands = item
+    out = structured(SCREEN, f"ACHIEVEMENT: {text}\n\nKEYWORDS:\n" + "\n".join(cands), _Screen)
+    wanted = {c.lower() for c in cands}
+    return {"key": key, "verdicts": {c.keyword.strip().lower(): c.verdict for c in out.keywords
+                                     if c.keyword.strip().lower() in wanted}}
+
+
+def stage_screen(personas: list[dict], lex: dict, emb: dict, ledger: Ledger, mode: str = "sync", workers: int = 8,
+                 progress=print, service=None, poll_s: float = 60.0) -> dict:
+    """achievement key -> {keyword (lexicon key): supported | near_miss | unrelated}, for its SCREEN_N nearest
+    canonical keywords not already written in it."""
+    have = _load("screen.json") or {}
     np = _np()
+    texts = {f"{p['id']}:{i}": a for p in personas for i, a in enumerate(p["achievements"])}
+    todo = [k for k in texts if k not in have]
+    if todo:
+        kw_names = _canonical(lex, emb)
+        sims = _matrix([emb["achievements"][k] for k in todo]) @ _matrix([emb["keywords"][k] for k in kw_names]).T
+        items = []
+        for row, key in enumerate(todo):
+            low = texts[key].lower()
+            near = [kw_names[i] for i in np.argsort(-sims[row])[:60] if kw_names[i] not in low][:SCREEN_N]
+            items.append((key, texts[key], [lex[k]["keyword"] for k in near]))
+        for r in _make(items, _screen, ledger, mode, "screen", workers, progress, service, poll_s, spec=SCREENER,
+                       save=False):
+            have[r["key"]] = r["verdicts"]
+        _save("screen.json", have)
+    n = Counter(v for d in have.values() for v in d.values())
+    progress(f"screen: {len(have)} achievements · {dict(n)}")
+    return have
+
+
+def stage_cases(personas: list[dict], lex: dict, emb: dict, screen: dict, per_achievement: float = 1.5,
+                progress=print) -> list[dict]:
+    if (have := _load(CASES)) is not None:
+        return have
     rnd = random.Random(23)
     keys = [f"{p['id']}:{i}" for p in personas for i in range(len(p["achievements"]))]
     if not keys:
         raise RuntimeError("No personas: the personas stage made none (see the log for skipped calls)")
     A = _matrix([emb["achievements"][k] for k in keys])
     dropped = dedupe(keys, A)
-    kw_names = [k for k in lex if lex[k]["count"] >= 1]
-    K = _matrix([emb["keywords"][k] for k in kw_names])
-    fam_kw = {f: np.array([i for i, k in enumerate(kw_names) if lex[k]["families"].get(f)])
-              for f in {p["family"] for p in personas}}
-    sims = A @ K.T
-    cases = []
+    kw_names = _canonical(lex, emb)
+    index = {k: i for i, k in enumerate(kw_names)}
+    sims = A @ _matrix([emb["keywords"][k] for k in kw_names]).T
+    own_of = {f: {i for i, k in enumerate(kw_names) if lex[k]["families"].get(f)} for f in {p["family"] for p in personas}}
+    by_id = {p["id"]: p for p in personas}
+    cases, seen = [], set()
     for row, key in enumerate(keys):
-        if key in dropped:
+        if key in dropped or key not in screen:
             continue
         pid, idx = key.split(":")
-        per = next(p for p in personas if p["id"] == pid)
+        per = by_id[pid]
         text = per["achievements"][int(idx)]
-        own = fam_kw.get(per["family"], np.array([], dtype=int))
-        if len(own) < 10:
-            continue
-        order = own[np.argsort(-sims[row, own])]
-        # keywords already written in the achievement are trivial: skip them
-        order = [i for i in order if kw_names[i] not in text.lower()]
-        own_set = set(own.tolist())
+        low = text.lower()
+        own = own_of.get(per["family"], set())
+        verdicts = {k: v for k, v in screen[key].items() if k in index and k not in low}
+        sup = [index[k] for k, v in verdicts.items() if v == "supported"]
+        near = [index[k] for k, v in verdicts.items() if v == "near_miss"]
+        far = [i for i in own if sims[row, i] < FAR_SIM and kw_names[i] not in low]
         n = int(per_achievement) + (rnd.random() < per_achievement % 1)
-        for band in rnd.choices(list(BANDS), weights=list(BANDS.values()), k=n):
-            if band == "close":
-                picks = [rnd.choice(order[:3])]
-            elif band == "mid":
-                picks = [rnd.choice(order[3:20])]
-            elif band == "far":
-                picks = [rnd.choice(order[len(order) // 2:])]
-            elif band == "other":
-                others = [i for i in range(len(kw_names)) if i not in own_set and kw_names[i] not in text.lower()]
-                picks = [rnd.choice(others)]
-            else:
-                picks = [rnd.choice(order[:3]), rnd.choice(order[3:15])]
+        for _ in range(n):
+            for _try in range(4):   # a band this achievement can't fill (no supported keyword…): draw again
+                band = rnd.choices(list(BANDS), weights=list(BANDS.values()))[0]
+                picks = []
+                if band == "close" and sup:
+                    picks = [rnd.choice(sup)]
+                elif band == "near" and near:
+                    picks = [rnd.choice(near)]
+                elif band == "far" and far:
+                    picks = [rnd.choice(far)]
+                elif band == "other":
+                    i = rnd.randrange(len(kw_names))
+                    while i in own or kw_names[i] in low:
+                        i = rnd.randrange(len(kw_names))
+                    picks = [i]
+                elif band == "pair" and sup and (len(sup) > 1 or near):
+                    first = rnd.choice(sup)
+                    picks = [first, rnd.choice([i for i in sup if i != first] or near)]
+                if picks:
+                    break
+            if not picks:
+                continue
             kws = list(dict.fromkeys(lex[kw_names[i]]["keyword"] for i in picks))
             cid = f"{key}:{'+'.join(k.lower() for k in kws)}"
-            if any(c["id"] == cid for c in cases):
+            if cid in seen:
                 continue
+            seen.add(cid)
             cases.append({"id": cid, "persona": pid, "family": per["family"], "split": per["split"], "text": text,
                           "keywords": kws, "band": band,
                           "similarity": round(float(max(sims[row, i] for i in picks)), 3)})
-    _save("cases.json", cases)
+    rnd.shuffle(cases)   # a label limit then takes a fair sample, not the first families
+    _save(CASES, cases)
     progress(f"cases: {len(cases)} ({len(dropped)} near-duplicate achievements dropped);"
              f" bands {dict(Counter(c['band'] for c in cases))}")
     return cases
@@ -442,26 +520,28 @@ def _place(job: tuple, structured) -> dict:
 
 
 def _make(items: list, fn, ledger: Ledger, mode: str, label: str, workers: int, progress, service=None,
-          poll_s: float = 60.0) -> list[dict]:
+          poll_s: float = 60.0, spec: str = TEACHER, save: bool = True) -> list[dict]:
     """Rows for the items: "sync" calls the teacher now, in threads (full price); "batch" replays through the
     Message Batches API (half price, results within hours; see batch.py). Rows are saved as they come."""
     conn = ledger.conn
     if mode == "batch":
         from . import batch
         state = ddir() / "batch"
-        done = batch.rounds(items, fn, service or batch.AnthropicBatches(TEACHER), batch.Cache(state / "cache.jsonl"),
-                            ledger, state / f"{label}-in-flight.json", progress, f"{label} · {TEACHER} · batch",
+        done = batch.rounds(items, fn, service or batch.AnthropicBatches(spec), batch.Cache(state / "cache.jsonl"),
+                            ledger, state / f"{label}-in-flight.json", progress, f"{label} · {spec} · batch",
                             poll_s, _lock)
         rows = [row for _, row in done]
-        with _lock:
-            store.add_examples(conn, rows)
+        if save:
+            with _lock:
+                store.add_examples(conn, rows)
         return rows
-    teacher = _teacher(TEACHER, ledger)
+    teacher = _teacher(spec, ledger)
 
     def one(item):
         row = fn(item, teacher.structured)
-        with _lock:
-            store.add_examples(conn, [row])
+        if save:
+            with _lock:
+                store.add_examples(conn, [row])
         return row
     from jobtracker.services import llm
     saved = llm.structured
@@ -478,15 +558,19 @@ def stage_labels(cases: list[dict], ledger: Ledger, limit: int | None, mode: str
     done = {r[0] for r in conn.execute("SELECT example_id FROM examples WHERE dataset_version = ? AND task = 'draft'",
                                        (DATASET,))}
     todo = [c for c in cases if f"{DATASET}:draft:{c['id']}" not in done]
-    if limit is not None:
-        todo = todo[:max(0, limit - len(done))]
+    if limit is not None:   # labels of the current cases count towards it, not the pilot's older ones
+        todo = todo[:max(0, limit - (len(cases) - len(todo)))]
     rows = _make(todo, _label, ledger, mode, "labels", workers, progress, service, poll_s)
     progress(f"labels: {len(rows)} new ({dict(Counter(r['tags'][1] for r in rows))})")
     return len(rows)
 
 
-def stage_place(personas: list[dict], postings: list[dict], keywords: dict, ledger: Ledger, per_persona: int = 2,
-                mode: str = "sync", workers: int = 6, progress=print, service=None, poll_s: float = 60.0) -> int:
+def stage_place(personas: list[dict], postings: list[dict], keywords: dict, lex: dict, screen: dict,
+                ledger: Ledger, per_persona: int = 2, mode: str = "sync", workers: int = 6, progress=print,
+                service=None, poll_s: float = 60.0) -> int:
+    """Placement examples (v2; the pilot's v1 drew all keywords from a random posting and 97% left a gap): about
+    half keywords the screen found supported by one of the persona's achievements, the rest near misses and real
+    keywords of a posting of the family, shuffled."""
     conn = ledger.conn
     done = {r[0] for r in conn.execute("SELECT example_id FROM examples WHERE dataset_version = ? AND task = 'place'",
                                        (DATASET,))}
@@ -494,22 +578,64 @@ def stage_place(personas: list[dict], postings: list[dict], keywords: dict, ledg
     for p in postings:
         if keywords.get(p["id"]):
             by_family[p["family"]].append(p)
+    name = {k: e["keyword"] for k, e in lex.items()}
     rnd = random.Random(31)
     jobs = []
     for per in personas:
+        verdicts = [screen.get(f"{per['id']}:{i}", {}) for i in range(len(per["achievements"]))]
+        sup = sorted({name[k] for d in verdicts for k, v in d.items() if v == "supported" and k in name})
+        near = sorted({name[k] for d in verdicts for k, v in d.items() if v == "near_miss" and k in name} - set(sup))
         pool = by_family.get(per["family"]) or []
         for j in range(per_persona):
-            eid = f"{DATASET}:place:{per['id']}:{j}"
-            if not pool:
-                continue
-            posting = rnd.choice(pool)   # drawn even when done, so the draws stay the same on a resumed run
-            kws = [k["keyword"] for k in keywords[posting["id"]]][:12]
-            picked = rnd.sample(kws, min(len(kws), 6))
-            if eid not in done:
-                jobs.append((eid, per, picked, posting["id"]))
+            eid = f"{DATASET}:place2:{per['id']}:{j}"
+            # drawn even when done, so the draws stay the same on a resumed run
+            posting = rnd.choice(pool) if pool else None
+            real = [k["keyword"] for k in keywords[posting["id"]]][:12] if posting else []
+            kws = rnd.sample(sup, min(3, len(sup))) + rnd.sample(near, min(rnd.randint(1, 2), len(near)))
+            kws += [k for k in rnd.sample(real, min(len(real), 4)) if k not in kws][:6 - len(kws)]
+            rnd.shuffle(kws)
+            if kws and eid not in done:
+                jobs.append((eid, per, kws, posting["id"] if posting else ""))
     n = len(_make(jobs, _place, ledger, mode, "place", workers, progress, service, poll_s))
     progress(f"place: {n} new")
     return n
+
+
+# ----------------------------------------------------------------------------- the owner's check of the labels
+
+TAG_MIX = {"close": 0.4, "pair": 0.2, "near": 0.2, "far": 0.1, "other": 0.1}
+
+
+def tag_sample(conn, n_draft: int = 80, n_place: int = 20, seed: int = 7) -> str:
+    """Queue a sample of the teacher's labels in the monitor's tagger (#/distill/review): the owner says ok / bad,
+    which measures the share of bad labels before training on them. Drafting labels of the current cases mixed by
+    band (TAG_MIX), and v2 placements. Free. Returns the run id the predictions hang from."""
+    cases = _load(CASES) or []
+    current = {f"{DATASET}:draft:{c['id']}" for c in cases}
+    rows = [r for r in conn.execute("SELECT example_id, task, tags_json, target_json, checks_json FROM examples"
+                                    " WHERE dataset_version = ?", (DATASET,))]
+    rnd = random.Random(seed)
+    by_band = defaultdict(list)
+    for eid, task, tags, _, _ in rows:
+        if task == "draft" and eid in current:
+            by_band[json.loads(tags)[0]].append(eid)
+    picked = []
+    for band, share in TAG_MIX.items():
+        pool = sorted(by_band.get(band, []))
+        picked += rnd.sample(pool, min(len(pool), round(n_draft * share)))
+    places = sorted(eid for eid, task, *_ in rows if task == "place" and ":place2:" in eid)
+    picked += rnd.sample(places, min(len(places), n_place))
+    rnd.shuffle(picked)
+    run_id = store.start_run(conn, "gen", f"{DATASET} teacher labels to tag", {"n_draft": n_draft, "n_place": n_place,
+                                                                                "mix": TAG_MIX, "cases": CASES},
+                             data_version=DATASET)
+    info = {eid: (task, json.loads(t), json.loads(c)) for eid, task, _, t, c in rows}
+    for eid in picked:
+        task, target, checks = info[eid]
+        output = {"drafts": target["drafts"], "rejected": checks.get("rejected", [])} if task == "draft" else target
+        store.add_prediction(conn, run_id, eid, output, {"teacher_label": True})
+    store.end_run(conn, run_id, "done", f"{len(picked)} labels to tag")
+    return run_id
 
 
 # ----------------------------------------------------------------------------- report and gate
@@ -522,8 +648,13 @@ def report(conn, personas: list[dict], postings: list[dict], lex: dict, emb: dic
            ledger: Ledger | None = None, label_limit: int | None = None) -> dict:
     np = _np()
     rows = [dict(r) for r in conn.execute("SELECT * FROM examples WHERE dataset_version = ?", (DATASET,))]
-    drafts = [r for r in rows if r["task"] == "draft"]
-    places = [r for r in rows if r["task"] == "place"]
+    # the gate judges the current version: drafts of the current cases, v2 placements (the pilot's v1 rows stay in
+    # distill.db, counted in *_all)
+    current = {f"{DATASET}:draft:{c['id']}" for c in cases}
+    drafts_all = [r for r in rows if r["task"] == "draft"]
+    places_all = [r for r in rows if r["task"] == "place"]
+    drafts = [r for r in drafts_all if r["example_id"] in current]
+    places = [r for r in places_all if ":place2:" in r["example_id"]]
     targets = [json.loads(r["target_json"]) for r in drafts]
     none = sum(1 for t in targets if not t["drafts"])
     tags = [json.loads(r["tags_json"]) for r in drafts]
@@ -562,6 +693,7 @@ def report(conn, personas: list[dict], postings: list[dict], lex: dict, emb: dic
         "lexicon_keywords": len(lex), "keywords_used": len(kw_used),
         "keyword_kinds_used": dict(Counter(lex[k.lower()]["kind"] for k in kw_used if k.lower() in lex)),
         "cases": len(cases), "draft_examples": len(drafts), "place_examples": len(places),
+        "draft_examples_all": len(drafts_all), "place_examples_all": len(places_all),
         "label_yield": round(len(drafts) / max(1, min(len(cases), label_limit or len(cases))), 3),
         "none_share": round(none / max(1, len(drafts)), 3),
         "bands": dict(Counter(t[0] for t in tags)), "edits": dict(Counter(t[2] for t in tags if t[2])),
@@ -639,7 +771,8 @@ def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | 
     if cap_usd is not None:
         caps.max_usd_claude = cap_usd
     cfg = {"dataset": DATASET, "extractor": EXTRACTOR, "writer": WRITER, "teacher": TEACHER,
-           "personas_per_family": personas_per_family, "label_limit": label_limit, "bands": BANDS,
+           "personas_per_family": personas_per_family, "label_limit": label_limit, "bands": BANDS, "cases_file": CASES,
+           "screener": SCREENER,
            "held_out": HELD_OUT_FAMILIES, "companies": len(companies), "mode": mode}
     ledger = Ledger.start(conn, "gen", f"{DATASET} {'pilot' if label_limit else 'full'}", cfg, caps, DATASET)
     shown = progress
@@ -661,11 +794,13 @@ def run(companies: list[dict], personas_per_family: int = 5, label_limit: int | 
         personas = stage_personas(postings, lex, ledger, personas_per_family, progress=progress)
         progress(f"embed · openai/{EMBED_MODEL}")
         emb = stage_embed(personas, lex, ledger, progress=progress)
-        cases = stage_cases(personas, lex, emb, progress=progress)
+        progress(f"screen · {SCREENER}")
+        screen = stage_screen(personas, lex, emb, ledger, mode, progress=progress, service=service, poll_s=poll_s)
+        cases = stage_cases(personas, lex, emb, screen, progress=progress)
         if stop_after != "cases":
             stage_labels(cases, ledger, label_limit, mode, progress=progress, service=service, poll_s=poll_s)
-            stage_place(personas, postings, kws, ledger, place_per_persona, mode, progress=progress, service=service,
-                        poll_s=poll_s)
+            stage_place(personas, postings, kws, lex, screen, ledger, place_per_persona, mode, progress=progress,
+                        service=service, poll_s=poll_s)
         progress("report · diversity and gate")
         m = report(conn, personas, postings, lex, emb, cases, ledger, label_limit)
     except BudgetExceeded as e:

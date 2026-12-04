@@ -107,3 +107,67 @@ next steps are filled in by hand once the results have been read. Details live i
   - The baseline's 42% on traps confirms the bad experience in the app: it inserts keywords that aren't true.
 - **Next:** Phase 3. The dataset pipeline (`distill gen`) runs on the server: a 300-case pilot, then the full run
   if the diversity gate passes.
+
+## 2026-12-04 · Dataset pilot (Phase 3) and a sampling check
+- **Runs:** `20261204-173743-gen-synth-v1-pilot` ($6.96) · `20261204-183240-gen-synth-v1-v2-sampling-check--60-labels` ($0.63)
+- **Pilot made:** 912 postings from 142 companies, 9,541 keywords (Haiku), 133 personas with 1,064
+  achievements in 31 families (Opus), 1,576 cases, 300 drafting and 266 placement labels (Sonnet high, sync).
+  Cost per model: Sonnet $4.88 (566 labels, $0.0086 each), Opus $1.44, Haiku $0.63, embeddings $0.001.
+- **Gate:** diversity passed (near duplicates 0.09%, top first word 4.2%, largest family 4.3%, no leakage, yield
+  100%). **Trap share failed: 72% of the cases had nothing true to draft** (target 15–45%). 96.6% of placements
+  leave a gap.
+- **Why:** the labels are right; the cases are wrong. Cases were drawn by embedding similarity between keyword and
+  achievement. No draft by similarity: under 0.4 → 95–100%, 0.4–0.5 → 63–76%, 0.5–0.55 → 44%, over 0.55 → 8%. Most
+  pilot cases sat under 0.5, many with one-off keyword phrases.
+- **Sampling v2** (`cases-v2.json`): only canonical keywords (seen in ≥ 2 postings, ≤ 3 words), nearest keywords
+  from the whole lexicon, "close" = similarity ≥ 0.52. Checked on 60 labels: **still 73% none, close 19/31.**
+  Reading them: similarity measures topic, not truth ("Factory Acceptance Testing" near "wrote the test plan for
+  the HL7 upgrade"). Most refused close cases got no candidate at all; the rest were "not true here" (an overstated
+  verb) or the keyword "bolted on". The teacher is strict and right.
+- **Decision:** no similarity threshold fixes this. Proposed: a cheap **support screen** (Haiku, about $0.35 in
+  batch): for each achievement, its ~15 nearest canonical keywords are marked supported / near miss / unrelated.
+  Close cases come from "supported", hard traps from "near miss" (the most useful traps: related but not true),
+  easy traps from far and other families. Then label the rest in batch (about $6.50). Waits for the owner's go-ahead.
+- **Next:** owner's decision on the support screen and the full run (about $7, total spend about $19 of $66).
+
+## 2026-12-04 · Support screen and cases v3
+- **Runs:** `20261204-184541-gen-synth-v1-v3-screen-and-check--60-labels` ($1.25) · then
+  `20261204-185544-gen-synth-v1-pilot` (batch, 760 labels in all, cap $7.50)
+- **Screen** (Haiku low, batch, $0.23): each achievement's 15 nearest canonical keywords marked. 3,261 supported,
+  7,454 near miss, 5,245 unrelated. Cases v3 (`cases-v3.json`): 1,494, bands close 844, pair 255, near 231, far 99,
+  other 65. Placement v2 mixes supported keywords, near misses and a real posting's keywords.
+- **Check, 60 labels (Sonnet high, sync): 25% none** (was 73%): close 3/34, pair 1/13, near 6/7, far 4/5,
+  other 1/1. Edits: 25 swaps, 20 restructures. Drafts read well; a few keywords are still wedged in as a modifier
+  ("surveillance compliance audit"), and the teacher's own rejections catch most of those.
+- **Cost surprise:** a case that gets drafts also gets a fact check and often a retry: $0.017 per label sync,
+  about $0.0085 in batch (twice the pilot's average, which was mostly traps). All 1,494 cases would cost about
+  $12 more, placements about $1.30.
+- **Decision:** label 760 cases (700 more) and the placements in batch, about $7, the amount the owner approved.
+  The rest of the cases (~730, about $6) waits for the owner, after a look at this run's report.
+
+## 2026-12-04 · First v3 batch: 760 labels, gate passed
+- **Run:** `20261204-185544-gen-synth-v1-pilot` (batch) · **$3.56**, half the estimate: batch price plus the cached
+  instructions. 692 new labels (458 draft, 234 none) in 5 rounds (draft → fact check → retry → fact check), 274
+  placements, 0 dropped. 4 personas whose Opus call was cut off in the pilot were made again (32 achievements).
+- **Gate passed:** none share 0.33, near duplicates, first-word share 4.2%, largest family 4.1%, no leakage, yield
+  100%. Edits: 324 swaps, 187 restructures. 580 distinct keywords (skills 227, methods 179, domains 88, tools 51).
+  Splits: train 597, val 73, test 38, unseen roles 52. Coverage of real requirement lines: mean nearest 0.51; the
+  worst lines are boilerplate (salary ranges, slogans, degree lines).
+- **Teacher-quality note (40 random drafting labels, 3 placements read):** about 36/40 clearly right: natural, true,
+  minimal changes ("Joined the on-call support rotation", "post-incident review" for a postmortem). Traps all
+  correctly empty. Debatable: "balance sheet reconciliation" for a bank reconciliation (slight overclaim), a few
+  stiff restructures ("Handled exam room inventory management by restocking…"). Placement places 74% of keywords
+  (v2 lists include near misses on purpose); one wrong placement ("code examples" on a hiring bullet).
+- **Decision:** the remaining 734 cases are worth labelling at this price (~$3.60), inside the ~$7 the owner
+  approved: run `gen-full-2.log`, cap $4.50. Phase 5 should still have the student evaluated on the real cases,
+  not only on these labels, since the teacher's few overclaims are learnable too.
+
+## 2026-12-04 · Dataset synth-v1 complete
+- **Run:** `20261204-194046-gen-synth-v1-full` (batch) · **$2.85** for the last 734 labels (486 draft, 248 none).
+  Phase 3 in all: $15.25 (pilot $6.96, checks $1.88, v3 batches $6.41). Distill total: $19.29 of $66.
+- **Dataset (cases v3):** 1,494 drafting labels, label yield 100%, none share 0.33, 997 with drafts (648 swaps,
+  349 restructures), 898 distinct keywords; splits train 1,156 / val 141 / test 82 / unseen roles 115. Placement:
+  274 v2 + 266 v1 examples. Gate passed on every check. About 770 rejected drafts kept as negatives.
+- **Next:** the owner tags 100 labels in the monitor (`distill tag`: 80 drafting mixed by band, 20 placement) to
+  measure the bad-label share. Over about 10% → a blind judge pass (Opus, batch, ~$3–4) filters the train split.
+  Then Phase 4 on Modal.
