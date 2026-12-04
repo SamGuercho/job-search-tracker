@@ -8,17 +8,16 @@ bake-off uses about $5 of it. Phase 3 must fit what is left: the pilot plan (abo
 (about $193) does not. Use the Batch API (50% off), prompt caching and cheaper models for easy sub-tasks to stretch
 it. Modal GPU time is billed separately.
 
-1. **Phase 2: teacher bake-off** (paid, about $5; set `max_usd_claude` in `distill/budget.toml` first).
-   - Run Haiku 5.5, Sonnet 5.5 (medium and high effort), Opus 5.5 and `gpt-6.2-astra` (Codex, $0) on the same 64
-     cases with the production prompts, scored like the student, plus the judge.
-   - This also gives today's production model's score (`gpt-5.4-mini`) as a reference.
-   - To build: `distill teacher --models ...`, reusing `bench.quality` with `llm.structured` pointed at each
-     teacher.
-2. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
-3. Small fixes:
-   - Cold speed calls must send `cache_prompt: false`.
-   - Running a bench on the server shouldn't need the real cases copied into `/app` as root: use a configurable
-     path under `/data/distill`.
+1. **Phase 3: dataset** (`distill gen`, running on the server since 2026-12-04). **Don't push while it runs:** a
+   push updates the server, which restarts the app container and stops the run (it resumes with `run_gen.sh`).
+   - It runs `/data/distill/run_gen.sh`: the pilot (300 drafting cases, cap $8), then the full run (cap $45) only
+     if the gate passes.
+   - Logs: `/data/distill/gen-pilot.log`, `gen-full.log`. Report: `data/synth-v1/report.json` and the run's
+     report.md.
+   - Check the report, then read 50 random examples and write a teacher-quality note in the journal.
+   - If the gate failed, look at which check failed, fix the generator and run `distill gen` again (it resumes).
+2. **Phase 4: training on Modal.** It waits for the owner's Modal account and token on the server.
+3. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
 
 **To do: maintenance windows on the server** (asked 2026-12-04). Heavy CPU work on the home server (benchmarks,
 quality runs, later batch drafting) slows the app and the other app for their users.

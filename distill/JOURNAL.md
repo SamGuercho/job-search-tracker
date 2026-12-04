@@ -75,3 +75,35 @@ next steps are filled in by hand once the results have been read. Details live i
 - **Next:**
   - Phase 2, the teacher bake-off. It is paid (about $5) and needs caps in `budget.toml`.
   - Speed of Qwen3-0.6B: free, about 10 min of server time.
+
+## 2026-12-04 · Teacher bake-off (Phase 2)
+- **Runs:** `20261204-133957-teacher-*` (one per teacher; data `bench-v1`) · table: `runs/20261204-133957-teacher-bakeoff/report.md` (on the server)
+- **What:** the same 64 cases (24 real, 40 seed) and 6 placement CVs as the student benchmark, through the
+  production drafting code (fact check off). Opus 5.5 judged the drafts blind. gpt-5.4-mini is today's
+  production model: the **baseline**, not a candidate.
+- **Results:**
+
+  | Model | Accuracy | Real | Found | Traps | Natural (1–5) | Truthful | Placement slots | p50 s | $/case |
+  |---|---|---|---|---|---|---|---|---|---|
+  | gpt-5.4-mini (baseline) | 83% | 75% | 100% | **42%** | 3.75 | 0.77 | 100% | 2.4 | ~0.001 |
+  | Haiku 5.5 medium | 97% | 100% | 96% | 100% | 4.28 | 0.95 | 100% | 4.3 | ~0.0003 |
+  | Sonnet 5.5 medium | 100% | 100% | 100% | 100% | 4.17 | 0.96 | 100% | 2.5 | ~0.004 |
+  | Opus 5.5 medium | 98% | 100% | 98% | 100% | 4.40 | 0.99 | 100% | 3.7 | ~0.008 |
+  | **Sonnet 5.5 high** | 98% | 100% | 98% | 100% | **4.42** | **1.00** | 100% | 3.1 | ~0.004 |
+  | astra high (Codex) | 70% | 100% | 58% | 100% | 4.65 | 1.00 | 0% | 13.6 | $0 |
+
+  - The "Teacher $" column of the run tables only covers the last case: `bench.quality` clears the call log for
+    every case. Now fixed to read the ledger. The per-case prices above come from it.
+  - 64 cases is a small sample: gaps under about 10 points may be noise.
+- **Cost:** about $5 in total, mostly the Opus judging.
+- **Decision:**
+  - **Sonnet 5.5 high writes the labels and placements:** Opus quality at half the price.
+  - **Haiku 5.5 extracts keywords.**
+  - **Opus 5.5 writes the personas,** which is few calls and where quality and variety matter most.
+  - astra is not used:
+    - It writes the most natural drafts but finds a draft for only 58% of the keywords that fit.
+    - It failed placement entirely (probably the Codex strict schema).
+    - It takes 14 s per call.
+  - The baseline's 42% on traps confirms the bad experience in the app: it inserts keywords that aren't true.
+- **Next:** Phase 3. The dataset pipeline (`distill gen`) runs on the server: a 300-case pilot, then the full run
+  if the diversity gate passes.
