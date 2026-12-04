@@ -80,8 +80,9 @@ class AnthropicBatches:
     """The real service. A fake with the same three methods stands in for it in the tests."""
 
     def __init__(self, spec: str):
-        from .teacher import Teacher
         from jobtracker.services import claude
+
+        from .teacher import Teacher
         t = Teacher(spec)
         self.model, self.effort = t.model, t.effort
         # one client for the whole run: a throwaway client is closed by Python while its results still stream
