@@ -242,8 +242,11 @@ def _distill_conn(slot: dict, readonly: bool):
     return slot["conn"]
 
 
+_distill_lock = threading.Lock()   # its own: a slow distill read must never hold up the telemetry pages
+
+
 def distill_query(fn, *args):
-    with _lock:
+    with _distill_lock:
         return fn(_distill_conn(_distill, True), *args)
 
 

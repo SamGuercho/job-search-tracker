@@ -32,7 +32,15 @@ function svg(tag, attrs = {}, ...children) {
   return el;
 }
 async function get(path, init) {
-  const res = await fetch(path, init);
+  let res;
+  try {
+    res = await fetch(path, init);
+    if (!init && res.status >= 502) throw new TypeError(`${res.status}`);   // the server restarting (an update)
+  } catch (e) {
+    if (init || !(e instanceof TypeError)) throw e;
+    await new Promise((r) => setTimeout(r, 2000));   // a read that failed in transit: try once more
+    res = await fetch(path, init);
+  }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : `${path}: ${res.status}`);
   return body;
