@@ -42,3 +42,36 @@ next steps are filled in by hand once the results have been read. Details live i
     else or at night.
   - Speed of Qwen3-0.6B and Gemma-3-1B.
   - Compare `-t 2` with `-t 4`.
+
+## 2026-12-04 · Zero-shot quality: Qwen3-1.7B-Q4_K_M (on the server)
+- **Run:** `20261204-115751-bench-qwen3-1-7b-q4-k-m` (data `bench-v1`) · report: `distill/runs/20261204-115751-bench-qwen3-1-7b-q4-k-m/report.md`
+- **What:** the first full Phase 1 run made entirely on the server: the app container calls the `slm-bench` llama.cpp
+  container. It covered 64 drafting cases (24 real, 40 seed from other professions) and 6 placement CVs, with the
+  production prompts, the fact check off and no judge. It took 83 min.
+- **Results:**
+  - **Drafting accuracy:**
+
+    | Cases | Accuracy | Found when expected | Empty on traps |
+    |---|---|---|---|
+    | All | **42%** | 44% | 37% |
+    | Real | 29% | 31% | 25% |
+    | Seed | 50% | 52% | 46% |
+
+    The model misses half the keywords that fit, and drafts on most traps.
+  - **Schema errors:** 0. Constrained JSON output works.
+  - **Latency:** **71 s** per bullet at p50 and **112 s** at p95. The 30 s target is far off.
+  - **Placement:** slot accuracy **94%**, but **gap accuracy 0%**: it never says a keyword fits no achievement. It
+    takes 27 s per CV.
+  - **Measurement bug:** the speed table shows prompt_tokens = 1, so the "cold" calls hit llama.cpp's prompt cache
+    (left warm by the false starts). Use the 13:24 speed run for speed. Fix: send `cache_prompt: false` for the
+    cold call.
+- **Cost:** $0.00
+- **Decision:**
+  - Zero-shot 1.7B is unusable for drafting, as expected. It is the **C0 baseline** to beat.
+  - Fine-tuning is needed for quality and for speed, through a short prompt and short output.
+  - The real cases are harder than the seed ones (29% against 50%): keep both in every evaluation.
+  - Placement is the easier task. The student mainly has to learn to leave a keyword unplaced.
+  - Notifications: runs now push to the owner's phone when they end (`distill/notify.py`).
+- **Next:**
+  - Phase 2, the teacher bake-off. It is paid (about $5) and needs caps in `budget.toml`.
+  - Speed of Qwen3-0.6B: free, about 10 min of server time.

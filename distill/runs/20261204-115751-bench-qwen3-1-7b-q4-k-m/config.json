@@ -1,0 +1,12 @@
+{
+  "model": "Qwen3-1.7B-Q4_K_M",
+  "url": "http://slm-bench:8080",
+  "sources": [
+    "real",
+    "seed"
+  ],
+  "judge": false,
+  "threads": 0,
+  "server": "home server CPU (i5-7200U, llama.cpp)",
+  "dataset": "bench-v1"
+}

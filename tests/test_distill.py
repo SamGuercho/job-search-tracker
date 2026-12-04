@@ -140,7 +140,7 @@ class DistillTests(unittest.TestCase):
         from jobtracker.distill import notify
         from jobtracker.services import push
         sent, real = [], push.notify_user
-        push.notify_user = lambda user, title, body, url="/", tag="": sent.append((title, body, url, tag)) or 1
+        push.notify_user = lambda user, title, body, url="/", tag="": sent.append((user, title, body, url, tag)) or 1
         try:
             run_id = store.start_run(self.conn, "bench", "Qwen3-1.7B", {})
             store.end_run(self.conn, run_id, "error", "KeyboardInterrupt: ")
@@ -148,7 +148,8 @@ class DistillTests(unittest.TestCase):
             self.assertEqual(notify.watch(run_id, every=0, progress=lambda m: None), 1)
         finally:
             push.notify_user = real
-        title, body, url, tag = sent[0]
+        user, title, body, url, tag = sent[0]
+        self.assertEqual(user, "")   # the owner
         self.assertIn("error", title)
         self.assertIn("Qwen3-1.7B", title)
         self.assertIn("KeyboardInterrupt", body)

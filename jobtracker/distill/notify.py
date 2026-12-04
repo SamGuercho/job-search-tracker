@@ -8,7 +8,6 @@ from __future__ import annotations
 import os
 import time
 
-from .. import users
 from ..logs import log
 from . import store
 
@@ -34,7 +33,8 @@ def finished(conn, run_id: str, summary: str = "") -> int:
             return 0
         from ..services import push
         title, body, url = message(dict(row), summary)
-        return push.notify_user(users.owner(), title, body, url, tag=f"distill-{run_id}")
+        # "" is the owner inside the app (their data is DATA_DIR); their login would be a separate, empty space
+        return push.notify_user("", title, body, url, tag=f"distill-{run_id}")
     except Exception as e:  # a notification must never break a run
         log.warning("Distill notification failed: %s", e)
         return 0
