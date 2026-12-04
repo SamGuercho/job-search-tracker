@@ -4,10 +4,13 @@
   estimate [--plan pilot|standard]   what a data-generation + training run should cost, step by step (sends nothing)
   bench --url URL --model NAME [--seed-only] [--speed-only] [--judge]
                                  Phase 1: speed and zero-shot quality of a student served by llama-server at URL
+  watch [RUN_ID] [--every SECONDS]   wait for a run (default: the running one) to end, then push a notification
+  import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from . import store
 from .budget import load_caps
@@ -50,6 +53,18 @@ def main(argv: list[str]) -> int:
         sources = ("seed",) if "--seed-only" in argv else ("real", "seed")
         out = run(url, model, sources, judge="--judge" in argv, speed_only="--speed-only" in argv)
         print(json.dumps(out, indent=2, default=str))
+        return 0
+    if cmd == "watch":
+        from .notify import watch
+        rid = argv[1] if len(argv) > 1 and not argv[1].startswith("--") else None
+        watch(rid, float(_arg(argv, "--every", "30")))
+        return 0
+    if cmd == "import" and len(argv) > 1:
+        conn = store.connect()
+        try:
+            print(json.dumps(store.merge(conn, Path(argv[1])), indent=2))
+        finally:
+            conn.close()
         return 0
     print(f"Unknown distill command {cmd!r}.\n{__doc__}")
     return 2

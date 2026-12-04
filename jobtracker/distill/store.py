@@ -160,3 +160,44 @@ def annotate(conn, prediction_id: int, verdict: str, reasons: list[str] = (), no
                  (prediction_id, verdict, json.dumps(list(reasons)), note, time.time_ns()))
     conn.commit()
     return {"prediction_id": prediction_id, "verdict": verdict, "reasons": list(reasons), "note": note}
+
+
+def merge(conn, source: Path) -> dict:
+    """Copy another distill.db's runs into this one (e.g. runs made from a laptop into the server's database).
+    Runs already present (same run_id) are skipped whole; examples are upserted; prediction ids are renumbered and
+    annotations follow their prediction."""
+    src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+    src.row_factory = sqlite3.Row
+    have = {r[0] for r in conn.execute("SELECT run_id FROM runs")}
+    runs = [dict(r) for r in src.execute("SELECT * FROM runs") if r["run_id"] not in have]
+    new = [r["run_id"] for r in runs]
+    counts = {"runs": 0, "metrics": 0, "costs": 0, "examples": 0, "predictions": 0, "annotations": 0}
+    marks = ",".join("?" * len(new))
+
+    def insert(table: str, rows: list[dict]) -> None:
+        if rows:
+            cols = list(rows[0])
+            conn.executemany(f"INSERT OR REPLACE INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                             [tuple(r[c] for c in cols) for r in rows])
+            counts[table] += len(rows)
+
+    insert("runs", runs)
+    if new:
+        insert("metrics", [dict(r) for r in src.execute(f"SELECT * FROM metrics WHERE run_id IN ({marks})", new)])
+        insert("costs", [{k: v for k, v in dict(r).items() if k != "id"}
+                         for r in src.execute(f"SELECT * FROM costs WHERE run_id IN ({marks})", new)])
+        preds = [dict(r) for r in src.execute(f"SELECT * FROM predictions WHERE run_id IN ({marks})", new)]
+        examples = {p["example_id"] for p in preds}
+        insert("examples", [dict(r) for r in src.execute("SELECT * FROM examples") if r["example_id"] in examples])
+        notes = {r["prediction_id"]: dict(r) for r in src.execute("SELECT * FROM annotations")}
+        for p in preds:
+            old = p.pop("id")
+            cur = conn.execute(f"INSERT INTO predictions ({', '.join(p)}) VALUES ({', '.join('?' * len(p))})",
+                               tuple(p.values()))
+            counts["predictions"] += 1
+            if old in notes:
+                a = {k: v for k, v in notes[old].items() if k != "id"} | {"prediction_id": cur.lastrowid}
+                insert("annotations", [a])
+    conn.commit()
+    src.close()
+    return counts

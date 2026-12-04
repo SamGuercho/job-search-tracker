@@ -110,7 +110,14 @@ llama.cpp with `--lora`. Only the champion is merged and quantized.
 python -m jobtracker distill status
 python -m jobtracker distill estimate --plan pilot
 python -m jobtracker distill bench --url http://127.0.0.1:8090 --model Qwen3-1.7B-Q4_K_M [--seed-only] [--judge]
+python -m jobtracker distill watch [RUN_ID]      # push a notification when the run (default: the running one) ends
+python -m jobtracker distill import PATH         # merge another distill.db (e.g. a laptop's) into this one
 ```
+
+**Notifications:** a run ends with a push to the owner's devices (the app's Web Push, `jobtracker/distill/notify.py`),
+done or error. A device gets it only once Notifications is switched on in the app; on iPhone that means the app added
+to the Home Screen. Set `JOBTRACKER_MONITOR_PUBLIC_URL` (the monitor's Tailscale address) and tapping the notification
+opens the run's page in the monitor; without it, tapping opens the app.
 
 `bench` talks to a llama-server. On the home server it runs as a container, reached through an SSH tunnel:
 

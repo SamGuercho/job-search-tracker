@@ -111,6 +111,49 @@ class DistillTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.start_run(self.conn, "dance", "x", {})
 
+    def test_merge_another_database(self):
+        other_path = TMP / "laptop.db"
+        other_path.unlink(missing_ok=True)
+        other = store.connect(other_path)
+        run_id = store.start_run(other, "bench", "m", {"a": 1})
+        store.log_metrics(other, run_id, 1, {"bench/x": 1.0})
+        store.log_cost(other, run_id, "bench", "api", 0.5)
+        store.add_examples(other, [{"example_id": "e1", "dataset_version": "v", "task": "draft", "split": "test",
+                                    "input": {"text": "t"}}])
+        store.add_prediction(other, run_id, "e1", {"drafts": []})
+        store.annotate(other, other.execute("SELECT id FROM predictions").fetchone()[0], "ok")
+        store.end_run(other, run_id)
+        other.close()
+        mine = store.start_run(self.conn, "eval", "here", {})   # already in the target: untouched
+        store.add_examples(self.conn, [{"example_id": "e0", "dataset_version": "v", "task": "draft", "split": "test",
+                                        "input": {"text": "t0"}}])
+        store.add_prediction(self.conn, mine, "e0", {"drafts": []})   # takes prediction id 1 here
+        counts = store.merge(self.conn, other_path)
+        self.assertEqual((counts["runs"], counts["metrics"], counts["costs"], counts["predictions"],
+                          counts["annotations"]), (1, 1, 1, 1, 1))
+        pid = self.conn.execute("SELECT id FROM predictions WHERE run_id = ?", (run_id,)).fetchone()[0]
+        self.assertEqual(self.conn.execute("SELECT prediction_id FROM annotations").fetchone()[0], pid)
+        self.assertEqual(store.merge(self.conn, other_path)["runs"], 0)   # importing twice adds nothing
+        self.assertAlmostEqual(store.spent(self.conn), 0.5)
+
+    def test_watch_notifies_when_the_run_ends(self):
+        from jobtracker.distill import notify
+        from jobtracker.services import push
+        sent, real = [], push.notify_user
+        push.notify_user = lambda user, title, body, url="/", tag="": sent.append((title, body, url, tag)) or 1
+        try:
+            run_id = store.start_run(self.conn, "bench", "Qwen3-1.7B", {})
+            store.end_run(self.conn, run_id, "error", "KeyboardInterrupt: ")
+            self.assertEqual(notify.watch(every=0, progress=lambda m: None), 0)   # nothing running
+            self.assertEqual(notify.watch(run_id, every=0, progress=lambda m: None), 1)
+        finally:
+            push.notify_user = real
+        title, body, url, tag = sent[0]
+        self.assertIn("error", title)
+        self.assertIn("Qwen3-1.7B", title)
+        self.assertIn("KeyboardInterrupt", body)
+        self.assertEqual((url, tag), ("/", f"distill-{run_id}"))
+
     def test_drafting_with_swaps_and_restores_the_model(self):
         before = llm.structured, wording.fact_check
         with drafting_with(FakeStudent()):

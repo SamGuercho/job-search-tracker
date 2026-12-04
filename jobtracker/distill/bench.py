@@ -17,7 +17,7 @@ import statistics
 import time
 
 from .. import config
-from . import journal, store
+from . import journal, notify, store
 from .budget import Ledger, load_caps
 from .student import Student, drafting_with
 
@@ -223,9 +223,12 @@ def run(url: str, model: str, sources: tuple[str, ...] = ("real", "seed"), judge
                           f" p95 {d.get('wall_s_p95')} s/bullet" if d else " speed only"),
                        ledger.spent(), config_hash=store.config_hash(cfg), data_version=DATASET)
         store.end_run(conn, ledger.run_id, "done")
+        notify.finished(conn, ledger.run_id, f"accuracy {d.get('accuracy')}, traps {d.get('empty_on_traps')},"
+                        f" p95 {d.get('wall_s_p95')} s/bullet" if d else "speed only")
         return {"run_id": ledger.run_id, **metrics}
     except BaseException as e:
         store.end_run(conn, ledger.run_id, "error", f"{type(e).__name__}: {e}")
+        notify.finished(conn, ledger.run_id)
         raise
     finally:
         conn.close()
