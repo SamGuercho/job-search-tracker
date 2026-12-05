@@ -704,26 +704,27 @@ def trial(spec: str, tag_run: str, cap_usd: float = 1.0, workers: int = 8, progr
     ledger = Ledger.start(conn, "gen", f"Variant review · {name} trial · {len(cases)}",
                           {"task_type": "variant-review", "teacher": spec, "compare_with": tag_run, "cases": CASES},
                           caps, DATASET)
-    status, note, same, kept = "done", "", 0, 0
-    try:
-        rows = _make(cases, _label, ledger, "sync", "trial", workers, progress, spec=spec, save=False)
-        for r in rows:
-            out = _tag_output("draft", r["input"], r["target"], r["checks"])
+    status, note, counts = "done", "", {"labeled": 0, "same": 0, "kept": 0}
+
+    def label_and_keep(c, structured):   # each label is saved as soon as it is made: a budget stop keeps them
+        r = _label(c, structured)
+        out = _tag_output("draft", r["input"], r["target"], r["checks"])
+        with _lock:
             store.add_prediction(conn, ledger.run_id, r["example_id"], out,
                                  {"teacher_label": True, "task_type": "variant-review", "teacher": spec})
+            counts["labeled"] += 1
             before, (verdict, reasons, tag_note, by) = tagged[r["example_id"]]
             if _same(out, before):
-                same += 1
+                counts["same"] += 1
                 if verdict and by == "owner":
                     pid = conn.execute("SELECT id FROM predictions WHERE run_id = ? AND example_id = ?",
                                        (ledger.run_id, r["example_id"])).fetchone()[0]
                     store.annotate(conn, pid, verdict, json.loads(reasons or "[]"),
                                    f"same label as the tagged set: {tag_note}".strip(), by="auto")
-                    kept += 1
-        auto = pretag(conn, ledger.run_id)
-        note = (f"{len(rows)} of {len(cases)} labeled; {same} identical to the tagged set ({kept} tags kept),"
-                f" {auto} easy traps pre-tagged")
-        progress(note)
+                    counts["kept"] += 1
+        return r
+    try:
+        _make(cases, label_and_keep, ledger, "sync", "trial", workers, progress, spec=spec, save=False)
     except BudgetExceeded as e:
         status, note = "stopped", str(e)
         progress(f"Budget stop: {e}")
@@ -731,11 +732,15 @@ def trial(spec: str, tag_run: str, cap_usd: float = 1.0, workers: int = 8, progr
         status, note = "error", f"{type(e).__name__}: {e}"
         raise
     finally:
+        auto = pretag(conn, ledger.run_id)
+        note = (f"{counts['labeled']} of {len(cases)} labeled; {counts['same']} identical to the tagged set"
+                f" ({counts['kept']} tags kept), {auto} easy traps pre-tagged" + (f". {note}" if note else ""))
+        progress(note)
         spent = ledger.spent()
         store.end_run(conn, ledger.run_id, status, note)
         conn.close()
-    return {"run_id": ledger.run_id, "status": status, "labeled": len(rows) if status == "done" else None,
-            "of": len(cases), "identical": same, "tags_kept": kept, "spent_usd": round(spent, 4)}
+    return {"run_id": ledger.run_id, "status": status, "labeled": counts["labeled"], "of": len(cases),
+            "identical": counts["same"], "tags_kept": counts["kept"], "spent_usd": round(spent, 4)}
 
 
 # ----------------------------------------------------------------------------- relabeling after a fix

@@ -501,13 +501,16 @@ class DistillTests(unittest.TestCase):
             def fake_make(items, fn, ledger, mode, label, workers, progress, service=None, poll_s=60.0, spec="",
                           save=True):
                 self.assertEqual((mode, save, spec), ("sync", False, "deepseek:deepseek-flash:high"))
-                return [{"example_id": f"{gen.DATASET}:draft:{c['id']}", "input": {"text": c["text"], "keywords": c["keywords"]},
-                         "target": {"drafts": [{"lead": "", "text": t} for t in new[c["id"]]]}, "checks": {"rejected": []}}
-                        for c in items]
+                return [fn(c, None) for c in items]
+            saved_label = gen._label
+            gen._label = lambda c, structured: {  # noqa: E731
+                "example_id": f"{gen.DATASET}:draft:{c['id']}", "input": {"text": c["text"], "keywords": c["keywords"]},
+                "target": {"drafts": [{"lead": "", "text": t} for t in new[c["id"]]]}, "checks": {"rejected": []}}
             gen._make = fake_make
             out = gen.trial("deepseek:deepseek-flash:high", tag_run, progress=lambda m: None)
         finally:
             config.DISTILL_DIR, gen._make = saved, saved_make
+            gen._label = saved_label
         self.assertEqual((out["status"], out["of"], out["identical"], out["tags_kept"]), ("done", 3, 2, 1))
         rows = self.conn.execute("SELECT p.example_id, a.verdict, a.by, a.note FROM predictions p LEFT JOIN annotations a"
                                  " ON a.prediction_id = p.id WHERE p.run_id = ? ORDER BY p.example_id",
