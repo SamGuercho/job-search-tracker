@@ -547,6 +547,71 @@ class DistillTests(unittest.TestCase):
         cmp = judge.compare(self.conn, out["run_id"], tag_run)
         self.assertEqual((cmp["compared"], cmp["bad_bad"], cmp["agreement"]), (1, 1, 1.0))
 
+    def test_label_all_labels_every_case_into_its_own_run_and_resumes(self):
+        from jobtracker.distill import gen
+        work = TMP / "label-all"
+        (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        saved_make, saved_label = gen._make, gen._label
+        try:
+            cases = [{"id": f"la{i}", "text": f"orig {i}", "keywords": ["kw"], "split": "train", "family": "x",
+                      "band": "close", "persona": "p0", "similarity": 0.5} for i in range(3)]
+            gen._save(gen.CASES, cases)
+            store.add_examples(self.conn, [
+                {"example_id": f"{gen.DATASET}:draft:{c['id']}", "dataset_version": gen.DATASET, "task": "draft",
+                 "split": "train", "tags": ["close"], "input": {"text": c["text"], "keywords": c["keywords"]},
+                 "target": {"drafts": [{"text": "kept as it is"}]}, "checks": {}} for c in cases])
+            gen._label = lambda c, structured: {  # noqa: E731
+                "example_id": f"{gen.DATASET}:draft:{c['id']}", "input": {"text": c["text"], "keywords": c["keywords"]},
+                "target": {"drafts": [{"lead": "", "text": "new"}] if c["id"] != "la2" else []},
+                "checks": {"rejected": []}}
+            calls = []
+
+            def fake_make(items, fn, ledger, mode, label, workers, progress, service=None, poll_s=60.0, spec="",
+                          save=True):
+                calls.append(len(items))
+                if len(calls) == 1:                      # the first run stops on its budget after one label
+                    fn(items[0], None)
+                    raise gen.BudgetExceeded("cap")
+                return [fn(c, None) for c in items]
+            gen._make = fake_make
+            first = gen.label_all("deepseek:deepseek-flash:high", progress=lambda m: None)
+            again = gen.label_all("deepseek:deepseek-flash:high", progress=lambda m: None, resume=first["run_id"])
+        finally:
+            config.DISTILL_DIR, gen._make, gen._label = saved, saved_make, saved_label
+        self.assertEqual((first["status"], first["labeled"]), ("stopped", 1))
+        self.assertEqual((again["status"], again["labeled"], again["of"], again["drafts"]), ("done", 2, 2, 1))
+        self.assertEqual(calls, [3, 2])                  # the resumed run skips what the first labeled
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM predictions WHERE run_id = ?",
+                                           (first["run_id"],)).fetchone()[0], 3)
+        targets = {json.loads(t)["drafts"][0]["text"] for (t,) in self.conn.execute(
+            "SELECT target_json FROM examples WHERE example_id LIKE ?", (f"{gen.DATASET}:draft:la%",))}
+        self.assertEqual(targets, {"kept as it is"})     # the examples table is untouched
+
+    def test_the_judge_can_take_only_drafts_and_skips_labels_already_judged(self):
+        from jobtracker.distill import gen, judge
+        store.add_examples(self.conn, [
+            {"example_id": f"d{i}", "dataset_version": gen.DATASET, "task": "draft", "split": "train", "tags": ["close"],
+             "input": {"text": f"orig {i}", "keywords": ["kw"]}, "target": {"drafts": []}, "checks": {}} for i in range(3)])
+        run = store.start_run(self.conn, "gen", "labels", {"task_type": "variant-labels"})
+        for i in range(3):
+            store.add_prediction(self.conn, run, f"d{i}", {"drafts": [{"text": f"draft {i}"}] if i < 2 else []})
+        ok = judge.Verdict(drafts=[judge.DraftCheck(draft=1, true=True, natural=True, minimal=True, uses_keyword=True,
+                                                    doubt=False, why="")], fair_draft="", verdict="ok", reasons=[],
+                           note="")
+        saved = gen._make
+        gen._make = lambda items, fn, ledger, mode, label, workers, progress, spec="", save=True: [  # noqa: E731
+            fn(it, lambda *a: ok) for it in items]
+        try:
+            first = judge.run(run, spec="deepseek:deepseek-v4-pro:high", drafts_only=True, limit=1,
+                              progress=lambda m: None)
+            rest = judge.run(run, spec="deepseek:deepseek-v4-pro:high", drafts_only=True, progress=lambda m: None)
+            again = judge.run(run, spec="deepseek:deepseek-v4-pro:high", drafts_only=True, skip_judged=False,
+                              progress=lambda m: None)
+        finally:
+            gen._make = saved
+        self.assertEqual((first["judged"], rest["judged"], again["judged"]), (1, 1, 2))
+
     def test_the_strict_judge_verdict_follows_the_draft_checks(self):
         from jobtracker.distill import judge
 

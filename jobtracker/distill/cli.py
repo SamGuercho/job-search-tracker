@@ -24,7 +24,12 @@
   judge TAG_RUN [--cap N]        a judge tags the labels of a tag set as the owner would (cap $2), then compares
                                  with the owner's tags. --spec SPEC: another judge than Opus (e.g.
                                  deepseek:deepseek-v4-pro:high); --owner-tagged: only the labels the owner tagged;
-                                 --limit N; --compare JUDGE_RUN TAG_RUN redoes the compare
+                                 --limit N; --drafts-only: only labels with a draft; labels an earlier run
+                                 of the same judge already judged are skipped (--again: judge them anyway);
+                                 --compare JUDGE_RUN TAG_RUN redoes the compare
+  label-all SPEC [--cap N] [--resume RUN_ID]
+                                 another teacher labels every drafting case into a run of its own (cap $5);
+                                 --resume continues a stopped one
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -129,6 +134,12 @@ def main(argv: list[str]) -> int:
         print(json.dumps(gen.trial(argv[1], argv[2], float(cap) if cap else 1.0, int(workers) if workers else 8),
                          indent=2))
         return 0
+    if cmd == "label-all" and len(argv) > 1:
+        from . import gen
+        cap, workers = _arg(argv, "--cap"), _arg(argv, "--workers")
+        print(json.dumps(gen.label_all(argv[1], float(cap) if cap else 5.0, int(workers) if workers else 8,
+                                       resume=_arg(argv, "--resume")), indent=2))
+        return 0
     if cmd == "judge" and len(argv) > 1:
         from . import judge, store
         if (again := _arg(argv, "--compare")):
@@ -136,7 +147,8 @@ def main(argv: list[str]) -> int:
         else:
             cap, limit = _arg(argv, "--cap"), _arg(argv, "--limit")
             out = judge.run(argv[1], float(cap) if cap else 2.0, limit=int(limit) if limit else None,
-                            spec=_arg(argv, "--spec", judge.JUDGE), owner_tagged="--owner-tagged" in argv)
+                            spec=_arg(argv, "--spec", judge.JUDGE), owner_tagged="--owner-tagged" in argv,
+                            drafts_only="--drafts-only" in argv, skip_judged="--again" not in argv)
             print(json.dumps(out, indent=2))
             jrun, trun = out["run_id"], argv[1]
         conn = store.connect()

@@ -743,6 +743,52 @@ def trial(spec: str, tag_run: str, cap_usd: float = 1.0, workers: int = 8, progr
             "identical": counts["same"], "tags_kept": counts["kept"], "spent_usd": round(spent, 4)}
 
 
+def label_all(spec: str, cap_usd: float = 5.0, workers: int = 8, progress=print, resume: str | None = None) -> dict:
+    """Another teacher labels every drafting case, in a run of its own (its predictions), so the labels already in
+    the examples table stay as they are. Each label is saved as it is made; resume=RUN_ID continues a stopped run
+    (the cases it already labeled are skipped, the new labels go into it). The judge then filters these labels
+    (judge RUN --drafts-only), and the export takes the kept ones."""
+    conn = store.connect()
+    caps = load_caps()
+    caps.max_usd_claude = cap_usd
+    cases = _load(CASES) or []
+    if resume:
+        done = {r[0] for r in conn.execute("SELECT example_id FROM predictions WHERE run_id = ?", (resume,))}
+        cases = [c for c in cases if f"{DATASET}:draft:{c['id']}" not in done]
+        ledger = Ledger(conn, resume, "gen", caps)
+        conn.execute("UPDATE runs SET status = 'running' WHERE run_id = ?", (resume,))
+        conn.commit()
+    else:
+        ledger = Ledger.start(conn, "gen", f"Labels · {spec.split(':')[1]} · {len(cases)}",
+                              {"task_type": "variant-labels", "teacher": spec, "cases": CASES}, caps, DATASET)
+    status, note, n = "done", "", {"labeled": 0, "drafts": 0}
+
+    def label_and_save(c, structured):
+        r = _label(c, structured)
+        out = _tag_output("draft", r["input"], r["target"], r["checks"])
+        with _lock:
+            store.add_prediction(conn, ledger.run_id, r["example_id"], out, {"teacher": spec})
+            n["labeled"] += 1
+            n["drafts"] += bool(out["drafts"])
+        return r
+    try:
+        _make(cases, label_and_save, ledger, "sync", "labels", workers, progress, spec=spec, save=False)
+    except BudgetExceeded as e:
+        status, note = "stopped", str(e)
+        progress(f"Budget stop: {e}")
+    except BaseException as e:
+        status, note = "error", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        note = f"{n['labeled']} of {len(cases)} labeled ({n['drafts']} with a draft)" + (f". {note}" if note else "")
+        progress(note)
+        spent = ledger.spent()
+        store.end_run(conn, ledger.run_id, status, note)
+        conn.close()
+    return {"run_id": ledger.run_id, "status": status, "labeled": n["labeled"], "of": len(cases),
+            "drafts": n["drafts"], "spent_usd": round(spent, 4)}
+
+
 # ----------------------------------------------------------------------------- relabeling after a fix
 
 def repeat_victims(conn) -> list[str]:

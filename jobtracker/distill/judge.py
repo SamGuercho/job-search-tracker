@@ -136,18 +136,22 @@ def judge_one(item: dict, structured) -> dict:
     return v.model_dump(mode="json")
 
 
-def _items(conn, tag_run: str, owner_tagged: bool = False) -> list[dict]:
-    """The labels of a tag set; owner_tagged: only those the owner tagged (to measure the judge, nothing else)."""
+def _items(conn, tag_run: str, owner_tagged: bool = False, drafts_only: bool = False) -> list[dict]:
+    """The labels of a tag set; owner_tagged: only those the owner tagged (to measure the judge, nothing else);
+    drafts_only: only the labels with a draft (the judge is lenient on "no draft" and rarely fails one, so
+    judging them costs much and filters little)."""
     only = (" AND p.id IN (SELECT prediction_id FROM annotations WHERE by = 'owner')" if owner_tagged else "")
     rows = conn.execute("SELECT p.id, p.example_id, p.output_json, e.input_json FROM predictions p"
                         f" JOIN examples e USING (example_id) WHERE p.run_id = ?{only} ORDER BY p.id",
                         (tag_run,)).fetchall()
-    return [{"pid": pid, "example_id": eid, "output": json.loads(out), "input": json.loads(inp)}
-            for pid, eid, out, inp in rows]
+    items = [{"pid": pid, "example_id": eid, "output": json.loads(out), "input": json.loads(inp)}
+             for pid, eid, out, inp in rows]
+    return [i for i in items if i["output"].get("drafts")] if drafts_only else items
 
 
 def run(tag_run: str, cap_usd: float = 2.0, progress=print, service=None, poll_s: float = 60.0,
-        spec: str = JUDGE, limit: int | None = None, owner_tagged: bool = False, workers: int = 8) -> dict:
+        spec: str = JUDGE, limit: int | None = None, owner_tagged: bool = False, workers: int = 8,
+        drafts_only: bool = False, skip_judged: bool = True) -> dict:
     """Judge the labels of a tag set. An Anthropic judge goes through the Batches API (half price); any other
     (e.g. deepseek:deepseek-v4-pro:high) is called directly, in threads, each verdict saved as it comes. The
     verdicts are a run of their own (phase eval), one prediction per example, so they can be compared with the
@@ -157,7 +161,14 @@ def run(tag_run: str, cap_usd: float = 2.0, progress=print, service=None, poll_s
     conn = store.connect()
     caps = load_caps()
     caps.max_usd_claude = cap_usd
-    items = _items(conn, tag_run, owner_tagged)[:limit]
+    items = _items(conn, tag_run, owner_tagged, drafts_only)
+    if skip_judged:   # labels an earlier judge run of the same version already judged (e.g. before a budget stop)
+        seen = {eid for (eid,) in conn.execute(
+            "SELECT p.example_id FROM predictions p JOIN runs r USING (run_id) WHERE r.phase = 'eval'"
+            " AND json_extract(r.config_json, '$.tag_run') = ? AND json_extract(r.config_json, '$.version') = ?"
+            " AND json_extract(r.config_json, '$.judge') = ? AND r.status != 'retired'", (tag_run, VERSION, spec))}
+        items = [i for i in items if i["example_id"] not in seen]
+    items = items[:limit]
     ledger = Ledger.start(conn, "eval", f"judge · {tag_run[:15]} · {len(items)}",
                           {"judge": spec, "version": VERSION, "tag_run": tag_run, "dataset": DATASET}, caps, DATASET)
     status, note, done = "done", "", []
