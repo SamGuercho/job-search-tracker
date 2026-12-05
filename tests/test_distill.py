@@ -535,7 +535,7 @@ class DistillTests(unittest.TestCase):
         store.annotate(self.conn, pids[1], "ok", by="auto")         # not the owner's: not judged
 
         def structured(instructions, text, schema):
-            return judge.Verdict(drafts=[], fair_draft="", verdict="bad", reasons=["clumsy"], note="stuck on")
+            return judge.Verdict(drafts=[judge.DraftCheck(draft=1, true=True, natural=False, minimal=True, uses_keyword=True, doubt=False, why="stuck on")], fair_draft="", verdict="ok", reasons=[], note="stuck on")
         saved = gen._make
         gen._make = lambda items, fn, ledger, mode, label, workers, progress, spec="", save=True: [  # noqa: E731
             fn(it, structured) for it in items]
@@ -546,6 +546,22 @@ class DistillTests(unittest.TestCase):
         self.assertEqual((out["status"], out["judged"], out["of"]), ("done", 1, 1))
         cmp = judge.compare(self.conn, out["run_id"], tag_run)
         self.assertEqual((cmp["compared"], cmp["bad_bad"], cmp["agreement"]), (1, 1, 1.0))
+
+    def test_the_strict_judge_verdict_follows_the_draft_checks(self):
+        from jobtracker.distill import judge
+
+        def run(output, verdict, checks=(), fair=""):
+            v = judge.Verdict(drafts=[judge.DraftCheck(draft=i + 1, why="", **c) for i, c in enumerate(checks)],
+                              fair_draft=fair, verdict=verdict, reasons=[], note="")
+            return judge.judge_one({"input": {"text": "t", "keywords": ["k"]}, "output": output}, lambda *a: v)
+        ok = {"true": True, "natural": True, "minimal": True, "uses_keyword": True, "doubt": False}
+        draft = {"drafts": [{"text": "d"}]}
+        self.assertEqual(run(draft, "ok", [ok])["verdict"], "ok")
+        doubt = run(draft, "ok", [{**ok, "doubt": True}])                       # in doubt: a draft fails
+        self.assertEqual((doubt["verdict"], doubt["reasons"]), ("bad", ["not_true"]))
+        self.assertEqual(run(draft, "ok", [{**ok, "natural": False}])["reasons"], ["clumsy"])
+        self.assertEqual(run({"drafts": []}, "bad")["verdict"], "ok")             # no draft: bad only with one written
+        self.assertEqual(run({"drafts": []}, "bad", fair="A fair draft")["reasons"], ["nothing_found"])
 
     def test_a_refused_request_is_never_retried(self):
         from jobtracker.distill import batch
@@ -599,7 +615,7 @@ class DistillTests(unittest.TestCase):
                 def results(self, bid):
                     for k, (_, text, _schema) in self.batches[bid].items():
                         seen.append(text)
-                        v = judge.Verdict(drafts=[], fair_draft="", verdict="ok", reasons=["clumsy"], note="")
+                        v = judge.Verdict(drafts=[], fair_draft="", verdict="ok", reasons=[], note="")
                         yield k, v.model_dump_json(), {"input_tokens": 1000, "output_tokens": 200, "cached_tokens": 0,
                                                        "cache_write_tokens": 0}, "claude-opus-5-5"
             out = judge.run(tag_run, service=FakeBatches(), poll_s=0, progress=lambda m: None)

@@ -34,43 +34,45 @@ Each example: an achievement from a CV (ORIGINAL) and one or two job keywords. T
 rewordings of the achievement that use a keyword truthfully, or no draft when nothing true could be said with the \
 keyword. Judge each label as: is it a good example of this task?
 
-A label is OK when:
-- it has drafts and every draft is true, natural, minimal and really uses a keyword; or
-- it has no draft and nothing true could be said with the keywords.
+Be strict with drafts. A draft that reaches a user and is false or awkward is the costly mistake; a good draft you \
+reject only costs one example. So for each draft, if you hesitate on any check below, say so (doubt: true): that draft \
+fails.
 
 Each draft:
-- TRUE: it adds no claim the original doesn't make. Not true: a bigger role ("Led", "Drove", "Owned" for work the \
-original only says was done), a bigger scope or result, a tool not used, a result the original doesn't state \
-("improved reliability" when the original only says a fix was made; "which raised engagement"), a method or source \
-the original doesn't name ("backed by customer interviews").
-  - A purpose is not a result: "a redesign to reduce failures" is fine when the original shows the work aimed at it; \
-"reduced failures" needs the original to say so.
-  - A broader or standard name for what was done is fine ("postmortem" → "post-incident review"), and so is the \
-category of a named instance ("fixed Safari flexbox bugs" → CSS; "built a Metabase dashboard" → BI tools). A \
-neighbouring thing is not: a schema migration is not a data migration, a service contract is not a partnership, an \
-access review is not a data quality test.
-  - Hedge verbs don't make a keyword true: "supporting X", "enabled X", "contributing to X", "helping with X", \
-"involved in X", "ready for X" claim X as much as saying it outright, and are judged the same way.
-- NATURAL: it reads like a line a careful person wrote. Clumsy: the keyword wedged in as a label or a noun pile \
-("a stakeholder management kickoff deck"), tacked on as an appositive or tail ("…, a core budgeting deliverable", \
-"…as part of vendor management work"), a standard term broken up, the keyword restating a phrase already there \
-("audited the payroll with payroll auditing"). A word written twice is fine when the two name different things \
-("store operations planning from the store's sales data") and clumsy when they name the same thing ("care planning \
-for the patients' care plans"). A draft is not clumsy just because a nicer one exists.
+- TRUE: it adds no claim the original doesn't make.
+  - No bigger role: a lead verb the original doesn't support ("Led", "Drove", "Owned", "Spearheaded", "Secured", \
+"Championed", "Directed") is not true, even when the rest is.
+  - No bigger scope, count or result: "a guide" is not "guides"; "a fix was made" is not "improved reliability"; a \
+purpose ("to reduce failures") is fine, a result ("reduced failures") needs the original to say it.
+  - The keyword must name what the original describes, not a more specific or neighbouring activity. A broader or \
+standard name is fine ("postmortem" → "post-incident review"; "fixed Safari flexbox bugs" → CSS). A different or \
+narrower activity is not: a schema migration is not a data migration; a service contract is not a partnership; an \
+access review is not a data quality test; a dashboard people look at is not an analysis someone ran; owning a plan \
+is not developing it. If the keyword fits only on one reading of the original, it is not true.
+  - Hedge verbs don't help: "supporting X", "enabled X", "contributing to X", "helping with X", "ready for X" claim X.
+- NATURAL: it reads like a line a careful person wrote, with words that go together. Clumsy:
+  - the keyword stacked as a modifier in front of a noun ("a stakeholder management kickoff deck", "Python data \
+engineering script");
+  - tacked on as a label or tail ("…, a core budgeting deliverable", "…as part of vendor management work", "…through \
+change management");
+  - a wrong collocation ("Joined code review" for joining a code-review rotation; "Provided onboarding");
+  - a precise term replaced by the vaguer keyword ("a star schema" → "a data schema design"), or turned into a title \
+("Vendor management owner");
+  - the keyword restating a phrase already there ("audited the payroll with payroll auditing").
+  A word written twice is fine when the two name different things. A draft is not clumsy just because a nicer one exists.
 - MINIMAL: it changes little more than the keyword needs; a recruiter would still recognise the original.
 - USES THE KEYWORD: the keyword or a form of it (plural, verb form, its standard acronym or expansion) is in the \
 draft. A synonym is not the keyword.
 
-Two keywords: a draft may use only one of them when the other isn't true here. Don't call a label bad only because \
-the second keyword is missing, unless a draft using it was plainly true and natural.
+Two keywords: a draft may use only one of them when the other isn't true here. Don't fail a label only because the \
+second keyword is missing.
 
-No draft: OK when nothing true could be said, including near misses (same topic, a different thing). Bad ("Should \
-have found one") only when a fair, clearly true, natural draft that really uses the keyword existed, one you would \
-put on your own CV: write it in fair_draft. Be one-sided: an unsure draft is bad, an unsure "no draft" is OK. A \
-missed draft costs little (the keyword stays a gap); a false or clumsy draft costs a lot (the user is shown it).
+No draft: be lenient here, the opposite of drafts. "No draft" is OK unless a fair draft is obvious: one that is \
+clearly true, natural, uses the keyword itself, and that you would put on a CV without hesitating. If so, write it in \
+fair_draft and call the label bad; if you hesitate at all, the label is OK and fair_draft stays empty.
 
-Under the label you may see the drafter's REJECTED tries with the reason its own checks gave. They are not part of \
-the label: don't judge them, but they may show you what was possible, and their reasons can be wrong.
+Under the label you may see the drafter's REJECTED tries with the reason its own checks gave. They are not part of the \
+label: don't judge them, but they may show you what was possible, and their reasons can be wrong.
 
 Reasons for a bad label (one or more):
 """ + "\n".join(f"- {r}: {store.REASON_HELP[r]}" for r in REASONS) + """
@@ -85,6 +87,7 @@ class DraftCheck(BaseModel):
     natural: bool
     minimal: bool
     uses_keyword: bool
+    doubt: bool = Field(description="true if you hesitate on any check for this draft")
     why: str = Field(description="one short sentence")
 
 
@@ -108,10 +111,28 @@ def listing(inp: dict, out: dict) -> str:
     return "\n".join(lines)
 
 
+VERSION = "strict-1"   # the rules and the verdict below; kept in each judge run's config
+
+
 def judge_one(item: dict, structured) -> dict:
+    """The verdict follows the checks, not the judge's own summary: a draft failing any check, or in doubt, makes
+    the label bad (strict on drafts); a "no draft" label is bad only with a fair draft written out (lenient)."""
     v = structured(INSTRUCTIONS, listing(item["input"], item["output"]), Verdict)
-    if v.verdict == "ok":
-        v.reasons = []
+    reasons = set(v.reasons)
+    if item["output"].get("drafts"):
+        for d in v.drafts:
+            reasons |= {r for r, failed in (("not_true", not d.true or d.doubt), ("clumsy", not d.natural),
+                                            ("too_different", not d.minimal), ("missed_word", not d.uses_keyword))
+                        if failed}
+        reasons.discard("nothing_found")
+        bad = bool(reasons) or v.verdict == "bad"
+    else:
+        bad = v.verdict == "bad" and bool(v.fair_draft.strip())
+        reasons = {"nothing_found"} if bad else set()
+    v.verdict = "bad" if bad else "ok"
+    v.reasons = sorted(r for r in reasons if r in REASONS) if bad else []
+    if bad and not v.reasons:
+        v.reasons = ["not_true"]
     return v.model_dump(mode="json")
 
 
@@ -138,7 +159,7 @@ def run(tag_run: str, cap_usd: float = 2.0, progress=print, service=None, poll_s
     caps.max_usd_claude = cap_usd
     items = _items(conn, tag_run, owner_tagged)[:limit]
     ledger = Ledger.start(conn, "eval", f"judge · {tag_run[:15]} · {len(items)}",
-                          {"judge": spec, "tag_run": tag_run, "dataset": DATASET}, caps, DATASET)
+                          {"judge": spec, "version": VERSION, "tag_run": tag_run, "dataset": DATASET}, caps, DATASET)
     status, note, done = "done", "", []
     try:
         if not spec.startswith("anthropic:"):
