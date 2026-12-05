@@ -522,6 +522,31 @@ class DistillTests(unittest.TestCase):
         cfg = json.loads(self.conn.execute("SELECT config_json FROM runs WHERE run_id = ?", (out["run_id"],)).fetchone()[0])
         self.assertEqual(cfg["task_type"], "variant-review")            # it is a tag set in the monitor
 
+    def test_a_non_anthropic_judge_runs_directly_on_the_owner_tagged_labels_only(self):
+        from jobtracker.distill import gen, judge
+        store.add_examples(self.conn, [
+            {"example_id": f"e{i}", "dataset_version": gen.DATASET, "task": "draft", "split": "train", "tags": ["close"],
+             "input": {"text": f"orig {i}", "keywords": ["kw"]}, "target": {"drafts": []}, "checks": {}} for i in range(3)])
+        tag_run = store.start_run(self.conn, "gen", "tag", {"task_type": "variant-review"})
+        for i in range(3):
+            store.add_prediction(self.conn, tag_run, f"e{i}", {"drafts": [{"text": f"draft {i}"}]})
+        pids = [r[0] for r in self.conn.execute("SELECT id FROM predictions WHERE run_id = ? ORDER BY id", (tag_run,))]
+        store.annotate(self.conn, pids[0], "bad", ["clumsy"])
+        store.annotate(self.conn, pids[1], "ok", by="auto")         # not the owner's: not judged
+
+        def structured(instructions, text, schema):
+            return judge.Verdict(drafts=[], fair_draft="", verdict="bad", reasons=["clumsy"], note="stuck on")
+        saved = gen._make
+        gen._make = lambda items, fn, ledger, mode, label, workers, progress, spec="", save=True: [  # noqa: E731
+            fn(it, structured) for it in items]
+        try:
+            out = judge.run(tag_run, spec="deepseek:deepseek-v4-pro:high", owner_tagged=True, progress=lambda m: None)
+        finally:
+            gen._make = saved
+        self.assertEqual((out["status"], out["judged"], out["of"]), ("done", 1, 1))
+        cmp = judge.compare(self.conn, out["run_id"], tag_run)
+        self.assertEqual((cmp["compared"], cmp["bad_bad"], cmp["agreement"]), (1, 1, 1.0))
+
     def test_a_refused_request_is_never_retried(self):
         from jobtracker.distill import batch
         path = TMP / "refusal" / "cache.jsonl"

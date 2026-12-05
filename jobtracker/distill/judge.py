@@ -115,34 +115,51 @@ def judge_one(item: dict, structured) -> dict:
     return v.model_dump(mode="json")
 
 
-def _items(conn, tag_run: str) -> list[dict]:
+def _items(conn, tag_run: str, owner_tagged: bool = False) -> list[dict]:
+    """The labels of a tag set; owner_tagged: only those the owner tagged (to measure the judge, nothing else)."""
+    only = (" AND p.id IN (SELECT prediction_id FROM annotations WHERE by = 'owner')" if owner_tagged else "")
     rows = conn.execute("SELECT p.id, p.example_id, p.output_json, e.input_json FROM predictions p"
-                        " JOIN examples e USING (example_id) WHERE p.run_id = ? ORDER BY p.id", (tag_run,)).fetchall()
+                        f" JOIN examples e USING (example_id) WHERE p.run_id = ?{only} ORDER BY p.id",
+                        (tag_run,)).fetchall()
     return [{"pid": pid, "example_id": eid, "output": json.loads(out), "input": json.loads(inp)}
             for pid, eid, out, inp in rows]
 
 
 def run(tag_run: str, cap_usd: float = 2.0, progress=print, service=None, poll_s: float = 60.0,
-        spec: str = JUDGE, limit: int | None = None) -> dict:
-    """Judge every label of a tag set (batch, half price). The verdicts are a run of their own (phase eval), one
-    prediction per example, so they can be compared with the owner's tags and shown in the monitor."""
+        spec: str = JUDGE, limit: int | None = None, owner_tagged: bool = False, workers: int = 8) -> dict:
+    """Judge the labels of a tag set. An Anthropic judge goes through the Batches API (half price); any other
+    (e.g. deepseek:deepseek-v4-pro:high) is called directly, in threads, each verdict saved as it comes. The
+    verdicts are a run of their own (phase eval), one prediction per example, so they can be compared with the
+    owner's tags and shown in the monitor."""
     from . import batch
     from .gen import DATASET, ddir
     conn = store.connect()
     caps = load_caps()
     caps.max_usd_claude = cap_usd
-    items = _items(conn, tag_run)[:limit]
+    items = _items(conn, tag_run, owner_tagged)[:limit]
     ledger = Ledger.start(conn, "eval", f"judge · {tag_run[:15]} · {len(items)}",
                           {"judge": spec, "tag_run": tag_run, "dataset": DATASET}, caps, DATASET)
     status, note, done = "done", "", []
     try:
-        state = ddir() / "batch"
-        done = batch.rounds(items, judge_one, service or batch.AnthropicBatches(spec),
-                            batch.Cache(state / "cache.jsonl"), ledger, state / "judge-in-flight.json", progress,
-                            f"judge · {spec}", poll_s)
-        for item, verdict in done:
-            store.add_prediction(conn, ledger.run_id, item["example_id"], verdict, {"tag_prediction": item["pid"]})
-        conn.commit()
+        if not spec.startswith("anthropic:"):
+            from .gen import _lock, _make
+
+            def judge_and_keep(item, structured):
+                verdict = judge_one(item, structured)
+                with _lock:
+                    store.add_prediction(conn, ledger.run_id, item["example_id"], verdict,
+                                         {"tag_prediction": item["pid"]})
+                return item, verdict
+            done = _make(items, judge_and_keep, ledger, "sync", "judge", workers, progress, spec=spec, save=False)
+        else:
+            state = ddir() / "batch"
+            done = batch.rounds(items, judge_one, service or batch.AnthropicBatches(spec),
+                                batch.Cache(state / "cache.jsonl"), ledger, state / "judge-in-flight.json", progress,
+                                f"judge · {spec}", poll_s)
+            for item, verdict in done:
+                store.add_prediction(conn, ledger.run_id, item["example_id"], verdict,
+                                     {"tag_prediction": item["pid"]})
+            conn.commit()
         note = f"{len(done)} of {len(items)} labels judged"
     except BudgetExceeded as e:
         status, note = "stopped", str(e)

@@ -21,8 +21,10 @@
                                  --run RUN_ID: the examples of an earlier relabel run
   trial SPEC TAG_RUN [--cap N]   another teacher (e.g. deepseek:deepseek-flash:high) labels the cases of a tag set;
                                  its labels become a new tag set (identical labels keep the owner's tag)
-  judge TAG_RUN [--cap N] [--limit N]  an Opus judge tags every label of a tag set as the owner would (batch, cap $2),
-                                 then compares with the owner's tags; --compare JUDGE_RUN TAG_RUN redoes the compare
+  judge TAG_RUN [--cap N]        a judge tags the labels of a tag set as the owner would (cap $2), then compares
+                                 with the owner's tags. --spec SPEC: another judge than Opus (e.g.
+                                 deepseek:deepseek-v4-pro:high); --owner-tagged: only the labels the owner tagged;
+                                 --limit N; --compare JUDGE_RUN TAG_RUN redoes the compare
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -133,7 +135,8 @@ def main(argv: list[str]) -> int:
             jrun, trun = again, argv[argv.index("--compare") + 2]
         else:
             cap, limit = _arg(argv, "--cap"), _arg(argv, "--limit")
-            out = judge.run(argv[1], float(cap) if cap else 2.0, limit=int(limit) if limit else None)
+            out = judge.run(argv[1], float(cap) if cap else 2.0, limit=int(limit) if limit else None,
+                            spec=_arg(argv, "--spec", judge.JUDGE), owner_tagged="--owner-tagged" in argv)
             print(json.dumps(out, indent=2))
             jrun, trun = out["run_id"], argv[1]
         conn = store.connect()
