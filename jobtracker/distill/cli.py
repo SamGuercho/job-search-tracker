@@ -19,7 +19,7 @@
   pretag RUN_ID                  pre-tag the easy cases of a tag run ok (easy traps with no draft)
   relabel --repeats [--dry-run]  label again the "no draft" labels a repeated word wrongly emptied (batch, cap $2)
                                  --run RUN_ID: the examples of an earlier relabel run
-  judge TAG_RUN [--cap N]        an Opus judge tags every label of a tag set as the owner would (batch, cap $2),
+  judge TAG_RUN [--cap N] [--limit N]  an Opus judge tags every label of a tag set as the owner would (batch, cap $2),
                                  then compares with the owner's tags; --compare JUDGE_RUN TAG_RUN redoes the compare
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
@@ -124,8 +124,8 @@ def main(argv: list[str]) -> int:
         if (again := _arg(argv, "--compare")):
             jrun, trun = again, argv[argv.index("--compare") + 2]
         else:
-            cap = _arg(argv, "--cap")
-            out = judge.run(argv[1], float(cap) if cap else 2.0)
+            cap, limit = _arg(argv, "--cap"), _arg(argv, "--limit")
+            out = judge.run(argv[1], float(cap) if cap else 2.0, limit=int(limit) if limit else None)
             print(json.dumps(out, indent=2))
             jrun, trun = out["run_id"], argv[1]
         conn = store.connect()

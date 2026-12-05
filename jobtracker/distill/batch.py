@@ -47,7 +47,7 @@ class Cache:
                 if line.strip():
                     r = json.loads(line)
                     if "error" in r:
-                        self.failures[r["key"]] = self.failures.get(r["key"], 0) + 1
+                        self._fail(r["key"], r["error"])
                     else:
                         self.data[r["key"]] = r["out"]
 
@@ -56,9 +56,13 @@ class Cache:
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps({"key": k, "out": out} if not error else {"key": k, "error": error[:300]}) + "\n")
         if error:
-            self.failures[k] = self.failures.get(k, 0) + 1
+            self._fail(k, error)
         else:
             self.data[k] = out
+
+    def _fail(self, k: str, error: str) -> None:
+        # a refusal is final: the same request would be refused again, so it is never retried
+        self.failures[k] = MAX_ATTEMPTS if error.startswith("refusal") else self.failures.get(k, 0) + 1
 
 
 class Replay:
@@ -120,6 +124,10 @@ class AnthropicBatches:
                 yield r.custom_id, None, {}, f"{r.result.type}: {err}" if err else r.result.type
                 continue
             msg = r.result.message
+            if msg.stop_reason == "refusal":   # final: the same request would be refused again
+                details = getattr(msg, "stop_details", None)
+                yield r.custom_id, None, {}, f"refusal: {getattr(details, 'category', '')}"
+                continue
             u = msg.usage
             text = next((b.text for b in msg.content if b.type == "text"), "")
             yield r.custom_id, text, {"input_tokens": u.input_tokens or 0, "output_tokens": u.output_tokens or 0,

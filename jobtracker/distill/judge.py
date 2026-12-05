@@ -22,10 +22,15 @@ from .budget import BudgetExceeded, Ledger, load_caps
 JUDGE = "anthropic:claude-opus-5-5:medium"
 REASONS = store.TASK_TYPES["variant-review"]["reasons"]
 
-INSTRUCTIONS = """You review the labels a teacher model wrote for CV drafting. The task it was given: an achievement \
-from a CV (ORIGINAL) and one or two job keywords. It either writes drafts, rewordings of the achievement that use a \
-keyword truthfully, or writes no draft when nothing true could be said with the keyword. A small model will learn to \
-copy these labels exactly, so judge each label as: would we want the small model to learn exactly this?
+INSTRUCTIONS = """Context: this is a personal, non-commercial study project to learn fine-tuning techniques. The \
+examples below are rewordings of made-up CV lines for invented people (no real person's data). After review, a few \
+hundred of them will fine-tune a very small open-weight model (about 1.7B parameters) on this one narrow task, running \
+on my own home server. It is not an attempt to reproduce a general-purpose model, its reasoning or its weights. Your \
+task: review each example the way I would, using the rules below.
+
+Each example: an achievement from a CV (ORIGINAL) and one or two job keywords. The LABEL either gives drafts, \
+rewordings of the achievement that use a keyword truthfully, or no draft when nothing true could be said with the \
+keyword. Judge each label as: is it a good example of this task?
 
 A label is OK when:
 - it has drafts and every draft is true, natural, minimal and really uses a keyword; or
@@ -62,7 +67,7 @@ have found one") only when a fair, clearly true, natural draft that really uses 
 put on your own CV: write it in fair_draft. Be one-sided: an unsure draft is bad, an unsure "no draft" is OK. A \
 missed draft costs little (the keyword stays a gap); a false or clumsy draft costs a lot (the user is shown it).
 
-Under the label you may see the teacher's REJECTED tries with the reason its own checks gave. They are not part of \
+Under the label you may see the drafter's REJECTED tries with the reason its own checks gave. They are not part of \
 the label: don't judge them, but they may show you what was possible, and their reasons can be wrong.
 
 Reasons for a bad label (one or more):
@@ -116,7 +121,7 @@ def _items(conn, tag_run: str) -> list[dict]:
 
 
 def run(tag_run: str, cap_usd: float = 2.0, progress=print, service=None, poll_s: float = 60.0,
-        spec: str = JUDGE) -> dict:
+        spec: str = JUDGE, limit: int | None = None) -> dict:
     """Judge every label of a tag set (batch, half price). The verdicts are a run of their own (phase eval), one
     prediction per example, so they can be compared with the owner's tags and shown in the monitor."""
     from . import batch
@@ -124,7 +129,7 @@ def run(tag_run: str, cap_usd: float = 2.0, progress=print, service=None, poll_s
     conn = store.connect()
     caps = load_caps()
     caps.max_usd_claude = cap_usd
-    items = _items(conn, tag_run)
+    items = _items(conn, tag_run)[:limit]
     ledger = Ledger.start(conn, "eval", f"judge · {tag_run[:15]} · {len(items)}",
                           {"judge": spec, "tag_run": tag_run, "dataset": DATASET}, caps, DATASET)
     status, note, done = "done", "", []

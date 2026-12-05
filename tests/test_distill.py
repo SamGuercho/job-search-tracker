@@ -445,6 +445,17 @@ class DistillTests(unittest.TestCase):
         self.assertEqual(shown["drafts"][0]["covers"], ["clinical data analysis"])   # the tagger shows the new label
         self.assertIsNone(self.conn.execute("SELECT 1 FROM annotations WHERE prediction_id = ?", (pid,)).fetchone())
 
+    def test_a_refused_request_is_never_retried(self):
+        from jobtracker.distill import batch
+        path = TMP / "refusal" / "cache.jsonl"
+        path.unlink(missing_ok=True)
+        cache = batch.Cache(path)
+        cache.add("a", error="refusal: reasoning_extraction")
+        cache.add("b", error="errored: overloaded")
+        for c in (cache, batch.Cache(path)):                     # also once read back from disk
+            self.assertEqual(c.failures["a"], batch.MAX_ATTEMPTS)
+            self.assertEqual(c.failures["b"], 1)                 # another error gets its second try
+
     def test_judge_tags_a_tag_set_in_batch_and_compares_with_the_owner(self):
         import shutil
 
