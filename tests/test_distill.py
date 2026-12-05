@@ -445,6 +445,67 @@ class DistillTests(unittest.TestCase):
         self.assertEqual(shown["drafts"][0]["covers"], ["clinical data analysis"])   # the tagger shows the new label
         self.assertIsNone(self.conn.execute("SELECT 1 FROM annotations WHERE prediction_id = ?", (pid,)).fetchone())
 
+    def test_judge_tags_a_tag_set_in_batch_and_compares_with_the_owner(self):
+        import shutil
+
+        from jobtracker.distill import gen, judge
+        work = TMP / "judge"
+        shutil.rmtree(work, ignore_errors=True)
+        (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        try:
+            labels = [("Wrote the runbook", ["documentation"], ["Wrote the documentation runbook"]),
+                      ("Ran usability sessions", ["user testing"], ["Ran user testing sessions"]),
+                      ("Fixed flaky tests", ["Kubernetes"], [])]
+            store.add_examples(self.conn, [
+                {"example_id": f"e{i}", "dataset_version": gen.DATASET, "task": "draft", "split": "train",
+                 "tags": ["close"], "input": {"text": t, "keywords": k},
+                 "target": {"drafts": [{"text": d} for d in ds]}, "checks": {}} for i, (t, k, ds) in enumerate(labels)])
+            tag_run = store.start_run(self.conn, "gen", "tag", {"task_type": "variant-review"})
+            for i, (_, _, ds) in enumerate(labels):
+                store.add_prediction(self.conn, tag_run, f"e{i}", {"drafts": [{"text": d} for d in ds],
+                                     "rejected": [{"text": "Fixed flaky Kubernetes tests", "reason": "not true"}]})
+            pids = [r[0] for r in self.conn.execute("SELECT id FROM predictions WHERE run_id = ? ORDER BY id",
+                                                    (tag_run,))]
+            store.annotate(self.conn, pids[0], "bad", ["clumsy"])
+            store.annotate(self.conn, pids[1], "ok")
+            store.annotate(self.conn, pids[2], "ok", by="auto")       # pre-tags are not the owner's: left out
+
+            seen = []
+
+            class FakeBatches:   # passes everything: misses the clumsy one
+                batches = {}
+
+                def submit(self, requests):
+                    self.batches[str(len(self.batches))] = requests
+                    return str(len(self.batches) - 1)
+
+                def ended(self, bid):
+                    return True, {}
+
+                def results(self, bid):
+                    for k, (_, text, _schema) in self.batches[bid].items():
+                        seen.append(text)
+                        v = judge.Verdict(drafts=[], fair_draft="", verdict="ok", reasons=["clumsy"], note="")
+                        yield k, v.model_dump_json(), {"input_tokens": 1000, "output_tokens": 200, "cached_tokens": 0,
+                                                       "cache_write_tokens": 0}, "claude-opus-5-5"
+            out = judge.run(tag_run, service=FakeBatches(), poll_s=0, progress=lambda m: None)
+        finally:
+            config.DISTILL_DIR = saved
+        self.assertEqual((out["status"], out["judged"], out["of"]), ("done", 3, 3))
+        self.assertGreater(out["spent_usd"], 0)
+        self.assertIn("DRAFT 1: Wrote the documentation runbook", seen[0])
+        self.assertIn("(no draft)", seen[2])
+        self.assertIn("REJECTED (not part of the label):", seen[2])
+        verdicts = [json.loads(r[0]) for r in self.conn.execute(
+            "SELECT output_json FROM predictions WHERE run_id = ?", (out["run_id"],))]
+        self.assertEqual({v["verdict"] for v in verdicts}, {"ok"})
+        self.assertEqual(verdicts[0]["reasons"], [])                    # an ok carries no reason
+        cmp = judge.compare(self.conn, out["run_id"], tag_run)
+        self.assertEqual((cmp["compared"], cmp["ok_ok"], cmp["owner_bad_judge_ok"]), (2, 1, 1))
+        self.assertEqual((cmp["agreement"], cmp["bad_caught"]), (0.5, 0.0))
+        self.assertEqual(cmp["disagreements"][0]["example_id"], "e0")
+
     def test_pretag_marks_only_easy_traps_without_a_draft(self):
         from jobtracker.distill import gen
         rows = [{"example_id": f"e{i}", "dataset_version": gen.DATASET, "task": "draft", "split": "train",

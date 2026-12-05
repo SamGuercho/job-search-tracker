@@ -9,11 +9,14 @@ it. Modal GPU time is billed separately.
 
 1. **Phase 3 is done** (JOURNAL, 2026-12-04): `synth-v1` with cases v3, 1,494 drafting labels (33% traps) and
    540 placements, gate passed. Spent: $19.29 of $66.
-   - **The owner tags** the 100 labels queued by `distill tag` (monitor `#/distill/review`). Count the bad ones:
-     over about 10%, run a blind judge pass on the train split (Opus, batch, ~$3–4) and drop what it fails.
+   - **The owner tagged** the 80 variant-review labels (2026-12-05): 14 bad (17.5%), 8 of the 37 with a draft.
+     Next: `distill judge TAG_RUN` (Opus, batch) scored against those tags; if it agrees well, judge the train split
+     (~$3–4) and drop what it fails. The 20 placement-review labels are not tagged yet.
    - Not done yet: the export of examples to the student's short-prompt format (part of Phase 4).
    - At export: drop the 33 relabeled labels (runs `20261205-100956`, `20261205-105002`) unless the owner tagged
-     them, and turn the 38 placement slots the drafter can't fill into gaps (JOURNAL, 2026-12-05).
+     them; drop the cases whose keyword is already in the original in another form (the case filter misses
+     forms: `synth-v1:draft:p0132:5:style guides`, `p0064:6:a/b testing`, `p0007:0:onboarding` were tagged), and
+     turn the 38 placement slots the drafter can't fill into gaps (JOURNAL, 2026-12-05).
 2. **Phase 4: training on Modal.** It waits for the owner's Modal account and token on the server.
 3. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
    Bench small Qwen4 sizes too when they are released (only the 35B-A3B is out, too big for the server).
