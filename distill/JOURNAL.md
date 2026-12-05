@@ -188,3 +188,17 @@ next steps are filled in by hand once the results have been read. Details live i
   little, not the noise. Stopped iterating. The current state errs towards "no draft", as the tagging rule wants.
 - **Decision:** at export, drop these 33 labels from training unless the owner tagged them (2% of the data); the
   owner's tags and notes are the reference for this kind of case.
+
+## 2026-12-05 · Category knowledge of Qwen3-1.7B; Qwen4
+- **Question (owner, while tagging a Looker case):** does a 1.7B model know that Looker is a BI tool, or will it
+  miss category keywords for lack of general knowledge?
+- **Probe (free, server CPU, base Qwen3-1.7B Q4_K_M, no thinking):** 72 yes/no/unsure questions "Is <tool> <a
+  category>?": 24 common pairs 24/24, 24 long-tail pairs 23/24 (missed: Lever as an ATS, an ambiguous word),
+  24 wrong pairs 23/24 refused (accepted: Airflow as a BI tool). 2.1 s per question. It never answered "unsure".
+- **Reading:** the facts are there for tools that job posts name often; the risk is a confident wrong yes on a
+  neighbouring category (orchestration vs BI), not ignorance. A direct question is easier than using the fact
+  inside a draft, so Phase 5 adds a category slice to the student's eval. A tool → category hint in the prompt
+  is not needed for now.
+- **Qwen4 (checked 2026-12-05):** only Qwen4-35B-A3B is out with official GGUFs (Dec 4); about 22 GB at Q4, more
+  than the server's free RAM (13.7 of 32 GB, i5-7200U), and heavier to fine-tune. Smaller Qwen4 sizes are
+  announced without dates: bench them when they appear (C5).

@@ -16,6 +16,7 @@ it. Modal GPU time is billed separately.
      them, and turn the 38 placement slots the drafter can't fill into gaps (JOURNAL, 2026-12-05).
 2. **Phase 4: training on Modal.** It waits for the owner's Modal account and token on the server.
 3. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
+   Bench small Qwen4 sizes too when they are released (only the 35B-A3B is out, too big for the server).
 
 **To do: maintenance windows on the server** (asked 2026-12-04). Heavy CPU work on the home server (benchmarks,
 quality runs, later batch drafting) slows the app and the other app for their users.
