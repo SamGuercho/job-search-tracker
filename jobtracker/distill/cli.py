@@ -13,7 +13,9 @@
                                  --pilot N labels only N drafting cases; --batch labels through the Message
                                  Batches API (half price, hours); resumable, run it again to continue
   watch [RUN_ID] [--every SECONDS]   wait for a run (default: the running one) to end, then push a notification
-  tag [--draft 80] [--place 20]  queue a sample of the teacher's labels in the monitor's tagger (free)
+  tag [--type T] [--n N]         new tag sets of the teacher's labels in the monitor's Tag tab (free): T is
+                                 variant-review (80) or placement-review (20); both by default.
+                                 --retire RUN_ID takes a set off the tab (its tags are kept)
   pretag RUN_ID                  pre-tag the easy cases of a tag run ok (easy traps with no draft)
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
@@ -88,8 +90,14 @@ def main(argv: list[str]) -> int:
     if cmd == "tag":
         from . import gen, store
         conn = store.connect()
-        rid = gen.tag_sample(conn, int(_arg(argv, "--draft", "80")), int(_arg(argv, "--place", "20")))
-        print(f"Queued in the tagger: run {rid} (monitor #/distill/review/{rid})")
+        if (old := _arg(argv, "--retire")):
+            store.retire(conn, old)
+            print(f"Set {old} retired: off the Tag tab, its tags kept")
+            return 0
+        kind, n = _arg(argv, "--type"), _arg(argv, "--n")
+        for t in [kind] if kind else list(gen.TAG_DEFAULTS):
+            rid = gen.tag_sample(conn, t, int(n) if n else None)
+            print(f"New {t} set: {rid} (monitor #/tag/{rid})")
         return 0
     if cmd == "pretag":
         from . import gen, store

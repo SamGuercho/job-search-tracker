@@ -368,8 +368,9 @@ class DistillTests(unittest.TestCase):
             cases = [{"id": f"p{i}:0:kw{i}", "band": band} for i, band in enumerate(["close"] * 6 + ["near"] * 3 + ["far"] * 2)]
             gen._save(gen.CASES, cases)
             rows = [{"example_id": f"{gen.DATASET}:draft:{c['id']}", "dataset_version": gen.DATASET, "task": "draft",
-                     "split": "train", "tags": [c["band"], "draft", "swap", "persona:p"], "input": {"text": "t", "keywords": ["k"]},
-                     "target": {"drafts": [{"text": "d"}]}, "checks": {"rejected": [{"text": "r", "reason": "x"}]}}
+                     "split": "train", "tags": [c["band"], "draft", "swap", "persona:p"], "input": {"text": "t", "keywords": ["Kafka"]},
+                     "target": {"drafts": [{"lead": "", "text": "Ran Kafka", "edit": "swap", "evidence": "t", "swaps": []}]},
+                     "checks": {"rejected": [{"text": "r", "reason": "x"}]}}
                     for c in cases]
             rows.append({"example_id": f"{gen.DATASET}:draft:old", "dataset_version": gen.DATASET, "task": "draft",
                          "split": "train", "tags": ["close", "none"], "input": {}, "target": {"drafts": []}, "checks": {}})
@@ -377,19 +378,27 @@ class DistillTests(unittest.TestCase):
                       "split": "train", "tags": [], "input": {"achievements": [{"id": "a1", "text": "x"}]},
                       "target": {"slots": {"k": "a1"}, "why": {"k": "w"}}} for i in range(3)]
             store.add_examples(self.conn, rows)
-            rid = gen.tag_sample(self.conn, n_draft=5, n_place=2)
+            variants = gen.tag_sample(self.conn, "variant-review", 5)
+            places = gen.tag_sample(self.conn, "placement-review", 2)
         finally:
             config.DISTILL_DIR = saved
-        preds = self.conn.execute("SELECT example_id, output_json, checks_json FROM predictions WHERE run_id = ?",
-                                  (rid,)).fetchall()
-        ids = [p[0] for p in preds]
-        self.assertEqual(sum(":place2:" in i for i in ids), 2)
-        self.assertNotIn(f"{gen.DATASET}:draft:old", ids)              # only labels of the current cases
-        self.assertGreaterEqual(sum(":draft:" in i for i in ids), 3)
-        draft = next(json.loads(p[1]) for p in preds if ":draft:" in p[0])
-        self.assertEqual(draft["rejected"][0]["reason"], "x")          # the drafts the teacher's checks rejected
-        self.assertTrue(all(json.loads(p[2])["teacher_label"] for p in preds))
-        self.assertEqual(self.conn.execute("SELECT status FROM runs WHERE run_id = ?", (rid,)).fetchone()[0], "done")
+        preds = lambda rid: self.conn.execute("SELECT example_id, output_json, checks_json FROM predictions"  # noqa: E731
+                                              " WHERE run_id = ?", (rid,)).fetchall()
+        v, p = preds(variants), preds(places)
+        self.assertTrue(all(":draft:" in x[0] for x in v) and len(v) >= 3)   # one kind of task per set
+        self.assertNotIn(f"{gen.DATASET}:draft:old", [x[0] for x in v])        # only labels of the current cases
+        self.assertEqual(len(p), 2)
+        self.assertTrue(all(":place2:" in x[0] for x in p))
+        draft = json.loads(v[0][1])
+        self.assertEqual(draft["rejected"][0]["reason"], "x")                  # the teacher's rejected tries
+        self.assertIn("spans", draft["drafts"][0])                             # where the keywords are written
+        self.assertEqual(json.loads(v[0][2])["task_type"], "variant-review")
+        cfg = json.loads(self.conn.execute("SELECT config_json FROM runs WHERE run_id = ?", (places,)).fetchone()[0])
+        self.assertEqual(cfg["task_type"], "placement-review")
+        store.retire(self.conn, places)
+        self.assertEqual(self.conn.execute("SELECT status FROM runs WHERE run_id = ?", (places,)).fetchone()[0], "retired")
+        with self.assertRaises(ValueError):
+            gen.tag_sample(self.conn, "nonsense")
 
     def test_pretag_marks_only_easy_traps_without_a_draft(self):
         from jobtracker.distill import gen
@@ -472,8 +481,19 @@ class DistillMonitorTests(unittest.TestCase):
                          ("teacher", 3, 1, 1, 1, 1))
         self.assertEqual(model["kind"], "model")
         self.assertEqual(d["todo"], 1)                                   # only the teacher sets count for the badge
+        self.assertEqual(mine["task_type"], "mixed")                     # made before task types
+        self.assertEqual(model["task_type"], "model-output-review")
+        self.assertIn("variant-review", d["types"])
         review = self.client.get(f"/api/distill/review?run_id={rid}&todo=false").json()
         self.assertEqual(review["run"]["name"], "synth-v1 teacher labels to tag")
+        self.assertEqual(review["run"]["task_type"], "mixed")
+        conn = store.connect()
+        store.retire(conn, rid)
+        conn.close()
+        self.assertNotIn(rid, [s["run_id"] for s in self.client.get("/api/distill/tagsets").json()["sets"]])
+        js = self.client.get("/shared/wordiff.js")
+        self.assertEqual(js.status_code, 200)
+        self.assertIn("export function diffNodes", js.text)
         self.assertEqual([x["annotation"]["by"] if x["annotation"] else None for x in review["items"]],
                          ["owner", "auto", None])                        # a teacher sample keeps its order
 

@@ -53,7 +53,8 @@ PHASES = ("bench", "teacher", "lexicon", "gen", "train", "eval")
 VERDICTS = ("ok", "bad")
 # The draft 👎 reasons of the app (telemetry/flags.py), so tags mean the same thing everywhere
 REASONS = {"not_true": "Not true", "clumsy": "Clumsy", "too_different": "Too different",
-           "missed_word": "Missed the word", "nothing_found": "Should have found one", "should_be_empty": "Should be empty"}
+           "missed_word": "Missed the word", "nothing_found": "Should have found one", "should_be_empty": "Should be empty",
+           "wrong_bullet": "Wrong achievement", "missed_fit": "A gap, but one fits", "should_be_gap": "Should be a gap"}
 # What each reason means when tagging (the tagger's guidelines)
 REASON_HELP = {
     "not_true": "A draft claims something the original doesn't show: a bigger role, scope or result, a tool not used.",
@@ -62,6 +63,29 @@ REASON_HELP = {
     "missed_word": "The draft leaves the keyword out, or uses a different word than the one asked for.",
     "nothing_found": "No draft, but the keyword was honestly supported: a fair draft was possible.",
     "should_be_empty": "A draft, but nothing true could be said with this keyword: it should have been no draft.",
+    "wrong_bullet": "A keyword sits on an achievement that doesn't show it, or a clearly better one was there.",
+    "missed_fit": "A keyword was left as a gap, but one of the achievements truly shows it.",
+    "should_be_gap": "A keyword was placed, but none of the achievements shows it: it should have been a gap.",
+}
+
+# Kinds of tagging work. A tag set (a run of predictions, `distill tag`) has one type: it decides how the tagger
+# shows an item, which reasons it offers and which guidelines apply.
+TASK_TYPES = {
+    "variant-review": {
+        "label": "Variant review", "task": "draft",
+        "about": "The teacher's CV variants: is each draft true, natural and minimal, and is “no draft” right when it "
+                 "gives none?",
+        "reasons": ["not_true", "clumsy", "too_different", "missed_word", "nothing_found", "should_be_empty"]},
+    "placement-review": {
+        "label": "Placement review", "task": "place",
+        "about": "Which achievement each job keyword goes on: is each keyword on an achievement that shows it, and "
+                 "is each gap right?",
+        "reasons": ["wrong_bullet", "missed_fit", "should_be_gap"]},
+    "model-output-review": {
+        "label": "Model outputs", "task": "any", "optional": True,
+        "about": "What the small models wrote in the benchmarks. Their scores come from the code checks and the "
+                 "judge: tagging them is optional.",
+        "reasons": list(REASONS)},
 }
 
 
@@ -171,6 +195,12 @@ def add_prediction(conn, run_id: str, example_id: str, output: dict, checks: dic
                  " latency_ms, ts_ns) VALUES (?,?,?,?,?,?,?)",
                  (run_id, example_id, json.dumps(output), json.dumps(checks or {}), json.dumps(judge or {}),
                   latency_ms, time.time_ns()))
+    conn.commit()
+
+
+def retire(conn, run_id: str) -> None:
+    """Take a tag set off the Tag tab (its predictions and tags stay in the database)."""
+    conn.execute("UPDATE runs SET status = 'retired' WHERE run_id = ?", (run_id,))
     conn.commit()
 
 

@@ -604,38 +604,55 @@ def stage_place(personas: list[dict], postings: list[dict], keywords: dict, lex:
 # ----------------------------------------------------------------------------- the owner's check of the labels
 
 TAG_MIX = {"close": 0.4, "pair": 0.2, "near": 0.2, "far": 0.1, "other": 0.1}
+TAG_DEFAULTS = {"variant-review": 80, "placement-review": 20}
 
 
-def tag_sample(conn, n_draft: int = 80, n_place: int = 20, seed: int = 7) -> str:
-    """Queue a sample of the teacher's labels in the monitor's tagger (#/distill/review): the owner says ok / bad,
-    which measures the share of bad labels before training on them. Drafting labels of the current cases mixed by
-    band (TAG_MIX), and v2 placements. Free. Returns the run id the predictions hang from."""
-    cases = _load(CASES) or []
-    current = {f"{DATASET}:draft:{c['id']}" for c in cases}
-    rows = [r for r in conn.execute("SELECT example_id, task, tags_json, target_json, checks_json FROM examples"
-                                    " WHERE dataset_version = ?", (DATASET,))]
+def tag_sample(conn, task_type: str = "variant-review", n: int | None = None, seed: int = 7) -> str:
+    """Queue a sample of the teacher's labels as a tag set in the monitor's Tag tab: the owner says ok / bad, which
+    measures the share of bad labels before training on them. Free. Returns the set's run id.
+      variant-review    drafting labels of the current cases, mixed by band (TAG_MIX); each draft carries where
+                        its keywords are written (spans), so the tagger marks them as the app does
+      placement-review  v2 placements"""
+    from jobtracker.services import wording
+    if task_type not in TAG_DEFAULTS:
+        raise ValueError(f"task_type: one of {', '.join(TAG_DEFAULTS)}")
+    n = TAG_DEFAULTS[task_type] if n is None else n
+    task = store.TASK_TYPES[task_type]["task"]
+    current = {f"{DATASET}:draft:{c['id']}" for c in (_load(CASES) or [])}
+    rows = [r for r in conn.execute("SELECT example_id, tags_json, input_json, target_json, checks_json FROM examples"
+                                    " WHERE dataset_version = ? AND task = ?", (DATASET, task))]
     rnd = random.Random(seed)
-    by_band = defaultdict(list)
-    for eid, task, tags, _, _ in rows:
-        if task == "draft" and eid in current:
-            by_band[json.loads(tags)[0]].append(eid)
-    picked = []
-    for band, share in TAG_MIX.items():
-        pool = sorted(by_band.get(band, []))
-        picked += rnd.sample(pool, min(len(pool), round(n_draft * share)))
-    places = sorted(eid for eid, task, *_ in rows if task == "place" and ":place2:" in eid)
-    picked += rnd.sample(places, min(len(places), n_place))
+    if task == "draft":
+        by_band = defaultdict(list)
+        for eid, tags, *_ in rows:
+            if eid in current:
+                by_band[json.loads(tags)[0]].append(eid)
+        picked = []
+        for band, share in TAG_MIX.items():
+            pool = sorted(by_band.get(band, []))
+            picked += rnd.sample(pool, min(len(pool), round(n * share)))
+    else:
+        pool = sorted(eid for eid, *_ in rows if ":place2:" in eid)
+        picked = rnd.sample(pool, min(len(pool), n))
     rnd.shuffle(picked)
-    run_id = store.start_run(conn, "gen", f"{DATASET} teacher labels to tag", {"n_draft": n_draft, "n_place": n_place,
-                                                                                "mix": TAG_MIX, "cases": CASES},
-                             data_version=DATASET)
-    info = {eid: (task, json.loads(t), json.loads(c)) for eid, task, _, t, c in rows}
+    label = store.TASK_TYPES[task_type]["label"]
+    run_id = store.start_run(conn, "gen", f"{label} · {DATASET} · {len(picked)}",
+                             {"task_type": task_type, "n": n, "mix": TAG_MIX if task == "draft" else None,
+                              "cases": CASES}, data_version=DATASET)
+    info = {eid: (json.loads(i), json.loads(t), json.loads(c)) for eid, _, i, t, c in rows}
     for eid in picked:
-        task, target, checks = info[eid]
-        output = {"drafts": target["drafts"], "rejected": checks.get("rejected", [])} if task == "draft" else target
-        store.add_prediction(conn, run_id, eid, output, {"teacher_label": True})
-    n = pretag(conn, run_id)
-    store.end_run(conn, run_id, "done", f"{len(picked)} labels to tag, {n} easy ones pre-tagged")
+        inp, target, checks = info[eid]
+        if task == "draft":
+            drafts = []
+            for d in target["drafts"]:
+                found = wording.describe(f"{d.get('lead') or ''} {d['text']}".strip(), inp["keywords"])
+                drafts.append({**d, "covers": found["covers"], "spans": found["spans"]})
+            output = {"drafts": drafts, "rejected": checks.get("rejected", [])}
+        else:
+            output = target
+        store.add_prediction(conn, run_id, eid, output, {"teacher_label": True, "task_type": task_type})
+    done = pretag(conn, run_id)
+    store.end_run(conn, run_id, "done", f"{len(picked)} to tag, {done} easy ones pre-tagged")
     return run_id
 
 

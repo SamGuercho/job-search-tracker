@@ -144,7 +144,15 @@ python -m jobtracker distill estimate --plan pilot
 python -m jobtracker distill bench --url http://127.0.0.1:8090 --model Qwen3-1.7B-Q4_K_M [--seed-only] [--judge]
 python -m jobtracker distill watch [RUN_ID]      # push a notification when the run (default: the running one) ends
 python -m jobtracker distill import PATH         # merge another distill.db (e.g. a laptop's) into this one
+python -m jobtracker distill tag [--type variant-review|placement-review] [--n N]   # new tag sets (free)
+python -m jobtracker distill tag --retire RUN_ID # take a set off the Tag tab (its tags are kept)
 ```
+
+**Tagging** (monitor, **Tag** tab): sets of the teacher's labels for the owner to check, one kind of task per set.
+`variant-review` shows each draft's changes against the original with the app's own word diff
+(`web/js/wordiff.js`, served to the monitor as `/shared/wordiff.js`); `placement-review` shows which achievement
+each keyword went on. Easy traps with no draft are pre-tagged ok ("auto", `distill pretag`); the tagger's
+guidelines (key g) say what ok and bad mean for each type. Task types: `store.TASK_TYPES`.
 
 **Notifications:** a run ends with a push to the owner's devices (the app's Web Push, `jobtracker/distill/notify.py`),
 done or error. A device gets it only once Notifications is switched on in the app; on iPhone that means the app added

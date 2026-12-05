@@ -98,23 +98,34 @@ def tag_sets(conn: sqlite3.Connection) -> dict:
     has_by = "by" in {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
     by = "COALESCE(a.by, 'owner')" if has_by else "'owner'"
     rows = conn.execute(
-        "SELECT r.run_id, r.name, r.phase, r.started_ns, r.data_version, COUNT(p.id) AS total,"
+        "SELECT r.run_id, r.name, r.phase, r.started_ns, r.data_version, r.config_json, COUNT(p.id) AS total,"
         " SUM(instr(p.checks_json, '\"teacher_label\": true') > 0) AS teacher,"
         f" SUM(a.id IS NOT NULL AND {by} = 'owner') AS owner, SUM(a.id IS NOT NULL AND {by} != 'owner') AS auto,"
         " SUM(a.verdict = 'bad') AS bad, SUM(a.verdict = 'ok') AS ok, MAX(a.ts_ns) AS last_ns"
         " FROM predictions p JOIN runs r USING (run_id) LEFT JOIN annotations a ON a.prediction_id = p.id"
-        " GROUP BY r.run_id ORDER BY r.started_ns DESC").fetchall()
+        " WHERE r.status != 'retired' GROUP BY r.run_id ORDER BY r.started_ns DESC").fetchall()
     sets = []
     for r in rows:
         d = {k: r[k] for k in r.keys()}
+        cfg = json.loads(d.pop("config_json") or "{}")
         for k in ("owner", "auto", "bad", "ok", "teacher"):
             d[k] = d[k] or 0
         d["kind"] = "teacher" if d["teacher"] == d["total"] else "model"
+        # sets made before task types: teacher samples mixed drafting and placement
+        d["task_type"] = cfg.get("task_type") or ("mixed" if d["kind"] == "teacher" else "model-output-review")
         d["todo"] = d["total"] - d["owner"] - d["auto"]
         tagged = d["owner"] + d["auto"]
         d["bad_share"] = round(d["bad"] / tagged, 3) if tagged else None
         sets.append(d)
-    return {"sets": sets, "todo": sum(s["todo"] for s in sets if s["kind"] == "teacher")}
+    return {"sets": sets, "todo": sum(s["todo"] for s in sets if s["kind"] == "teacher"), "types": _types()}
+
+
+def _types() -> dict:
+    out = {k: {kk: v[kk] for kk in ("label", "about", "reasons") if kk in v} | {"optional": v.get("optional", False)}
+           for k, v in store.TASK_TYPES.items()}
+    out["mixed"] = {"label": "Mixed (older sets)", "about": "Drafting and placement labels together, made before task "
+                    "types.", "reasons": list(store.REASONS), "optional": False}
+    return out
 
 
 def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool = True, limit: int = 50) -> dict:
@@ -154,7 +165,12 @@ def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool 
               "bad": sum(1 for a in ann if a["verdict"] == "bad"), "todo": len(items) - len(ann)}
     run = None
     if run_id:
-        r = conn.execute("SELECT run_id, name, phase, started_ns FROM runs WHERE run_id = ?", (run_id,)).fetchone()
-        run = dict(r) if r else None
+        r = conn.execute("SELECT run_id, name, phase, started_ns, config_json FROM runs WHERE run_id = ?",
+                         (run_id,)).fetchone()
+        if r:
+            run = dict(r)
+            cfg = json.loads(run.pop("config_json") or "{}")
+            teacher = bool(items) and all(x["checks"].get("teacher_label") for x in items)
+            run["task_type"] = cfg.get("task_type") or ("mixed" if teacher else "model-output-review")
     return {"items": items[:limit], "total": len(items), "counts": counts, "reasons": store.REASONS,
-            "reason_help": store.REASON_HELP, "run": run}
+            "reason_help": store.REASON_HELP, "run": run, "types": _types()}

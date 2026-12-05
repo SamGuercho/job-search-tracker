@@ -310,4 +310,10 @@ def service_worker():
     return FileResponse(WEB / "sw.js", media_type="text/javascript")
 
 
+@app.get("/shared/wordiff.js")
+def shared_wordiff():
+    """The app's word-level diff (web/js/wordiff.js), so the tagger shows a draft's changes as the app does."""
+    return FileResponse(Path(__file__).parent.parent / "web" / "js" / "wordiff.js", media_type="text/javascript")
+
+
 app.mount("/static", StaticFiles(directory=WEB), name="static")

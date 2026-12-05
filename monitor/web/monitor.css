@@ -269,3 +269,21 @@ button.linkish { background: none; border: none; color: inherit; text-decoration
 .set-card:hover { border-color: var(--text-2); }
 .set-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .optional-sets summary { cursor: pointer; margin: 12px 0; color: var(--text-2); }
+
+/* drafts as the app shows them (web/js/wordiff.js, colours of web/css/styles.css) */
+.draft-text { line-height: 1.6; }
+.d-add { background: var(--good-soft); color: var(--good); text-decoration: underline; text-underline-offset: 2px; border-radius: 3px; }
+.d-rep { background: #fff3b0; color: #5c4a00; border-radius: 3px; padding: 0 1px; }
+.d-del, .d-old { color: var(--critical); text-decoration: line-through; opacity: .75; font-size: .92em; }
+.d-old { margin-right: 3px; }
+mark.kw { background: #ece8ff; color: #5b3fd6; font-weight: 700; border-radius: 3px; padding: 0 2px; outline: 1px solid #5b3fd6; }
+.diff-legend { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; }
+.tag-drafts li.variant { margin: 10px 0; }
+.variant-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.no-draft { padding: 8px 10px; border-radius: 6px; background: var(--surface-2); }
+.rejected li { margin: 6px 0; }
+.type-about { margin: -4px 0 10px; }
+@media (prefers-color-scheme: dark) {
+  .d-rep { background: #4a3f10; color: #ffe27a; }
+  mark.kw { background: #2e2650; color: #c9bcff; outline-color: #8f7af0; }
+}

@@ -1,4 +1,5 @@
 // Ezri monitor: dashboard, conversations, the trace of one turn (waterfall + metrics), and the review queue of flags.
+import { changeCount, diffNodes } from "/shared/wordiff.js";
 const root = document.getElementById("root");
 const tip = document.getElementById("tooltip");
 const USER_COLORS = ["var(--series-1)", "var(--series-2)", "var(--series-3)", "var(--series-4)"];
@@ -566,17 +567,22 @@ async function tagSetsPage() {
       h("div", { class: "small" }, h("b", {}, s.todo ? `${s.todo} to do` : "✓ all done"), ` · ${done} of ${s.total} done (you ${s.owner}, pre-tagged ${s.auto})`,
         s.bad_share !== null ? ` · bad ${s.bad} (${Math.round(100 * s.bad_share)}%)` : ""));
   };
-  const mine = d.sets.filter((s) => s.kind === "teacher");
-  const model = d.sets.filter((s) => s.kind === "model");
+  const types = d.types || {};
+  const byType = {};
+  for (const s of d.sets) (byType[s.task_type] ||= []).push(s);
+  const order = Object.keys(types).filter((t) => byType[t]);
+  const section = (t) => {
+    const ty = types[t];
+    const sets = byType[t];
+    const body = [h("p", { class: "muted small" }, ty.about), h("div", { class: "set-grid" }, sets.map(card))];
+    return ty.optional
+      ? h("details", { class: "optional-sets" }, h("summary", {}, `${ty.label}, optional (${sets.length} sets, ${sets.reduce((n, s) => n + s.todo, 0)} untagged)`), body)
+      : h("section", {}, h("h2", {}, ty.label), body);
+  };
   mount(root,
     h("h1", {}, "Tag"),
-    h("div", { class: "muted small" }, "Sets of labels for you to check, ok or bad. A set is a sample: about 100 tags tell how many labels are bad, without reading them all. New sets come from `python -m jobtracker distill tag`."),
-    h("h2", {}, "Teacher labels"),
-    mine.length ? h("div", { class: "set-grid" }, mine.map(card)) : h("div", { class: "card empty" }, "No set yet."),
-    model.length > 0 && h("details", { class: "optional-sets" },
-      h("summary", {}, `Model outputs, optional (${model.length} sets, ${model.reduce((n, s) => n + s.todo, 0)} untagged)`),
-      h("p", { class: "muted small" }, "What the small models wrote in the benchmarks. Their scores come from the code checks and the judge; tagging them is optional."),
-      h("div", { class: "set-grid" }, model.map(card))));
+    h("div", { class: "muted small" }, "Sets of labels for you to check, ok or bad, by kind of task. A set is a sample: about 100 tags tell how many labels are bad, without reading them all. New sets: python -m jobtracker distill tag."),
+    order.length ? order.map(section) : h("div", { class: "card empty" }, "No set yet."));
 }
 
 let tagIndex = 0;
@@ -585,29 +591,64 @@ let tagRun = null;
 let showGuide = localStorage.getItem("tag-guide") === "1";
 
 // What ok and bad mean when tagging. The reasons' own help comes from the server (store.REASON_HELP).
-function tagGuide(d) {
+function tagGuide(d, type) {
   const li = (...c) => h("li", {}, ...c);
+  const show = (t) => type === t || type === "mixed" || type === "model-output-review";
   return h("aside", { class: "card tag-guide" },
     h("div", { class: "guide-head" }, h("h2", {}, "Guidelines"), h("button", { onclick: () => { showGuide = false; localStorage.setItem("tag-guide", "0"); route(true); } }, "Hide")),
     h("p", { class: "small" }, "You judge the teacher's label: would you want the small model to learn exactly this? When unsure, tag bad and write a note."),
-    h("h3", {}, "Drafting"),
-    h("ul", { class: "small" },
+    show("variant-review") && h("h3", {}, "Variant review"),
+    show("variant-review") && h("p", { class: "small" }, "Each draft shows its changes against the original, as in the app: ", h("mark", { class: "kw" }, "keyword"), " ", h("span", { class: "d-add" }, "added"), " ", h("span", { class: "d-rep" }, "replaced"), " ", h("del", { class: "d-del" }, "removed"), ". The chips under a draft say which keywords it really uses."),
+    show("variant-review") && h("ul", { class: "small" },
       li(h("b", {}, "OK"), ": every draft is true (it adds no claim the original doesn't make), reads naturally, changes little more than needed, and really uses the keyword. A broader or standard name for what was done is fine (“postmortem” → “post-incident review”)."),
       li(h("b", {}, "OK with no draft"), ": nothing true could be said with this keyword. Near misses (same topic, different thing) should get no draft."),
       li(h("b", {}, "Bad"), ": any draft fails one of the above, or a fair draft was possible but none was given. Pick the reason."),
       li("Two keywords: a draft may use only one of them if the other isn't true here."),
       li("The rejected drafts (folded) are the teacher's own failed tries: they're not part of the label, don't judge them.")),
-    h("h3", {}, "Placement"),
-    h("ul", { class: "small" },
+    show("placement-review") && h("h3", {}, "Placement review"),
+    show("placement-review") && h("ul", { class: "small" },
       li(h("b", {}, "OK"), ": each keyword sits on an achievement that truly shows it (the best one, or a fair one), and each gap is a keyword none of them shows."),
       li(h("b", {}, "Bad"), ": a keyword on an achievement that doesn't show it, or a gap where one clearly fits. Say which keyword in the note.")),
     h("h3", {}, "Reasons"),
-    h("dl", { class: "small" }, Object.entries(d.reasons).map(([id, label]) => [h("dt", {}, label), h("dd", {}, d.reason_help?.[id] || "")])),
-    h("h3", {}, "Pre-tagged"),
-    h("p", { class: "small" }, "Marked “auto”: easy traps (a keyword from far away or another family) where the teacher drafted nothing, tagged ok by a rule. Skim them; your own tag replaces it. An easy trap WITH a draft is never pre-tagged: it's flagged ⚠, the likeliest invention."),
+    h("dl", { class: "small" }, (d.types?.[type]?.reasons || Object.keys(d.reasons)).map((id) => [h("dt", {}, d.reasons[id]), h("dd", {}, d.reason_help?.[id] || "")])),
+    show("variant-review") && h("h3", {}, "Pre-tagged"),
+    show("variant-review") && h("p", { class: "small" }, "Marked “auto”: easy traps (a keyword from far away or another family) where the teacher drafted nothing, tagged ok by a rule. Skim them; your own tag replaces it. An easy trap WITH a draft is never pre-tagged: it's flagged ⚠, the likeliest invention."),
     h("h3", {}, "Keys"),
     h("p", { class: "small" }, "o = ok · b = bad · j / k (or → / ←) = next / previous · g = guidelines"));
 }
+
+// A drafting item as the app shows variants: each draft with its changes against the original and its keywords marked
+function variantView(x) {
+  const original = `${x.input.lead || ""} ${x.input.text}`.trim();
+  const kws = x.input.keywords || [];
+  const draft = (dr) => {
+    const full = `${dr.lead || ""} ${dr.text}`.trim();
+    const changed = changeCount(original, full);
+    const covers = dr.covers || kws.filter((k) => full.toLowerCase().includes(k.toLowerCase()));
+    return h("li", { class: "variant" },
+      h("div", { class: "draft-text" }, diffNodes(h, original, full, { spans: dr.spans || covers })),
+      h("div", { class: "variant-meta small" },
+        dr.edit && h("span", { class: "chip" }, dr.edit === "swap" ? (changed <= 1 ? "1 word changed" : `${changed} words changed`) : dr.edit === "restructure" ? "Reworded" : dr.edit),
+        kws.map((k) => covers.includes(k) ? h("span", { class: "chip good" }, `✓ ${k}`) : h("span", { class: "chip", title: "Not in this draft" }, k)),
+        dr.evidence && h("span", { class: "muted" }, `evidence: “${dr.evidence}”`)));
+  };
+  return [
+    h("div", { class: "tag-label" }, "Original"), h("p", { class: "tag-original" }, original),
+    h("div", { class: "tag-label" }, "Keywords"), h("p", {}, kws.map((k) => h("span", { class: "chip kw" }, k))),
+    x.checks.teacher_label
+      ? h("div", { class: "tag-label" }, "The teacher's label: are these drafts right, or is no draft right?")
+      : h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
+    x.output.drafts.length ? [
+      h("div", { class: "diff-legend small muted" }, h("mark", { class: "kw" }, "keyword"), h("span", { class: "d-add" }, "added"), h("span", { class: "d-rep" }, "replaced"), h("del", { class: "d-del" }, "removed")),
+      h("ol", { class: "tag-drafts" }, x.output.drafts.map(draft)),
+    ] : h("p", { class: "no-draft" }, "No draft: nothing true to say with this keyword."),
+    x.output.rejected?.length > 0 && h("details", {}, h("summary", { class: "small" }, `${x.output.rejected.length} tries rejected by the teacher's own checks (not part of the label)`),
+      h("ul", { class: "small rejected" }, x.output.rejected.map((rj) => h("li", {}, h("span", { class: "draft-text" }, diffNodes(h, original, rj.text, { spans: kws })), h("div", { class: "muted" }, rj.reason))))),
+  ];
+}
+
+const VARIANT_REASONS = ["not_true", "clumsy", "too_different", "missed_word", "nothing_found", "should_be_empty"];
+const PLACEMENT_REASONS = ["wrong_bullet", "missed_fit", "should_be_gap"];
 
 const tagState = (x) => !x.annotation ? "todo" : x.annotation.by !== "owner" ? "auto" : x.annotation.verdict;
 const tagIcon = { todo: "•", auto: "A", ok: "✓", bad: "✕" };
@@ -622,6 +663,10 @@ async function distillReview(runId) {
   }
   if (tagIndex >= items.length) tagIndex = Math.max(0, items.length - 1);
   const x = items[tagIndex];
+  const type = d.run?.task_type || "mixed";
+  const typeReasons = d.types?.[type]?.reasons;
+  const reasonIds = type === "variant-review" || type === "placement-review" ? typeReasons
+    : x?.task === "place" ? PLACEMENT_REASONS : VARIANT_REASONS;
   const reasons = new Set(x?.annotation?.by === "owner" ? x.annotation.reasons : []);
   const note = h("input", { type: "text", placeholder: "Note (optional)", value: x?.annotation?.by === "owner" ? x.annotation.note : "", class: "note" });
   const go = (i) => { tagIndex = Math.max(0, Math.min(items.length - 1, i)); route(true); };
@@ -664,18 +709,8 @@ async function distillReview(runId) {
     x.annotation && h("div", { class: `tag-status ${tagState(x)}` }, x.annotation.by !== "owner"
       ? `Pre-tagged ${x.annotation.verdict} (${x.annotation.note || "rule"}). Confirm with OK, or tag it bad.`
       : `You tagged it ${x.annotation.verdict}${x.annotation.reasons.length ? ` (${x.annotation.reasons.map((r) => d.reasons[r] || r).join(", ")})` : ""}${x.annotation.note ? ` · “${x.annotation.note}”` : ""}`),
-    x.task === "draft" ? [
-      h("div", { class: "tag-label" }, "Original"), h("p", { class: "tag-original" }, `${x.input.lead || ""} ${x.input.text}`.trim()),
-      h("div", { class: "tag-label" }, "Keywords"), h("p", {}, (x.input.keywords || []).map((k) => h("span", { class: "chip kw" }, k))),
-      x.checks.teacher_label
-        ? h("div", { class: "tag-label" }, "The teacher's label: are these drafts right, or is no draft right?")
-        : h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
-      h("div", { class: "tag-label" }, `Drafts (${x.output.drafts.length})`),
-      x.output.drafts.length ? h("ol", { class: "tag-drafts" }, x.output.drafts.map((dr) => h("li", {}, `${dr.lead || ""} ${dr.text}`.trim(), dr.evidence && h("div", { class: "muted small" }, `evidence: “${dr.evidence}” · ${dr.edit}`))))
-        : h("p", { class: "muted" }, "No draft."),
-      x.output.rejected?.length > 0 && h("details", {}, h("summary", { class: "small" }, `${x.output.rejected.length} rejected by the code checks`),
-        h("ul", { class: "small" }, x.output.rejected.map((rj) => h("li", {}, rj.text, h("span", { class: "muted" }, ` · ${rj.reason}`))))),
-    ] : x.checks.teacher_label ? [
+    x.task === "draft" ? variantView(x)
+    : x.checks.teacher_label ? [
       h("div", { class: "tag-label" }, `The teacher's placement (${x.input.owner || ""}): is each keyword on the right achievement, and each gap right?`),
       table(["Keyword", "Achievement", "Why"], Object.entries(x.output.slots || {}).map(([k, id]) => {
         const a = (x.input.achievements || []).find((a) => a.id === id);
@@ -691,7 +726,7 @@ async function distillReview(runId) {
       h("details", {}, h("summary", { class: "small" }, "Achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
     ],
     x.judge && Object.keys(x.judge).length > 0 && h("div", { class: "small muted" }, `Judge: natural ${x.judge.natural ?? "–"} · minimal ${x.judge.minimal ?? "–"} · truthful ${x.judge.truthful ?? "–"}`),
-    h("div", { class: "tag-reasons" }, Object.entries(d.reasons).map(([id, label]) => h("button", { class: `reason ${reasons.has(id) ? "on" : ""}`, "aria-pressed": reasons.has(id), title: d.reason_help?.[id] || "",
+    h("div", { class: "tag-reasons" }, reasonIds.map((id) => [id, d.reasons[id]]).map(([id, label]) => h("button", { class: `reason ${reasons.has(id) ? "on" : ""}`, "aria-pressed": reasons.has(id), title: d.reason_help?.[id] || "",
       onclick: (e) => { reasons.has(id) ? reasons.delete(id) : reasons.add(id); e.currentTarget.classList.toggle("on"); e.currentTarget.setAttribute("aria-pressed", reasons.has(id)); } }, label))),
     note,
     h("div", { class: "tag-actions" },
@@ -704,7 +739,8 @@ async function distillReview(runId) {
       runId && h("a", { href: `#/distill/r/${encodeURIComponent(runId)}` }, "Run details"),
       h("button", { class: "linkish", onclick: toggleGuide }, showGuide ? "Hide guidelines" : "Guidelines (g)")),
     h("h1", {}, d.run?.name || "Tag"),
-    h("div", { class: `tagger ${showGuide ? "with-guide" : ""}` }, pane, card, showGuide && tagGuide(d)));
+    d.types?.[type] && h("div", { class: "muted small type-about" }, d.types[type].about),
+    h("div", { class: `tagger ${showGuide ? "with-guide" : ""}` }, pane, card, showGuide && tagGuide(d, type)));
   if (window.matchMedia("(min-width: 901px)").matches) pane.querySelector("li.current")?.scrollIntoView({ block: "nearest" });
 }
 
