@@ -60,8 +60,10 @@ REASON_HELP = {
     "not_true": "A draft claims something the original doesn't show: a bigger role, scope or result, a tool not used.",
     "clumsy": "True, but it reads badly: the keyword wedged in as a label, an awkward word order, a repeated word.",
     "too_different": "True, but it rewrites more than the keyword needs: a recruiter wouldn't recognise the original.",
-    "missed_word": "The draft leaves the keyword out, or uses a different word than the one asked for.",
-    "nothing_found": "No draft, but the keyword was honestly supported: a fair draft was possible.",
+    "missed_word": "The draft leaves the keyword out, or uses a different word (a synonym) instead. A form of the "
+                   "keyword (plural, verb form) counts as using it.",
+    "nothing_found": "No draft, but a fair and clearly true draft existed, one you'd put on your own CV. When unsure, "
+                     "“no draft” is OK.",
     "should_be_empty": "A draft, but nothing true could be said with this keyword: it should have been no draft.",
     "wrong_bullet": "A keyword sits on an achievement that doesn't show it, or a clearly better one was there.",
     "missed_fit": "A keyword was left as a gap, but one of the achievements truly shows it.",
