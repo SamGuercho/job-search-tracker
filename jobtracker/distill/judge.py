@@ -23,10 +23,12 @@ JUDGE = "anthropic:claude-opus-5-5:medium"
 REASONS = store.TASK_TYPES["variant-review"]["reasons"]
 
 INSTRUCTIONS = """Context: this is a personal, non-commercial study project to learn fine-tuning techniques. The \
-examples below are rewordings of made-up CV lines for invented people (no real person's data). After review, a few \
-hundred of them will fine-tune a very small open-weight model (about 1.7B parameters) on this one narrow task, running \
-on my own home server. It is not an attempt to reproduce a general-purpose model, its reasoning or its weights. Your \
-task: review each example the way I would, using the rules below.
+examples below are rewordings of made-up CV lines for invented people (no real person's data). After review, about \
+1,500 of these short examples will fine-tune a very small open-weight model (about 1.7B parameters) for one single, \
+narrow task: rewording one CV line so it uses a given keyword, or saying none fits. The model will do nothing else; \
+it runs on my own home server, in a small private app. This is a small-scale, single-task exercise, not a general-purpose \
+model, and not an attempt to reproduce any model's general abilities, reasoning or weights. Your task: review each \
+example the way I would, using the rules below.
 
 Each example: an achievement from a CV (ORIGINAL) and one or two job keywords. The LABEL either gives drafts, \
 rewordings of the achievement that use a keyword truthfully, or no draft when nothing true could be said with the \
