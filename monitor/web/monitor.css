@@ -262,3 +262,10 @@ button.linkish { background: none; border: none; color: inherit; text-decoration
   .tag-pane { position: static; max-height: 320px; }
   .tag-guide { position: static; max-height: none; }
 }
+
+/* the Tag tab */
+.set-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.set-card { display: block; color: inherit; text-decoration: none; }
+.set-card:hover { border-color: var(--text-2); }
+.set-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.optional-sets summary { cursor: pointer; margin: 12px 0; color: var(--text-2); }

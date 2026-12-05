@@ -271,6 +271,11 @@ def distill_run(run_id: str):
     return out
 
 
+@app.get("/api/distill/tagsets")
+def distill_tagsets():
+    return distill_query(distill_queries.tag_sets)
+
+
 @app.get("/api/distill/review")
 def distill_review(run_id: str = "", todo: bool = True, limit: int = 50):
     return distill_query(distill_queries.review, run_id or None, todo, max(1, min(limit, 500)))

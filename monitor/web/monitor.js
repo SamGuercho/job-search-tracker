@@ -516,7 +516,7 @@ async function distillPage() {
       budgetBar("API spend (teacher, judges)", d.spent.api, d.caps.api),
       budgetBar("GPU spend (Modal)", d.spent.gpu, d.caps.gpu),
       h("div", { class: "tile" }, h("div", { class: "label" }, "Runs"), h("div", { class: "value" }, num(d.runs.length)), h("div", { class: "sub" }, d.running ? "one is running · live" : "none running")),
-      h("a", { class: `tile link ${d.to_tag ? "warn" : ""}`, href: "#/distill/review" }, h("div", { class: "label" }, "To tag"), h("div", { class: "value" }, num(d.to_tag)), h("div", { class: "sub" }, "outputs without your verdict"))),
+      h("a", { class: "tile link", href: "#/tag" }, h("div", { class: "label" }, "Tag"), h("div", { class: "value" }, "→"), h("div", { class: "sub" }, "the sets of labels to check, in the Tag tab"))),
     d.runs.filter((r) => r.status === "running").map(nowCard),
     h("div", { class: "card" }, h("h2", {}, "Runs"), table(["Started", "Phase", "Name", "Models", "Status", "Time", "API", "GPU", "Outputs"],
       d.runs.map((r) => [when(r.started_ns), PHASE_LABEL[r.phase] || r.phase, r.name, modelList(r.models), chip(r.status), hrs(r.hours), usd(r.cost.api), usd(r.cost.gpu), num(r.predictions)]),
@@ -537,13 +537,46 @@ async function distillRunPage(id) {
       budgetBar("Time", r.hours, caps.max_hours || 0, hrs),
       budgetBar("API spend", r.cost.api, caps.max_usd_claude || 0),
       budgetBar("GPU spend", r.cost.gpu, caps.max_usd_gpu || 0),
-      h("a", { class: "tile link", href: `#/distill/review/${encodeURIComponent(r.run_id)}` }, h("div", { class: "label" }, "Outputs"), h("div", { class: "value" }, num(r.predictions.n)),
+      h("a", { class: "tile link", href: `#/tag/${encodeURIComponent(r.run_id)}` }, h("div", { class: "label" }, "Outputs"), h("div", { class: "value" }, num(r.predictions.n)),
         h("div", { class: "sub" }, r.predictions.n ? `${num(r.predictions.correct)} pass the checks · tag them →` : "none"))),
     names.length ? h("div", { class: "charts" }, names.map((n) => lineChart(n, r.series[n]))) : h("div", { class: "card empty" }, "No metrics yet."),
     h("div", { class: "card" }, h("h2", {}, "Costs"), table(["Phase", "Source", "Model / GPU", "Items", "Input", "Cached", "Output", "GPU time", "Cost"],
       r.costs.map((c) => [c.phase, c.source, c.model, num(c.items), num(c.input_tokens), num(c.cached_tokens), num(c.output_tokens), c.gpu_seconds ? hrs(c.gpu_seconds / 3600) : "–", usd(c.usd)]), [3, 4, 5, 6, 7, 8])),
     h("details", { class: "card" }, h("summary", {}, `Config ${r.config_hash} · data ${r.data_version || "–"}`), h("pre", { class: "json" }, JSON.stringify(r.config, null, 2))));
   if (r.status === "running") timer = setTimeout(() => route(true), 3000);
+}
+
+// ------------------------------------------------------------------ tagging: the sets, then one set
+async function refreshTagCount() {
+  try {
+    const d = await get("/api/distill/tagsets");
+    const el = document.getElementById("tag-count");
+    if (el) { el.hidden = !d.todo; el.textContent = d.todo; }
+  } catch { /* the badge is a nicety */ }
+}
+
+async function tagSetsPage() {
+  const d = await get("/api/distill/tagsets");
+  const day = (ns) => new Date(ns / 1e6).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const card = (s) => {
+    const done = s.owner + s.auto;
+    return h("a", { class: "card set-card", href: `#/tag/${encodeURIComponent(s.run_id)}` },
+      h("div", { class: "set-head" }, h("b", {}, s.name), h("span", { class: "muted small" }, day(s.started_ns))),
+      h("div", { class: "meter-bar" }, h("div", { class: "fill", style: { width: `${100 * s.owner / s.total}%` } }), h("div", { class: "fill auto", style: { width: `${100 * s.auto / s.total}%` } })),
+      h("div", { class: "small" }, h("b", {}, s.todo ? `${s.todo} to do` : "✓ all done"), ` · ${done} of ${s.total} done (you ${s.owner}, pre-tagged ${s.auto})`,
+        s.bad_share !== null ? ` · bad ${s.bad} (${Math.round(100 * s.bad_share)}%)` : ""));
+  };
+  const mine = d.sets.filter((s) => s.kind === "teacher");
+  const model = d.sets.filter((s) => s.kind === "model");
+  mount(root,
+    h("h1", {}, "Tag"),
+    h("div", { class: "muted small" }, "Sets of labels for you to check, ok or bad. A set is a sample: about 100 tags tell how many labels are bad, without reading them all. New sets come from `python -m jobtracker distill tag`."),
+    h("h2", {}, "Teacher labels"),
+    mine.length ? h("div", { class: "set-grid" }, mine.map(card)) : h("div", { class: "card empty" }, "No set yet."),
+    model.length > 0 && h("details", { class: "optional-sets" },
+      h("summary", {}, `Model outputs, optional (${model.length} sets, ${model.reduce((n, s) => n + s.todo, 0)} untagged)`),
+      h("p", { class: "muted small" }, "What the small models wrote in the benchmarks. Their scores come from the code checks and the judge; tagging them is optional."),
+      h("div", { class: "set-grid" }, model.map(card))));
 }
 
 let tagIndex = 0;
@@ -623,7 +656,6 @@ async function distillReview(runId) {
       h("span", { class: "what" }, h("span", { class: "kind" }, y.task === "draft" ? (y.difficulty || "").split("/").slice(0, 2).join(" · ") : "placement"), easyTrapWithDraft(y) && " ⚠",
         h("span", { class: "txt" }, summary(y)))))),
     shown.length === 0 && h("p", { class: "muted small" }, "None here."));
-  const base = `#/distill/review${runId ? `/${encodeURIComponent(runId)}` : ""}`;
   const card = !x ? h("div", { class: "card empty" }, "Nothing to tag.") : h("div", { class: "card tag-card" },
     h("div", { class: "tag-meta" }, h("b", {}, `${tagIndex + 1} of ${items.length}`),
       x.checks.teacher_label ? h("span", { class: "chip" }, "teacher label") : x.checks.correct === false ? h("span", { class: "chip critical" }, "✕ fails the checks") : x.checks.correct === true ? h("span", { class: "chip good" }, "✓ passes the checks") : null,
@@ -668,9 +700,10 @@ async function distillReview(runId) {
       h("button", { onclick: () => go(tagIndex - 1), disabled: tagIndex === 0 }, "← Previous"),
       h("button", { onclick: () => go(tagIndex + 1), disabled: tagIndex >= items.length - 1 }, "Next →")));
   mount(root,
-    h("div", { class: "crumbs" }, h("a", { href: runId ? `#/distill/r/${encodeURIComponent(runId)}` : "#/distill" }, runId ? "← Run" : "← Distillation"),
+    h("div", { class: "crumbs" }, h("a", { href: "#/tag" }, "← All sets"),
+      runId && h("a", { href: `#/distill/r/${encodeURIComponent(runId)}` }, "Run details"),
       h("button", { class: "linkish", onclick: toggleGuide }, showGuide ? "Hide guidelines" : "Guidelines (g)")),
-    h("h1", {}, "Tag outputs"),
+    h("h1", {}, d.run?.name || "Tag"),
     h("div", { class: `tagger ${showGuide ? "with-guide" : ""}` }, pane, card, showGuide && tagGuide(d)));
   if (window.matchMedia("(min-width: 901px)").matches) pane.querySelector("li.current")?.scrollIntoView({ block: "nearest" });
 }
@@ -739,11 +772,17 @@ async function route(refresh = false) {
   clearTimeout(timer);
   hideTip();
   const hash = location.hash.slice(1) || "/";
-  const section = hash === "/" ? "dashboard" : hash.startsWith("/review") ? "review" : hash.startsWith("/mail") ? "mail" : hash.startsWith("/distill") ? "distill" : "conversations";
-  if (!hash.startsWith("/distill/review")) document.onkeydown = null;
+  if (hash.startsWith("/distill/review")) {   // the tagger moved to its own tab
+    const run = hash.split("?")[0].split("/")[3];
+    location.replace(`#/tag${run ? `/${run}` : ""}`);
+    return;
+  }
+  const section = hash === "/" ? "dashboard" : hash.startsWith("/review") ? "review" : hash.startsWith("/mail") ? "mail" : hash.startsWith("/distill") ? "distill" : hash.startsWith("/tag") ? "tag" : "conversations";
+  if (!hash.startsWith("/tag/")) document.onkeydown = null;
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("active", a.dataset.nav === section);
   document.querySelector("nav a.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });  // narrow screens: the bar scrolls
   refreshReviewCount();
+  refreshTagCount();
   const y = scrollY;
   try {
     if (hash.startsWith("/t/")) await turnPage(decodeURIComponent(hash.slice(3)));
@@ -751,7 +790,8 @@ async function route(refresh = false) {
     else if (hash.startsWith("/conversations")) await conversationList();
     else if (hash.startsWith("/review")) await reviewPage(hash.split("/")[2] || "queue");
     else if (hash.startsWith("/mail")) await mailPage();
-    else if (hash.startsWith("/distill/review")) await distillReview(decodeURIComponent((hash.split("?")[0].split("/")[3]) || ""));
+    else if (hash.startsWith("/tag/")) await distillReview(decodeURIComponent(hash.slice(5).split("?")[0]));
+    else if (hash.startsWith("/tag")) await tagSetsPage();
     else if (hash.startsWith("/distill/r/")) await distillRunPage(decodeURIComponent(hash.slice(11)));
     else if (hash.startsWith("/distill")) await distillPage();
     else await dashboard();

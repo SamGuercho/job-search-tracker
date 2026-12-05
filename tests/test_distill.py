@@ -455,6 +455,28 @@ class DistillMonitorTests(unittest.TestCase):
         conn.close()
         return run_id
 
+    def test_tag_sets_list_teacher_samples_first_with_progress(self):
+        model_run = self.seed()
+        conn = store.connect()
+        rid = store.start_run(conn, "gen", "synth-v1 teacher labels to tag", {})
+        for eid in ("e0", "e1", "e2"):
+            store.add_prediction(conn, rid, eid, {"drafts": [], "rejected": []}, {"teacher_label": True})
+        pids = [r[0] for r in conn.execute("SELECT id FROM predictions WHERE run_id = ? ORDER BY id", (rid,))]
+        store.annotate(conn, pids[0], "bad", ["not_true"])
+        store.annotate(conn, pids[1], "ok", by="auto")
+        conn.close()
+        d = self.client.get("/api/distill/tagsets").json()
+        by_id = {s["run_id"]: s for s in d["sets"]}
+        mine, model = by_id[rid], by_id[model_run]
+        self.assertEqual((mine["kind"], mine["total"], mine["owner"], mine["auto"], mine["todo"], mine["bad"]),
+                         ("teacher", 3, 1, 1, 1, 1))
+        self.assertEqual(model["kind"], "model")
+        self.assertEqual(d["todo"], 1)                                   # only the teacher sets count for the badge
+        review = self.client.get(f"/api/distill/review?run_id={rid}&todo=false").json()
+        self.assertEqual(review["run"]["name"], "synth-v1 teacher labels to tag")
+        self.assertEqual([x["annotation"]["by"] if x["annotation"] else None for x in review["items"]],
+                         ["owner", "auto", None])                        # a teacher sample keeps its order
+
     def test_empty(self):
         body = self.client.get("/api/distill/overview").json()
         self.assertEqual((body["runs"], body["running"], body["to_tag"]), ([], False, 0))
