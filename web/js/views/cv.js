@@ -78,6 +78,42 @@ export async function renderCvBuilder(root, params) {
     state.required = r.required || [];
     setKeywords([...state.keywords, ...r.keywords]);
     drawAnalysis(r);
+    checkVariants(r);
+  };
+
+  // "Fixable with a variant" is only a promise if a true wording exists: draft each one now (a few at a time, on
+  // up to two of the bullets that say it with other words) and keep the ones that got a draft. The rest move to
+  // the gaps. A drafting error keeps the row as it was, with its button.
+  let checkRun = 0;
+  const firstVariant = async (m) => {
+    let failed = false;
+    for (const b of (m.reword_bullets || []).slice(0, 2)) {
+      try {
+        const r = await call("cv.variant.draft", { bullet_id: b.id, keywords: [m.jd_term], count: 2 });
+        if (r.drafts?.length) return { bullet: b, r };
+      } catch { failed = true; }
+    }
+    return failed ? undefined : null;
+  };
+  const pooled = async (items, n, fn) => {
+    const out = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) { const k = next++; out[k] = await fn(items[k]); }
+    }));
+    return out;
+  };
+  const checkVariants = async (r) => {
+    const todo = info.llm_available ? (r.reword || []).filter((m) => m.reword_bullets?.length) : [];
+    if (!todo.length) return;
+    const run = ++checkRun;
+    drawAnalysis(r, { checking: todo.length });
+    const found = await pooled(todo, 3, firstVariant);
+    if (run !== checkRun) return;  // matched again meanwhile
+    const by = new Map(todo.map((m, i) => [m, found[i]]));
+    const none = todo.filter((m) => by.get(m) === null);
+    drawAnalysis({ ...r, reword: r.reword.filter((m) => by.get(m) !== null), gaps: [...none, ...r.gaps] },
+      { found: by, dropped: none.length });
   };
 
   const SOURCE = { exact: "same word", synonym: "synonym", ai: "AI" };
@@ -96,9 +132,13 @@ export async function renderCvBuilder(root, params) {
 
   // A resolvable gap: the CV says it with other words (a synonym, a tool of that kind), but an ATS looks for the
   // job's word. Propose a wording of the bullet that uses it.
-  const rewordRow = (m) => {
+  const rewordRow = (m, ready) => {
     const out = h("div", { class: "stack-tight" });
-    const bullet = m.reword_bullets?.[0];
+    const bullet = ready?.bullet || m.reword_bullets?.[0];
+    const show = (r) => mount(out,
+      diffLegend(),
+      r.drafts.map((d) => draftCard(r.original, d, { keywords: [m.jd_term], actions: [keepAction(bullet.id)] })),
+      draftsFeedback(r.run_id));
     const draft = async (btn) => {
       btn.disabled = true;
       btn.textContent = "Drafting…";
@@ -116,20 +156,24 @@ export async function renderCvBuilder(root, params) {
       h("span", { class: "req-term" }, m.must_have ? h("b", {}, `${m.jd_term} (required)`) : m.jd_term),
       h("span", { class: "small muted" }, "your CV says"),
       h("span", { class: "chips" }, m.keywords.map((k) => h("span", { class: "chip warn" }, k))),
-      bullet && info.llm_available && h("button", { class: "small", onclick: (e) => draft(e.target) }, "Propose a variant"),
+      ready && h("button", { class: "small primary", onclick: (e) => { show(ready.r); e.target.remove(); } },
+        `See ${ready.r.drafts.length === 1 ? "the wording" : `${ready.r.drafts.length} wordings`}`),
+      bullet && info.llm_available && !ready && h("button", { class: "small", onclick: (e) => draft(e.target) }, "Propose a variant"),
       bullet && !info.llm_available && h("span", { class: "small muted" }, `(add a wording with “${m.jd_term}” in the master CV)`),
       !bullet && h("span", { class: "small muted" }, `(only in your skills: write “${m.jd_term}” there too)`)), out);
   };
 
-  const drawAnalysis = (r) => mount(analysisBox, h("div", { class: "analysis stack-tight" },
+  const drawAnalysis = (r, { checking = 0, found = new Map(), dropped = 0 } = {}) => mount(analysisBox, h("div", { class: "analysis stack-tight" },
     r.ai_error && h("p", { class: "small", style: "color:var(--amber)" }, `AI step skipped: ${r.ai_error}`),
     !r.ai_used && !r.ai_error && h("p", { class: "small muted" }, "Exact words and synonyms only (add an OpenAI key for smarter matching)."),
     h("div", { class: "small muted" }, `Written as in the job (${r.matches.filter((m) => !m.reword).length})`),
     r.matches.filter((m) => !m.reword).map(reqRow),
     (r.reword?.length || r.gaps.length) > 0 && h("div", { style: "margin-top:8px" }, h("b", { class: "small" }, `Gaps (${(r.reword?.length || 0) + r.gaps.length})`)),
-    r.reword?.length > 0 && [
+    checking > 0 && h("p", { class: "small muted" }, `Looking for a true wording of ${checking} requirement${checking === 1 ? "" : "s"} your CV says with other words…`),
+    !checking && r.reword?.length > 0 && [
       h("div", { class: "small", style: "color:var(--amber)" }, `Fixable with a variant (${r.reword.length}): your CV says it with other words, but an ATS looks for the job's word. Add a wording of the bullet that uses it`),
-      r.reword.map(rewordRow)],
+      r.reword.map((m) => rewordRow(m, found.get(m)))],
+    dropped > 0 && h("p", { class: "small muted" }, `${dropped} said with other words had no true wording with the job's word: listed with the gaps below.`),
     r.gaps.length > 0 && gapsBlock(r.gaps),
   ));
 

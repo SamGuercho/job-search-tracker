@@ -119,7 +119,7 @@ export async function renderClip(root, params) {
             : `Your CV covers ${m.best}% of this job's requirements (required ones count double).`))),
       m.covered.length > 0 && [h("div", { class: "small muted" }, `Covered · ${m.covered.length}`),
         h("div", { class: "chips" }, m.covered.map((r) => chip("ok", r, `In your CV: ${r.cv_terms.join(", ")}`)))],
-      m.reword.length > 0 && [h("div", { class: "small muted" }, `Said with other words · ${m.reword.length}: an ATS may miss them, a variant of a bullet fixes it`),
+      m.reword.length > 0 && [h("div", { class: "small muted" }, `Said with other words · ${m.reword.length}: an ATS may miss them, a variant of a bullet may fix it`),
         h("div", { class: "chips" }, m.reword.map((r) => chip("reword", r, `Your CV says: ${r.cv_terms.join(", ")}`)))],
       m.gaps.length > 0 && [h("div", { class: "small muted" }, `Not in your CV · ${m.gaps.length}`),
         h("div", { class: "chips" }, m.gaps.map((r) => chip("gap", r)))]);
