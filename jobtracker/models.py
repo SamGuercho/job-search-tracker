@@ -752,7 +752,7 @@ class LearningBook(BaseModel):
 
 class UsageEntry(BaseModel):
     at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
-    provider: str                # openai | anthropic | codex
+    provider: str                # openai | anthropic | codex | deepseek
     model: str
     feature: str = ""            # the user-facing action (chat.send, recording.analyze, prep.start…)
     input_tokens: int = 0        # not counting cached / cache-write tokens

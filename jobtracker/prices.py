@@ -27,6 +27,10 @@ PRICES: dict[str, dict[str, float]] = {
     "anthropic/claude-opus-5-5": {"input": 4.00, "cached_input": 0.20, "cache_write": 5.00, "output": 20.00},
     # (Haiku cache prices: the usual 0.1x read / 1.25x write ratios)
     "anthropic/claude-haiku-5-5": {"input": 0.10, "cached_input": 0.01, "cache_write": 0.125, "output": 0.50},
+    # DeepSeek (https://api-docs.deepseek.com/quick_start/pricing, 2026-12-05): PEAK prices, so costs are never
+    # under-counted; off-peak (outside 01-04 and 06-10 UTC on weekdays, all weekend) is half
+    "deepseek/deepseek-v4-pro": {"input": 1.32, "cached_input": 0.044, "output": 3.96},
+    "deepseek/deepseek-flash": {"input": 0.30, "cached_input": 0.006, "output": 1.20},
 }
 
 

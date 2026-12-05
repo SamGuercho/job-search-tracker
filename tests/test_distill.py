@@ -445,6 +445,80 @@ class DistillTests(unittest.TestCase):
         self.assertEqual(shown["drafts"][0]["covers"], ["clinical data analysis"])   # the tagger shows the new label
         self.assertIsNone(self.conn.execute("SELECT 1 FROM annotations WHERE prediction_id = ?", (pid,)).fetchone())
 
+    def test_deepseek_teacher_puts_the_schema_in_the_prompt_retries_a_miss_and_counts_the_cost(self):
+        from types import SimpleNamespace as NS
+
+        from jobtracker.distill import teacher as tmod
+        from jobtracker.services import usage, wording
+        answers = ["", '{"drafts": []}']          # a blank answer first (the API may send one), then a valid one
+        sent = []
+
+        def create(**kw):
+            sent.append(kw)
+            u = NS(prompt_tokens=1000, prompt_cache_hit_tokens=800, prompt_cache_miss_tokens=200, completion_tokens=300)
+            return NS(choices=[NS(message=NS(content=answers.pop(0)))], usage=u)
+        saved = tmod._ds_client
+        tmod._ds_client = NS(chat=NS(completions=NS(create=create)))
+        try:
+            with usage.tally() as spent:
+                out = tmod.Teacher("deepseek:deepseek-flash:high").structured("Draft.", "ORIGINAL: x", wording._Drafts)
+        finally:
+            tmod._ds_client = saved
+        self.assertEqual(out.drafts, [])
+        self.assertEqual(len(sent), 2)
+        self.assertIn('"drafts"', sent[0]["messages"][0]["content"])          # the schema is in the instructions
+        self.assertEqual(sent[0]["response_format"], {"type": "json_object"})
+        self.assertEqual(sent[0]["reasoning_effort"], "high")
+        self.assertIn("blank answer", sent[1]["messages"][-1]["content"])     # the retry says what was wrong
+        self.assertAlmostEqual(sum(e.cost_usd for e in spent), 2 * (200 * 0.30 + 800 * 0.006 + 300 * 1.20) / 1e6)
+
+    def test_trial_labels_a_tagged_set_with_another_teacher_and_keeps_tags_on_identical_labels(self):
+        from jobtracker.distill import gen
+        work = TMP / "trial"
+        (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        saved_make = gen._make
+        try:
+            cases = [{"id": f"c{i}", "text": f"orig {i}", "keywords": ["kw"], "split": "train", "family": "x",
+                      "band": band, "persona": "p0", "similarity": 0.5}
+                     for i, band in enumerate(["close", "close", "far"])]
+            gen._save(gen.CASES, cases)
+            store.add_examples(self.conn, [
+                {"example_id": f"{gen.DATASET}:draft:{c['id']}", "dataset_version": gen.DATASET, "task": "draft",
+                 "split": "train", "tags": [c["band"], "x"], "input": {"text": c["text"], "keywords": c["keywords"]},
+                 "target": {"drafts": []}, "checks": {}} for c in cases])
+            tag_run = store.start_run(self.conn, "gen", "tag", {"task_type": "variant-review"})
+            before = [{"drafts": [{"text": "Same draft"}]}, {"drafts": [{"text": "Old draft"}]}, {"drafts": []}]
+            for c, out in zip(cases, before, strict=True):
+                store.add_prediction(self.conn, tag_run, f"{gen.DATASET}:draft:{c['id']}", out)
+            pids = [r[0] for r in self.conn.execute("SELECT id FROM predictions WHERE run_id = ? ORDER BY id",
+                                                    (tag_run,))]
+            store.annotate(self.conn, pids[0], "ok", note="fine")
+            store.annotate(self.conn, pids[1], "bad", ["clumsy"])
+
+            new = {"c0": ["Same  draft"], "c1": ["New draft"], "c2": []}
+
+            def fake_make(items, fn, ledger, mode, label, workers, progress, service=None, poll_s=60.0, spec="",
+                          save=True):
+                self.assertEqual((mode, save, spec), ("sync", False, "deepseek:deepseek-flash:high"))
+                return [{"example_id": f"{gen.DATASET}:draft:{c['id']}", "input": {"text": c["text"], "keywords": c["keywords"]},
+                         "target": {"drafts": [{"lead": "", "text": t} for t in new[c["id"]]]}, "checks": {"rejected": []}}
+                        for c in items]
+            gen._make = fake_make
+            out = gen.trial("deepseek:deepseek-flash:high", tag_run, progress=lambda m: None)
+        finally:
+            config.DISTILL_DIR, gen._make = saved, saved_make
+        self.assertEqual((out["status"], out["of"], out["identical"], out["tags_kept"]), ("done", 3, 2, 1))
+        rows = self.conn.execute("SELECT p.example_id, a.verdict, a.by, a.note FROM predictions p LEFT JOIN annotations a"
+                                 " ON a.prediction_id = p.id WHERE p.run_id = ? ORDER BY p.example_id",
+                                 (out["run_id"],)).fetchall()
+        self.assertEqual(rows[0][1:3], ("ok", "auto"))                  # identical (spacing aside): the tag is kept
+        self.assertIn("same label", rows[0][3])
+        self.assertEqual(rows[1][1], None)                              # a new draft: to tag
+        self.assertEqual(rows[2][1:3], ("ok", "auto"))                  # an easy trap with no draft: pre-tagged
+        cfg = json.loads(self.conn.execute("SELECT config_json FROM runs WHERE run_id = ?", (out["run_id"],)).fetchone()[0])
+        self.assertEqual(cfg["task_type"], "variant-review")            # it is a tag set in the monitor
+
     def test_a_refused_request_is_never_retried(self):
         from jobtracker.distill import batch
         path = TMP / "refusal" / "cache.jsonl"

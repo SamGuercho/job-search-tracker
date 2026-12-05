@@ -90,6 +90,21 @@ def record_openai(response, model: str) -> None:
                     cost_usd=prices.token_cost("openai", model, fresh, u.output_tokens or 0, cached)))
 
 
+def record_deepseek(response, model: str) -> None:
+    """A DeepSeek Chat Completions call: prompt_cache_hit_tokens / prompt_cache_miss_tokens split the input;
+    completion_tokens includes the reasoning."""
+    u = getattr(response, "usage", None)
+    if u is None:
+        return
+    cached = getattr(u, "prompt_cache_hit_tokens", 0) or 0
+    fresh = getattr(u, "prompt_cache_miss_tokens", None)
+    fresh = max((u.prompt_tokens or 0) - cached, 0) if fresh is None else fresh
+    out = u.completion_tokens or 0
+    _add(UsageEntry(provider="deepseek", model=model, feature=_feature.get(), input_tokens=fresh,
+                    cached_tokens=cached, output_tokens=out,
+                    cost_usd=prices.token_cost("deepseek", model, fresh, out, cached)))
+
+
 def record_anthropic(response) -> None:
     """A Messages API call: input_tokens excludes cache reads/writes, which are reported separately."""
     u = getattr(response, "usage", None)

@@ -19,6 +19,8 @@
   pretag RUN_ID                  pre-tag the easy cases of a tag run ok (easy traps with no draft)
   relabel --repeats [--dry-run]  label again the "no draft" labels a repeated word wrongly emptied (batch, cap $2)
                                  --run RUN_ID: the examples of an earlier relabel run
+  trial SPEC TAG_RUN [--cap N]   another teacher (e.g. deepseek:deepseek-flash:high) labels the cases of a tag set;
+                                 its labels become a new tag set (identical labels keep the owner's tag)
   judge TAG_RUN [--cap N] [--limit N]  an Opus judge tags every label of a tag set as the owner would (batch, cap $2),
                                  then compares with the owner's tags; --compare JUDGE_RUN TAG_RUN redoes the compare
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
@@ -118,6 +120,12 @@ def main(argv: list[str]) -> int:
         cap = _arg(argv, "--cap")
         out = gen.relabel(ids, float(cap) if cap else 2.0, "sync" if "--sync" in argv else "batch")
         print(json.dumps(out, indent=2))
+        return 0
+    if cmd == "trial" and len(argv) > 2:
+        from . import gen
+        cap, workers = _arg(argv, "--cap"), _arg(argv, "--workers")
+        print(json.dumps(gen.trial(argv[1], argv[2], float(cap) if cap else 1.0, int(workers) if workers else 8),
+                         indent=2))
         return 0
     if cmd == "judge" and len(argv) > 1:
         from . import judge, store

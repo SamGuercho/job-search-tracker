@@ -679,6 +679,65 @@ def pretag(conn, run_id: str) -> int:
     return n
 
 
+# ----------------------------------------------------------------------------- another teacher on a tagged set
+
+def _same(a: dict, b: dict) -> bool:
+    norm = lambda o: sorted(" ".join(f"{d.get('lead') or ''} {d['text']}".split()).lower()  # noqa: E731
+                            for d in o.get("drafts") or [])
+    return norm(a) == norm(b)
+
+
+def trial(spec: str, tag_run: str, cap_usd: float = 1.0, workers: int = 8, progress=print) -> dict:
+    """Another teacher labels the cases of a tagged set (the production drafting code, sync), and its labels become
+    a new tag set. A label identical to the one the owner tagged keeps that tag (by "auto": skim it; the owner's
+    own tag replaces it), easy traps with no draft are pre-tagged as usual, and the rest is left to tag. The
+    owner's tags on both sets then compare the two teachers on the same cases."""
+    conn = store.connect()
+    caps = load_caps()
+    caps.max_usd_claude = cap_usd          # the run's cap on API spending, whatever the provider
+    tagged = {eid: (json.loads(out), a) for eid, out, *a in conn.execute(
+        "SELECT p.example_id, p.output_json, a.verdict, a.reasons_json, a.note, a.by FROM predictions p"
+        " LEFT JOIN annotations a ON a.prediction_id = p.id WHERE p.run_id = ?", (tag_run,))}
+    by_id = {f"{DATASET}:draft:{c['id']}": c for c in (_load(CASES) or [])}
+    cases = [by_id[eid] for eid in tagged if eid in by_id]
+    name = spec.split(":")[1]
+    ledger = Ledger.start(conn, "gen", f"Variant review · {name} trial · {len(cases)}",
+                          {"task_type": "variant-review", "teacher": spec, "compare_with": tag_run, "cases": CASES},
+                          caps, DATASET)
+    status, note, same, kept = "done", "", 0, 0
+    try:
+        rows = _make(cases, _label, ledger, "sync", "trial", workers, progress, spec=spec, save=False)
+        for r in rows:
+            out = _tag_output("draft", r["input"], r["target"], r["checks"])
+            store.add_prediction(conn, ledger.run_id, r["example_id"], out,
+                                 {"teacher_label": True, "task_type": "variant-review", "teacher": spec})
+            before, (verdict, reasons, tag_note, by) = tagged[r["example_id"]]
+            if _same(out, before):
+                same += 1
+                if verdict and by == "owner":
+                    pid = conn.execute("SELECT id FROM predictions WHERE run_id = ? AND example_id = ?",
+                                       (ledger.run_id, r["example_id"])).fetchone()[0]
+                    store.annotate(conn, pid, verdict, json.loads(reasons or "[]"),
+                                   f"same label as the tagged set: {tag_note}".strip(), by="auto")
+                    kept += 1
+        auto = pretag(conn, ledger.run_id)
+        note = (f"{len(rows)} of {len(cases)} labeled; {same} identical to the tagged set ({kept} tags kept),"
+                f" {auto} easy traps pre-tagged")
+        progress(note)
+    except BudgetExceeded as e:
+        status, note = "stopped", str(e)
+        progress(f"Budget stop: {e}")
+    except BaseException as e:
+        status, note = "error", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        spent = ledger.spent()
+        store.end_run(conn, ledger.run_id, status, note)
+        conn.close()
+    return {"run_id": ledger.run_id, "status": status, "labeled": len(rows) if status == "done" else None,
+            "of": len(cases), "identical": same, "tags_kept": kept, "spent_usd": round(spent, 4)}
+
+
 # ----------------------------------------------------------------------------- relabeling after a fix
 
 def repeat_victims(conn) -> list[str]:

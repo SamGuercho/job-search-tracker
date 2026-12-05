@@ -36,6 +36,23 @@ PER_CALL_USD = 0.08          # the most one call may cost, checked against the c
 CODEX_TIMEOUT_S = 600
 
 
+_ds_client = None
+
+
+def _deepseek_client():
+    """One OpenAI-SDK client for DeepSeek's OpenAI-compatible API (key: DEEPSEEK_API_KEY in .env)."""
+    global _ds_client
+    if _ds_client is None:
+        import os
+
+        from openai import OpenAI
+        key = os.environ.get("DEEPSEEK_API_KEY", "").strip().strip("\"'").removeprefix("DEEPSEEK_API_KEY=").strip()
+        if not key:
+            raise RuntimeError("No DeepSeek key: add DEEPSEEK_API_KEY to the .env file and restart the server.")
+        _ds_client = OpenAI(api_key=key, base_url="https://api.deepseek.com", timeout=600)
+    return _ds_client
+
+
 @dataclass
 class Teacher:
     spec: str
@@ -44,8 +61,9 @@ class Teacher:
 
     def __post_init__(self):
         parts = self.spec.split(":")
-        if len(parts) < 2 or parts[0] not in ("openai", "anthropic", "codex"):
-            raise ValueError(f"Teacher {self.spec!r}: expected provider:model[:effort], provider openai|anthropic|codex")
+        if len(parts) < 2 or parts[0] not in ("openai", "anthropic", "codex", "deepseek"):
+            raise ValueError(f"Teacher {self.spec!r}: expected provider:model[:effort],"
+                             " provider openai|anthropic|codex|deepseek")
         self.provider, self.model = parts[0], parts[1]
         self.effort = parts[2] if len(parts) > 2 else ""
 
@@ -87,6 +105,34 @@ class Teacher:
         if r.output_parsed is None:
             raise RuntimeError(f"{self.model}: no structured result")
         return r.output_parsed
+
+    def _deepseek(self, instructions, text, schema):
+        """DeepSeek's JSON mode guarantees valid JSON, not the schema: the schema goes in the prompt, the answer is
+        validated, and one retry carries the error (a blank answer, which the API may return, counts as one)."""
+        from pydantic import ValidationError
+
+        from jobtracker.services import usage
+        from jobtracker.services.prep import strict_schema
+        system = (f"{instructions}\n\nAnswer with a single JSON object that fits this JSON schema exactly (every "
+                  f"field, no others):\n{json.dumps(strict_schema(schema))}")
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": text}]
+        extra = {"reasoning_effort": self.effort} if self.effort else {}
+        for attempt in (1, 2):
+            r = _deepseek_client().chat.completions.create(
+                model=self.model, messages=messages, response_format={"type": "json_object"}, max_tokens=32_000,
+                **extra)
+            usage.record_deepseek(r, self.model)
+            content = (r.choices[0].message.content or "").strip()
+            try:
+                if not content:
+                    raise ValueError("blank answer")
+                return schema.model_validate_json(content)
+            except (ValidationError, ValueError) as e:
+                if attempt == 2:
+                    raise RuntimeError(f"{self.model}: no valid {schema.__name__} after a retry: {str(e)[:200]}") from e
+                messages += [{"role": "assistant", "content": content or "(blank)"},
+                             {"role": "user", "content": f"That answer doesn't fit the schema: {str(e)[:500]}\n"
+                                                         "Answer again with one JSON object that fits it."}]
 
     def _codex(self, instructions, text, schema):
         from jobtracker import config
