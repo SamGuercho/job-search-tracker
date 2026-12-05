@@ -61,7 +61,7 @@ def drafting_with(student: Student, fact_check: bool = False):
     saved = llm.structured, wording.fact_check
     llm.structured = student.structured
     if not fact_check:
-        wording.fact_check = lambda original, keywords, drafts: [
+        wording.fact_check = lambda original, keywords, drafts, notes=None: [
             wording._Verdict(draft=i, true=True, natural=True, why="not checked (student benchmark)")
             for i in range(1, len(drafts) + 1)]
     try:

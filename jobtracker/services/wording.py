@@ -122,6 +122,22 @@ def repeated(full: str, keywords: list[str], before: str) -> list[str]:
     return out
 
 
+def echoes(full: str, keywords: list[str], before: str) -> list[str]:
+    """The other words of a keyword (not its head word) written more often in the draft than in the original:
+    "data" in "clinical data analysis of the registry data". Two different things, or the keyword restating a
+    phrase already there: the fact check is told, and judges."""
+    out = []
+    for k in keywords:
+        words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9+#]*", k) if w.lower() not in master_cv.FILLER_WORDS]
+        for w in words[:-1]:
+            if w in out:
+                continue
+            pattern = master_cv.keyword_pattern(w)
+            if len(pattern.findall(full)) > max(len(pattern.findall(before or "")), 1):
+                out.append(w)
+    return out
+
+
 class _Verdict(BaseModel):
     draft: int      # 1-based
     true: bool
@@ -142,7 +158,10 @@ Answer `true` when a recruiter would accept the keyword as describing what the o
   the landing page" -> A/B testing). Building, maintaining, creating or running something all count as working on it.
 Answer `false` only when the draft would mislead: a different tool or skill (Excel is not SQL), something the
 original never did (using a tool is not administering it), a stronger claim than the original (helped -> led,
-a user -> an expert), or a named tool, system, platform or certification the original doesn't name. When the
+a user -> an expert), a result, method or source the original doesn't state ("backed by customer interviews",
+"which raised engagement"), or a named tool, system, platform or certification the original doesn't name. A hedge
+verb doesn't make a keyword true: "supporting X", "contributing to X", "helping with X", "involved in X" attached to
+an original that doesn't show X is false. When the
 keyword is a kind of software or system (a CRM, an ERP, a ticketing system, a data warehouse), the original must
 name a product of that kind; doing the work by hand or with unnamed tools ("contacted customers", "ordered from
 suppliers") does not count.
@@ -150,13 +169,18 @@ natural: false when the sentence reads clumsily: a redundant pair ("managed inve
 for data visualization dashboards"), the keyword restating a phrase already there ("a menu design project for the
 menu", "audited the payroll with payroll auditing"), the keyword stuck in as a label or modifier where it doesn't
 belong, or broken grammar. A word written twice is fine when the two name different things ("care planning
-for the patients' care plans" is clumsy; "store operations planning from the store's sales data" is fine).
+for the patients' care plans" is clumsy; "store operations planning from the store's sales data" is fine). A NOTE
+under a draft names a word of the keyword it writes twice: natural only if the two name different things.
 why: a few words on what is wrong ("" if nothing)."""
 
 
-def fact_check(original: str, keywords: list[str], drafts: list[tuple[str, str]]) -> list[_Verdict]:
-    """A second, sceptical reader for drafts carrying a job's word: [(evidence, full text)] -> verdicts."""
-    listing = "\n".join(f"DRAFT {i}: {text}\nEVIDENCE {i}: {ev}" for i, (ev, text) in enumerate(drafts, 1))
+def fact_check(original: str, keywords: list[str], drafts: list[tuple[str, str]],
+               notes: list[str] | None = None) -> list[_Verdict]:
+    """A second, sceptical reader for drafts carrying a job's word: [(evidence, full text)] -> verdicts. `notes`
+    (one per draft, "" for none) are told to it under each draft."""
+    notes = notes or [""] * len(drafts)
+    listing = "\n".join(f"DRAFT {i}: {text}\nEVIDENCE {i}: {ev}" + (f"\nNOTE {i}: {n}" if n else "")
+                         for i, ((ev, text), n) in enumerate(zip(drafts, notes, strict=True), 1))
     out = llm.structured(CHECK, f"ORIGINAL: {original}\nKEYWORD: {', '.join(keywords)}\n\n{listing}", _Verdicts)
     by = {v.draft: v for v in out.verdicts}
     return [by.get(i, _Verdict(draft=i, true=False, natural=False, why="not checked"))
@@ -242,15 +266,20 @@ def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", inst
                 missed.append(f"{full}  <- repeats {', '.join(twice)}: replace the phrase that already says it")
             else:
                 seen.add(full.lower())
+                echo = echoes(full, keywords, original)
                 drafts.append({"lead": d.lead, "text": d.text, "edit": d.edit, "evidence": d.evidence, **found,
-                               "swaps": clean_swaps(d.text, d.swaps, allowed, found["spans"])})
+                               "swaps": clean_swaps(d.text, d.swaps, allowed, found["spans"]),
+                               "_note": f"writes {', '.join(map(repr, echo))} twice, already in the original"
+                                        if echo else ""})
         return missed
 
     def check(found: list[dict]) -> tuple[list[dict], list[str]]:
         """A second reader: is the job's word honestly what the original says, and does it read naturally?"""
+        notes = [d.pop("_note", "") for d in found]
         if not (keywords and found):
             return found, []
-        verdicts = fact_check(original, keywords, [(d["evidence"], f"{d['lead']} {d['text']}".strip()) for d in found])
+        verdicts = fact_check(original, keywords, [(d["evidence"], f"{d['lead']} {d['text']}".strip()) for d in found],
+                              notes)
         kept, notes = [], []
         for d, v in zip(found, verdicts, strict=True):
             full = f"{d['lead']} {d['text']}".strip()

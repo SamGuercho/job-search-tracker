@@ -28,10 +28,11 @@ class Scripted:
     unless `false` lists draft numbers it rejects."""
 
     def __init__(self, *answers, false=()):
-        self.answers, self.prompts, self.false = list(answers), [], false
+        self.answers, self.prompts, self.false, self.checked = list(answers), [], false, []
 
     def __call__(self, instructions, text, schema):
         if schema.__name__ == "_Verdicts":
+            self.checked.append(text)
             return all_true(text, schema, self.false)
         self.prompts.append(text)
         return schema.model_validate(self.answers.pop(0))
@@ -109,6 +110,8 @@ class VariantKeywordTests(unittest.TestCase):
         r = registry.run("cv.variant.draft", {"bullet_id": b.id, "keywords": ["clinical data analysis"]})
         self.assertEqual([d["text"] for d in r["drafts"]], [text])
         self.assertEqual(len(fake.prompts), 1)
+        self.assertIn("NOTE 1: writes 'data' twice, already in the original", fake.checked[0])  # the checker is told
+        self.assertNotIn("_note", r["drafts"][0])
         self.assertEqual(wording.repeated("Ran analysis and clinical data analysis.", ["clinical data analysis"], "Ran analysis."),
                          ["analysis"])
         self.assertEqual(wording.repeated("Built dashboards via dashboard development.", ["dashboard development"],
@@ -192,6 +195,15 @@ class ComposeTests(unittest.TestCase):
              "swaps": []}]})
         r = registry.run("cv.bullet.compose", {"what": "Built a help bot", "result": "so buyers could self-serve"})
         self.assertEqual([d["order"] for d in r["drafts"]], ["how-led"])
+
+    def test_compose_rejects_any_word_of_the_keyword_written_twice(self):
+        # no fact check behind compose: a repeated non-head word ("menu") is still a hard reject there
+        bullet_builder.llm.structured = Scripted({"drafts": [
+            {"order": "how-led", "lead": "", "text": "Led a menu design project for the new menu.", "swaps": []},
+            {"order": "compact", "lead": "", "text": "Led menu design for the new season.", "swaps": []}]})
+        r = registry.run("cv.bullet.compose", {"what": "Redesigned the menu", "keywords": ["menu design"]})
+        self.assertEqual([d["text"] for d in r["drafts"]], ["Led menu design for the new season."])
+        self.assertIn("repeats 'menu'", r["rejected"][0]["reason"])
 
     def test_compose_needs_the_what(self):
         with self.assertRaises(ValueError):

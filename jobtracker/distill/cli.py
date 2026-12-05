@@ -18,6 +18,7 @@
                                  --retire RUN_ID takes a set off the tab (its tags are kept)
   pretag RUN_ID                  pre-tag the easy cases of a tag run ok (easy traps with no draft)
   relabel --repeats [--dry-run]  label again the "no draft" labels a repeated word wrongly emptied (batch, cap $2)
+                                 --run RUN_ID: the examples of an earlier relabel run
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -102,7 +103,13 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "relabel":
         from . import gen, store
-        ids = gen.repeat_victims(store.connect()) if "--repeats" in argv else [a for a in argv[1:] if ":draft:" in a]
+        conn = store.connect()
+        if (again := _arg(argv, "--run")):   # the examples of an earlier relabel run, after another fix
+            row = conn.execute("SELECT config_json FROM runs WHERE run_id = ?", (again,)).fetchone()
+            ids = json.loads(row[0]).get("examples", []) if row else []
+        else:
+            ids = gen.repeat_victims(conn) if "--repeats" in argv else [a for a in argv[1:] if ":draft:" in a]
+        conn.close()
         if not ids or "--dry-run" in argv:
             print(f"{len(ids)} labels to relabel" + "".join(f"\n  {i}" for i in ids))
             return 0

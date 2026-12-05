@@ -85,7 +85,8 @@ def compose(what: str, how: str = "", result: str = "", lead: str = "", keywords
             rejected.append({"text": full, "reason": f"adds numbers you didn't give: {', '.join(invented)}"})
         elif d.order not in orders or full.lower() in seen:
             continue
-        elif twice := wording.repeated(full, keywords, parts.as_text()):
+        elif twice := (wording.repeated(full, keywords, parts.as_text())  # no fact check here: any repeat counts
+                       or wording.echoes(full, keywords, parts.as_text())):
             rejected.append({"text": full, "reason": f"repeats {', '.join(map(repr, twice))}: the keyword is bolted on"})
         else:
             seen.add(full.lower())
