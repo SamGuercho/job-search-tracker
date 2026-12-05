@@ -9,10 +9,21 @@ it. Modal GPU time is billed separately.
 
 1. **Phase 3 is done** (JOURNAL, 2026-12-04): `synth-v1` with cases v3, 1,494 drafting labels (33% traps) and
    540 placements, gate passed. Spent: $19.29 of $66.
-   - **The owner tagged** the 80 variant-review labels (2026-12-05): 14 bad (17.5%), 8 of the 37 with a draft.
-     Next: `distill judge TAG_RUN` (Opus, batch) scored against those tags; if it agrees well, judge the train split
-     (~$3–4) and drop what it fails. The 20 placement-review labels are not tagged yet.
-   - Not done yet: the export of examples to the student's short-prompt format (part of Phase 4).
+   - **Claude is out as teacher and judge for now** (2026-12-05): Anthropic refused the judge batch
+     (`reasoning_extraction`) and suspended Opus twice. The 1,494 Sonnet labels stay in the examples table, not
+     trained on, until Anthropic answers. No distill requests to Claude meanwhile.
+   - **DeepSeek is the teacher and the judge** (its API terms allow distillation; $10 prepaid 2026-12-05, about
+     $7.4 left before the runs below; the ledger shows peak prices, off-peak and weekends are half):
+     - `distill label-all deepseek:deepseek-flash:high` labels all 1,494 cases into a run of its own (started
+       2026-12-05; see JOURNAL for its run id and result).
+     - Then `distill judge RUN --spec deepseek:deepseek-v4-pro:high --drafts-only` (judge strict-1: 80% of the
+       owner's bad labels caught, 25% false alarms). A budget stop resumes by running it again. If the balance
+       runs out, the owner tops up (their action), or the unjudged drafts are left out of the export.
+   - The owner's tags: 157 on the variant-review sets (Sonnet, Flash, Pro), the reference to measure any judge
+     change (`judge TAG_RUN --owner-tagged --spec …`, then compare). The 20 placement-review labels are not tagged.
+   - Not done yet: the export of examples to the student's short-prompt format (part of Phase 4). It takes the
+     Flash labels: drafts the judge passed, "no draft" labels as they are (subsampled to keep "no draft" under
+     45%), the owner's tags overriding the judge where they exist.
    - At export: drop the 33 relabeled labels (runs `20261205-100956`, `20261205-105002`) unless the owner tagged
      them; drop the cases whose keyword is already in the original in another form (the case filter misses
      forms: `synth-v1:draft:p0132:5:style guides`, `p0064:6:a/b testing`, `p0007:0:onboarding` were tagged), and

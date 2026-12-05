@@ -202,3 +202,50 @@ next steps are filled in by hand once the results have been read. Details live i
 - **Qwen4 (checked 2026-12-05):** only Qwen4-35B-A3B is out with official GGUFs (Dec 4); about 22 GB at Q4, more
   than the server's free RAM (13.7 of 32 GB, i5-7200U), and heavier to fine-tune. Smaller Qwen4 sizes are
   announced without dates: bench them when they appear (C5).
+
+## 2026-12-05 · Owner tags, the Claude judge refused, DeepSeek as teacher and judge
+- **Owner tags (80 Sonnet labels):** 14 bad (17.5%), all in the close and pair bands; 8 of the 37 labels with a
+  draft. After review: 10 tags changed (3 "should have found one" flipped to ok when the suggested draft didn't use
+  the keyword, 2 clumsy added, missing reasons filled in).
+- **Opus judge refused:** the first batch failed with "model suspended for this organization" (temporary); the next
+  one was refused by Anthropic with stop category `reasoning_extraction` ("restrictions on reverse engineering or
+  duplicating model outputs"), and Opus was suspended again until 16:09 UTC. The prompt then said plainly what the
+  project is (personal, non-commercial, one narrow task, a 1.7B model); not tested, as Opus was suspended. The
+  question of training on Claude's labels stays open with Anthropic; the 1,494 Sonnet labels are kept but not used.
+  Code: a refused batch request is never retried (batch.py), the API's error message is kept.
+- **DeepSeek:** its API terms (in effect 2026-04-29, §4.2(3)) allow using outputs for "training other models (such
+  as model distillation)". Added as a teacher (`deepseek:MODEL:EFFORT`, JSON mode with the schema in the prompt,
+  validated, one retry) and `distill trial SPEC TAG_RUN`: another teacher labels the cases of a tagged set; identical
+  labels keep the owner's tag. Only synthetic cases are sent; the real eval cases stay on the server.
+- **Same 80 cases, owner-tagged:**
+
+  | | Sonnet 5.5 high | DeepSeek Flash high | DeepSeek V4 Pro high |
+  |---|---|---|---|
+  | Bad | 14 (17.5%) | 19 (24%) | 17 (21%) |
+  | Bad among labels with a draft | 8 / 37 | 16 / 42 | 15 / 43 |
+  | Not true / clumsy / should be empty | 4 / 2 / 1 | 9 / 3 / 4 | 2 / 7 / 6 |
+  | Cost of the 80 (real, off-peak) | — | ~$0.12 | ~$0.72 |
+
+  Flash inflates roles ("Owned", "Drove", "Secured strategic partnerships"); Pro rarely invents but is clumsier
+  ("CUDA high-performance computing kernel", "Joined on-call support"). The hard cases are the same for all three
+  (audits → data quality testing, a scorecard → metrics analysis, owning a roadmap → roadmap development).
+- **Judge v1 (DeepSeek V4 Pro, the tagger's rules), on the 157 owner tags of the three sets:** agrees 75%, catches
+  24 of 50 bad labels (48%), flags 14 of 107 ok ones (13%); only 5 of 17 on Pro's own labels. Too lenient to filter.
+- **Correction:** the Qwen4-35B-A3B release noted earlier today is not confirmed by later searches (sources
+  conflict); treat it as unverified.
+- **Judge strict-1 (8b03c9b):** strict on drafts (each draft is checked: true, natural, minimal, uses the keyword,
+  doubt; any failing check or doubt fails the label, the verdict follows the checks), lenient on "no draft" (bad
+  only with a fair draft written). Same 157 owner tags: catches 40 of 50 bad labels (80%), flags 27 of 107 ok ones
+  (25%). By set: Sonnet 8/14 caught, 8/60 false alarms; Flash 17/19 and 10/25; Pro 15/17 and 9/22. Missed: 3
+  "should have found one", 4 clumsy, 2 not true, 1 should be empty. About $0.68 real for the 157. Meets the target
+  set before measuring (catch at least 3 in 4 bad labels, flag at most a third of the good ones).
+- **Decision: DeepSeek Flash as the teacher, the strict judge as the filter, on the labels with a draft.**
+  Reasons: after the filter, Flash's kept drafts are ~2 bad in 28 on the tagged set (Pro's similar), and Flash
+  costs a sixth of Pro: relabeling all 1,494 with Pro (~$13 real) plus judging would need a top-up, Flash
+  (~$2.3) plus the judge on its drafts (~$4–5) fits the ~$7.4 left. "No draft" labels are not judged: the strict
+  judge is lenient there by design and caught 0 of 3 "should have found one" on Flash. Code (66c13bd):
+  `distill label-all SPEC` labels every case into a run of its own (the Sonnet labels in the examples table stay
+  untouched; resumable), `judge RUN --drafts-only` (labels already judged by the same judge are skipped, so a
+  budget stop resumes).
+- **What this costs in data:** about a third of Flash's drafts are dropped (bad ones and false alarms), so ~1,000
+  examples remain, more of them "no draft" than the 45% gate allows: the export rebalances (subsample "no draft").
