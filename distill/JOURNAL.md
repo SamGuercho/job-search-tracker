@@ -171,3 +171,20 @@ next steps are filled in by hand once the results have been read. Details live i
 - **Next:** the owner tags 100 labels in the monitor (`distill tag`: 80 drafting mixed by band, 20 placement) to
   measure the bad-label share. Over about 10% → a blind judge pass (Opus, batch, ~$3–4) filters the train split.
   Then Phase 4 on Modal.
+
+## 2026-12-05 · Repeat check and fact check, 33 labels relabeled twice
+- **Found while tagging:** "clinical data analysis" next to "Flatiron data" got no draft: every try failed the
+  repeat check on "data". 33 of 497 "no draft" labels had a try rejected only for repeating a non-head word of the
+  keyword (26 close, 4 pair, 3 near). Placement vs drafting, measured the same day: 38 of 268 placement slots with a
+  drafting label for the same pair get no draft (14%); to be turned into gaps at export.
+- **Fix 1 (faa4717):** only the keyword's head word is a hard reject; other repeats go to the fact check.
+  Relabel `20261205-100956` ($0.09): 23 of 33 got drafts, but about 9 were bad (hedge verbs "supporting X",
+  bolted-on keywords, unstated facts). The old check was blunt but blocked real clumsiness.
+- **Fix 2 (72577f5):** the fact check gets a NOTE naming the repeated word, and rejects hedge verbs and unstated
+  results, methods or sources. Composing keeps any repeat as a hard reject (no fact check there). Relabel
+  `20261205-105002` ($0.21): 16 drafts, 17 none. About 9 good, 5–6 still doubtful; two good ones were lost
+  ("clinical data analysis", "REST APIs" went back to none).
+- **Lesson:** on these borderline cases the fact check is noisy from run to run; prompt tweaks move the balance a
+  little, not the noise. Stopped iterating. The current state errs towards "no draft", as the tagging rule wants.
+- **Decision:** at export, drop these 33 labels from training unless the owner tagged them (2% of the data); the
+  owner's tags and notes are the reference for this kind of case.
