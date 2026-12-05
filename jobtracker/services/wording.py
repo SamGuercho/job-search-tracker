@@ -106,17 +106,19 @@ def clean_swaps(text: str, swaps: list[Swap], allowed_numbers: set[str], protect
 
 
 def repeated(full: str, keywords: list[str], before: str) -> list[str]:
-    """Words of a keyword written more often in the draft than in the text it came from: the keyword was bolted
-    onto a sentence that already said it ("a forecasting model … using demand forecasting"). Same word only (a
-    plural counts): "experimental design … experimentation process" is fine."""
+    """The head word of a keyword (its last meaningful word: "forecasting" in "demand forecasting") written more
+    often in the draft than in the text it came from: the keyword was bolted onto a sentence that already said it
+    ("a forecasting model … using demand forecasting"). Same word only (a plural counts): "experimental design …
+    experimentation process" is fine. Another word of the keyword written twice is often two different things
+    ("clinical data analysis of the registry data"): the fact check judges whether that reads naturally."""
     out = []
     for k in keywords:
-        for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9+#]*", k):
-            if w.lower() in master_cv.FILLER_WORDS or w in out:
-                continue
-            pattern = master_cv.keyword_pattern(w)
-            if len(pattern.findall(full)) > max(len(pattern.findall(before or "")), 1):
-                out.append(w)
+        words = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9+#]*", k) if w.lower() not in master_cv.FILLER_WORDS]
+        if not words or words[-1] in out:
+            continue
+        pattern = master_cv.keyword_pattern(words[-1])
+        if len(pattern.findall(full)) > max(len(pattern.findall(before or "")), 1):
+            out.append(words[-1])
     return out
 
 
@@ -145,8 +147,11 @@ keyword is a kind of software or system (a CRM, an ERP, a ticketing system, a da
 name a product of that kind; doing the work by hand or with unnamed tools ("contacted customers", "ordered from
 suppliers") does not count.
 natural: false when the sentence reads clumsily: a redundant pair ("managed inventory management", "X dashboards
-for data visualization dashboards"), the keyword stuck in as a label or modifier where it doesn't belong, or
-broken grammar. why: a few words on what is wrong ("" if nothing)."""
+for data visualization dashboards"), the keyword restating a phrase already there ("a menu design project for the
+menu", "audited the payroll with payroll auditing"), the keyword stuck in as a label or modifier where it doesn't
+belong, or broken grammar. A word written twice is fine when the two name different things ("care planning
+for the patients' care plans" is clumsy; "store operations planning from the store's sales data" is fine).
+why: a few words on what is wrong ("" if nothing)."""
 
 
 def fact_check(original: str, keywords: list[str], drafts: list[tuple[str, str]]) -> list[_Verdict]:

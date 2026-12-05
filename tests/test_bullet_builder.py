@@ -99,6 +99,21 @@ class VariantKeywordTests(unittest.TestCase):
         self.assertEqual([d["text"] for d in r["drafts"]], ["Built a demand forecasting model for store replenishment."])
         self.assertIn("repeats 'forecasting'", r["rejected"][0]["reason"])
 
+    def test_another_word_of_the_keyword_written_twice_goes_to_the_fact_check(self):
+        # "data" is already in "the registry data": a draft with "clinical data analysis" isn't bolted on for that;
+        # only the head word ("analysis") repeated is. The fact check then judges how it reads.
+        exp = master_cv.get_master().experiences[0]
+        b = master_cv.add_bullet(exp.id, "Validated a disease cohort definition against chart review on the registry data.")
+        text = "Validated a disease cohort definition against chart review through clinical data analysis of the registry data."
+        fake = wording.llm.structured = Scripted({"drafts": [draft(text, edit="restructure", evidence="Validated a disease cohort definition")]})
+        r = registry.run("cv.variant.draft", {"bullet_id": b.id, "keywords": ["clinical data analysis"]})
+        self.assertEqual([d["text"] for d in r["drafts"]], [text])
+        self.assertEqual(len(fake.prompts), 1)
+        self.assertEqual(wording.repeated("Ran analysis and clinical data analysis.", ["clinical data analysis"], "Ran analysis."),
+                         ["analysis"])
+        self.assertEqual(wording.repeated("Built dashboards via dashboard development.", ["dashboard development"],
+                                          "Built dashboards."), ["dashboard"])  # "development" is filler: head = "dashboard"
+
     def test_plural_keywords_offer_the_singular(self):
         fake = wording.llm.structured = Scripted({"drafts": []})
         registry.run("cv.variant.draft", {"bullet_id": self.b.id, "keywords": ["vector databases", "NLP"]})
