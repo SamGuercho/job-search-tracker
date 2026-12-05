@@ -249,3 +249,29 @@ next steps are filled in by hand once the results have been read. Details live i
   budget stop resumes).
 - **What this costs in data:** about a third of Flash's drafts are dropped (bad ones and false alarms), so ~1,000
   examples remain, more of them "no draft" than the 45% gate allows: the export rebalances (subsample "no draft").
+
+## 2026-12-05 · Flash labels, the judge filter, the training files
+- **Prompts carry the task only** (owner, 2026-12-05): the context paragraph is out of the judge prompt (judge
+  strict-1b, same rules).
+- **Flash labels** `20261205-185706-gen-labels---deepseek-flash---1494`: all 1,494 cases, 972 with a draft.
+  $5.68 at peak prices (~$2.84 real, weekend off-peak).
+- **Judge strict-1b (DeepSeek V4 Pro) on the 972 drafts** (`20261205-191923…`, stopped at its $8 cap, then
+  `20261205-195903…`): 639 ok, 333 bad (34%). Reasons: not true 253, clumsy 162, too different 32, should be
+  empty 31, missed word 14. $10.79 at peak (~$5.40 real). The owner topped DeepSeek up by $5.
+- **Astra as a judge, first look** (Codex, $0): on 62 owner-tagged Sonnet labels it caught 10 of 11 bad and flagged
+  9 of 51 ok (18%), then hit the ChatGPT plan's usage limit; the other 95 tags are judged after the reset.
+- **Export (`distill export LABEL_RUN`):** chat JSONL, system = a short task-only prompt (~160 words), user = the
+  production drafting prompt, assistant = the drafting schema's JSON. Drafts the judge passed; "no draft" labels
+  as they are; the owner's tag on an identical label overrides the judge (4 drafts and 29 "no draft" this time);
+  the 3 listed cases dropped; "no draft" capped at 45% per split.
+
+  | Split | Examples | With a draft | "No draft" share |
+  |---|---|---|---|
+  | train | 899 | 509 | 43% |
+  | val | 92 | 51 | 45% |
+  | test | 58 | 32 | 45% |
+  | test-unseen | 80 | 44 | 45% |
+
+  Plus 333 negatives (judge-failed drafts with reasons) for DPO later. Files in `/data/distill/data/synth-v1/export`.
+- **Note for serving:** the student must get the same short system prompt; the production code appends the
+  achievement guide to the instructions, so the student path has to skip it.
