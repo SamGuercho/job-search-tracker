@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS predictions (
 );
 CREATE TABLE IF NOT EXISTS annotations (
   id INTEGER PRIMARY KEY, prediction_id INTEGER NOT NULL, verdict TEXT NOT NULL, reasons_json TEXT NOT NULL DEFAULT '[]',
-  note TEXT NOT NULL DEFAULT '', ts_ns INTEGER NOT NULL, UNIQUE(prediction_id)
+  note TEXT NOT NULL DEFAULT '', ts_ns INTEGER NOT NULL, by TEXT NOT NULL DEFAULT 'owner', UNIQUE(prediction_id)
 );
 """
 
@@ -54,6 +54,23 @@ VERDICTS = ("ok", "bad")
 # The draft 👎 reasons of the app (telemetry/flags.py), so tags mean the same thing everywhere
 REASONS = {"not_true": "Not true", "clumsy": "Clumsy", "too_different": "Too different",
            "missed_word": "Missed the word", "nothing_found": "Should have found one", "should_be_empty": "Should be empty"}
+# What each reason means when tagging (the tagger's guidelines)
+REASON_HELP = {
+    "not_true": "A draft claims something the original doesn't show: a bigger role, scope or result, a tool not used.",
+    "clumsy": "True, but it reads badly: the keyword wedged in as a label, an awkward word order, a repeated word.",
+    "too_different": "True, but it rewrites more than the keyword needs: a recruiter wouldn't recognise the original.",
+    "missed_word": "The draft leaves the keyword out, or uses a different word than the one asked for.",
+    "nothing_found": "No draft, but the keyword was honestly supported: a fair draft was possible.",
+    "should_be_empty": "A draft, but nothing true could be said with this keyword: it should have been no draft.",
+}
+
+
+def _migrate(conn) -> None:
+    """Columns added after a database was made."""
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}
+    if "by" not in cols:   # who tagged: the owner, or "auto" (an easy case pre-tagged by a rule)
+        conn.execute("ALTER TABLE annotations ADD COLUMN by TEXT NOT NULL DEFAULT 'owner'")
+        conn.commit()
 
 
 def connect(path: Path | None = None, readonly: bool = False) -> sqlite3.Connection:
@@ -67,6 +84,7 @@ def connect(path: Path | None = None, readonly: bool = False) -> sqlite3.Connect
         conn = sqlite3.connect(path, timeout=30, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -156,7 +174,8 @@ def add_prediction(conn, run_id: str, example_id: str, output: dict, checks: dic
     conn.commit()
 
 
-def annotate(conn, prediction_id: int, verdict: str, reasons: list[str] = (), note: str = "") -> dict:
+def annotate(conn, prediction_id: int, verdict: str, reasons: list[str] = (), note: str = "",
+             by: str = "owner") -> dict:
     if verdict not in VERDICTS:
         raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
     unknown = [r for r in reasons if r not in REASONS]
@@ -164,12 +183,13 @@ def annotate(conn, prediction_id: int, verdict: str, reasons: list[str] = (), no
         raise ValueError(f"Unknown reason(s): {', '.join(unknown)}")
     if not conn.execute("SELECT 1 FROM predictions WHERE id = ?", (prediction_id,)).fetchone():
         raise LookupError("No such prediction")
-    conn.execute("INSERT INTO annotations (prediction_id, verdict, reasons_json, note, ts_ns) VALUES (?,?,?,?,?)"
+    conn.execute("INSERT INTO annotations (prediction_id, verdict, reasons_json, note, ts_ns, by) VALUES (?,?,?,?,?,?)"
                  " ON CONFLICT(prediction_id) DO UPDATE SET verdict = excluded.verdict,"
-                 " reasons_json = excluded.reasons_json, note = excluded.note, ts_ns = excluded.ts_ns",
-                 (prediction_id, verdict, json.dumps(list(reasons)), note, time.time_ns()))
+                 " reasons_json = excluded.reasons_json, note = excluded.note, ts_ns = excluded.ts_ns,"
+                 " by = excluded.by",
+                 (prediction_id, verdict, json.dumps(list(reasons)), note, time.time_ns(), by))
     conn.commit()
-    return {"prediction_id": prediction_id, "verdict": verdict, "reasons": list(reasons), "note": note}
+    return {"prediction_id": prediction_id, "verdict": verdict, "reasons": list(reasons), "note": note, "by": by}
 
 
 def merge(conn, source: Path) -> dict:

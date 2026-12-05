@@ -547,73 +547,132 @@ async function distillRunPage(id) {
 }
 
 let tagIndex = 0;
+let tagFilter = "all";
+let tagRun = null;
+let showGuide = localStorage.getItem("tag-guide") === "1";
+
+// What ok and bad mean when tagging. The reasons' own help comes from the server (store.REASON_HELP).
+function tagGuide(d) {
+  const li = (...c) => h("li", {}, ...c);
+  return h("aside", { class: "card tag-guide" },
+    h("div", { class: "guide-head" }, h("h2", {}, "Guidelines"), h("button", { onclick: () => { showGuide = false; localStorage.setItem("tag-guide", "0"); route(true); } }, "Hide")),
+    h("p", { class: "small" }, "You judge the teacher's label: would you want the small model to learn exactly this? When unsure, tag bad and write a note."),
+    h("h3", {}, "Drafting"),
+    h("ul", { class: "small" },
+      li(h("b", {}, "OK"), ": every draft is true (it adds no claim the original doesn't make), reads naturally, changes little more than needed, and really uses the keyword. A broader or standard name for what was done is fine (“postmortem” → “post-incident review”)."),
+      li(h("b", {}, "OK with no draft"), ": nothing true could be said with this keyword. Near misses (same topic, different thing) should get no draft."),
+      li(h("b", {}, "Bad"), ": any draft fails one of the above, or a fair draft was possible but none was given. Pick the reason."),
+      li("Two keywords: a draft may use only one of them if the other isn't true here."),
+      li("The rejected drafts (folded) are the teacher's own failed tries: they're not part of the label, don't judge them.")),
+    h("h3", {}, "Placement"),
+    h("ul", { class: "small" },
+      li(h("b", {}, "OK"), ": each keyword sits on an achievement that truly shows it (the best one, or a fair one), and each gap is a keyword none of them shows."),
+      li(h("b", {}, "Bad"), ": a keyword on an achievement that doesn't show it, or a gap where one clearly fits. Say which keyword in the note.")),
+    h("h3", {}, "Reasons"),
+    h("dl", { class: "small" }, Object.entries(d.reasons).map(([id, label]) => [h("dt", {}, label), h("dd", {}, d.reason_help?.[id] || "")])),
+    h("h3", {}, "Pre-tagged"),
+    h("p", { class: "small" }, "Marked “auto”: easy traps (a keyword from far away or another family) where the teacher drafted nothing, tagged ok by a rule. Skim them; your own tag replaces it. An easy trap WITH a draft is never pre-tagged: it's flagged ⚠, the likeliest invention."),
+    h("h3", {}, "Keys"),
+    h("p", { class: "small" }, "o = ok · b = bad · j / k (or → / ←) = next / previous · g = guidelines"));
+}
+
+const tagState = (x) => !x.annotation ? "todo" : x.annotation.by !== "owner" ? "auto" : x.annotation.verdict;
+const tagIcon = { todo: "•", auto: "A", ok: "✓", bad: "✕" };
+const easyTrapWithDraft = (x) => x.task === "draft" && /^(far|other)\//.test(x.difficulty || "") && x.output.drafts?.length > 0;
+
 async function distillReview(runId) {
-  const showAll = location.hash.includes("all=1");
-  const d = await get(`/api/distill/review?run_id=${encodeURIComponent(runId || "")}&todo=${!showAll}&limit=500`);
-  if (tagIndex >= d.items.length) tagIndex = Math.max(0, d.items.length - 1);
-  const x = d.items[tagIndex];
-  const reasons = new Set(x?.annotation?.reasons || []);
-  const note = h("input", { type: "text", placeholder: "Note (optional)", value: x?.annotation?.note || "", class: "note" });
+  const d = await get(`/api/distill/review?run_id=${encodeURIComponent(runId || "")}&todo=false&limit=500`);
+  const items = d.items;
+  if (tagRun !== runId) {   // a new run: open on the first item still to do
+    tagRun = runId;
+    tagIndex = Math.max(0, items.findIndex((x) => tagState(x) === "todo"));
+  }
+  if (tagIndex >= items.length) tagIndex = Math.max(0, items.length - 1);
+  const x = items[tagIndex];
+  const reasons = new Set(x?.annotation?.by === "owner" ? x.annotation.reasons : []);
+  const note = h("input", { type: "text", placeholder: "Note (optional)", value: x?.annotation?.by === "owner" ? x.annotation.note : "", class: "note" });
+  const go = (i) => { tagIndex = Math.max(0, Math.min(items.length - 1, i)); route(true); };
   const save = async (verdict) => {
     await send("POST", "/api/distill/annotations", { prediction_id: x.id, verdict, reasons: [...reasons], note: note.value });
-    if (showAll) tagIndex += 1;
+    // next: the following item still to do, else simply the next one
+    const after = items.findIndex((y, i) => i > tagIndex && tagState(y) === "todo");
+    tagIndex = after >= 0 ? after : Math.min(items.length - 1, tagIndex + 1);
     route(true);
   };
-  const keys = (e) => {
+  const toggleGuide = () => { showGuide = !showGuide; localStorage.setItem("tag-guide", showGuide ? "1" : "0"); route(true); };
+  document.onkeydown = (e) => {
     if (!x || e.target.tagName === "INPUT") return;
     if (e.key === "o" || e.key === "1") save("ok");
     else if (e.key === "b" || e.key === "2") save("bad");
-    else if (e.key === "j" || e.key === "ArrowRight") { tagIndex = Math.min(d.items.length - 1, tagIndex + 1); route(true); }
-    else if (e.key === "k" || e.key === "ArrowLeft") { tagIndex = Math.max(0, tagIndex - 1); route(true); }
+    else if (e.key === "j" || e.key === "ArrowRight") go(tagIndex + 1);
+    else if (e.key === "k" || e.key === "ArrowLeft") go(tagIndex - 1);
+    else if (e.key === "g" || e.key === "?") toggleGuide();
   };
-  document.onkeydown = keys;
+  const c = d.counts || {};
+  const FILTERS = { all: ["All", () => true], todo: ["To do", (y) => tagState(y) === "todo"], auto: ["Pre-tagged", (y) => tagState(y) === "auto"],
+    bad: ["Bad", (y) => tagState(y) === "bad"], ok: ["OK", (y) => tagState(y) === "ok"] };
+  const shown = items.map((y, i) => [y, i]).filter(([y]) => FILTERS[tagFilter][1](y));
+  const summary = (y) => y.task === "draft" ? y.input.text : `Placement · ${y.input.owner || ""}`;
+  const pane = h("nav", { class: "card tag-pane" },
+    h("div", { class: "tag-progress" }, h("b", {}, `${c.owner + c.auto} of ${c.total} done`), h("span", { class: "muted small" }, ` · you ${c.owner} · pre-tagged ${c.auto} · bad ${c.bad}`)),
+    h("div", { class: "meter-bar" }, h("div", { style: { width: `${c.total ? 100 * c.owner / c.total : 0}%` }, class: "fill" }), h("div", { style: { width: `${c.total ? 100 * c.auto / c.total : 0}%` }, class: "fill auto" })),
+    h("div", { class: "tag-filters" }, Object.entries(FILTERS).map(([id, [label, f]]) =>
+      h("button", { class: id === tagFilter ? "on" : "", onclick: () => { tagFilter = id; route(true); } }, `${label} ${items.filter(f).length}`))),
+    h("ol", { class: "tag-list" }, shown.map(([y, i]) => h("li", { class: `${i === tagIndex ? "current" : ""} st-${tagState(y)}`, onclick: () => go(i), title: summary(y) },
+      h("span", { class: "st" }, tagIcon[tagState(y)]), h("span", { class: "n" }, i + 1),
+      h("span", { class: "what" }, h("span", { class: "kind" }, y.task === "draft" ? (y.difficulty || "").split("/").slice(0, 2).join(" · ") : "placement"), easyTrapWithDraft(y) && " ⚠",
+        h("span", { class: "txt" }, summary(y)))))),
+    shown.length === 0 && h("p", { class: "muted small" }, "None here."));
   const base = `#/distill/review${runId ? `/${encodeURIComponent(runId)}` : ""}`;
+  const card = !x ? h("div", { class: "card empty" }, "Nothing to tag.") : h("div", { class: "card tag-card" },
+    h("div", { class: "tag-meta" }, h("b", {}, `${tagIndex + 1} of ${items.length}`),
+      x.checks.teacher_label ? h("span", { class: "chip" }, "teacher label") : x.checks.correct === false ? h("span", { class: "chip critical" }, "✕ fails the checks") : x.checks.correct === true ? h("span", { class: "chip good" }, "✓ passes the checks") : null,
+      h("span", { class: "chip" }, x.task), x.role_family && h("span", { class: "chip" }, x.role_family), x.difficulty && h("span", { class: "chip" }, x.difficulty),
+      easyTrapWithDraft(x) && h("span", { class: "chip warn" }, "⚠ a draft for a far keyword: check it's really true")),
+    x.annotation && h("div", { class: `tag-status ${tagState(x)}` }, x.annotation.by !== "owner"
+      ? `Pre-tagged ${x.annotation.verdict} (${x.annotation.note || "rule"}). Confirm with OK, or tag it bad.`
+      : `You tagged it ${x.annotation.verdict}${x.annotation.reasons.length ? ` (${x.annotation.reasons.map((r) => d.reasons[r] || r).join(", ")})` : ""}${x.annotation.note ? ` · “${x.annotation.note}”` : ""}`),
+    x.task === "draft" ? [
+      h("div", { class: "tag-label" }, "Original"), h("p", { class: "tag-original" }, `${x.input.lead || ""} ${x.input.text}`.trim()),
+      h("div", { class: "tag-label" }, "Keywords"), h("p", {}, (x.input.keywords || []).map((k) => h("span", { class: "chip kw" }, k))),
+      x.checks.teacher_label
+        ? h("div", { class: "tag-label" }, "The teacher's label: are these drafts right, or is no draft right?")
+        : h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
+      h("div", { class: "tag-label" }, `Drafts (${x.output.drafts.length})`),
+      x.output.drafts.length ? h("ol", { class: "tag-drafts" }, x.output.drafts.map((dr) => h("li", {}, `${dr.lead || ""} ${dr.text}`.trim(), dr.evidence && h("div", { class: "muted small" }, `evidence: “${dr.evidence}” · ${dr.edit}`))))
+        : h("p", { class: "muted" }, "No draft."),
+      x.output.rejected?.length > 0 && h("details", {}, h("summary", { class: "small" }, `${x.output.rejected.length} rejected by the code checks`),
+        h("ul", { class: "small" }, x.output.rejected.map((rj) => h("li", {}, rj.text, h("span", { class: "muted" }, ` · ${rj.reason}`))))),
+    ] : x.checks.teacher_label ? [
+      h("div", { class: "tag-label" }, `The teacher's placement (${x.input.owner || ""}): is each keyword on the right achievement, and each gap right?`),
+      table(["Keyword", "Achievement", "Why"], Object.entries(x.output.slots || {}).map(([k, id]) => {
+        const a = (x.input.achievements || []).find((a) => a.id === id);
+        return [k, a ? a.text : h("span", { class: "muted" }, "(gap: none fits)"), h("span", { class: "muted small" }, x.output.why?.[k] || "")];
+      })),
+      h("details", {}, h("summary", { class: "small" }, "All achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
+    ] : [
+      h("div", { class: "tag-label" }, "Keywords → achievement (expected / given)"),
+      table(["Keyword", "Expected", "Given"], Object.entries(x.target || {}).map(([k, want]) => {
+        const got = x.output.slots?.[k.toLowerCase()];
+        return [k, want || "(gap)", h("span", { class: got === want ? "" : "wrong" }, got === undefined ? "–" : got || "(gap)")];
+      })),
+      h("details", {}, h("summary", { class: "small" }, "Achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
+    ],
+    x.judge && Object.keys(x.judge).length > 0 && h("div", { class: "small muted" }, `Judge: natural ${x.judge.natural ?? "–"} · minimal ${x.judge.minimal ?? "–"} · truthful ${x.judge.truthful ?? "–"}`),
+    h("div", { class: "tag-reasons" }, Object.entries(d.reasons).map(([id, label]) => h("button", { class: `reason ${reasons.has(id) ? "on" : ""}`, "aria-pressed": reasons.has(id), title: d.reason_help?.[id] || "",
+      onclick: (e) => { reasons.has(id) ? reasons.delete(id) : reasons.add(id); e.currentTarget.classList.toggle("on"); e.currentTarget.setAttribute("aria-pressed", reasons.has(id)); } }, label))),
+    note,
+    h("div", { class: "tag-actions" },
+      h("button", { class: "ok", onclick: () => save("ok") }, "✓ OK"), h("button", { class: "bad", onclick: () => save("bad") }, "✕ Bad"),
+      h("span", { class: "spacer" }),
+      h("button", { onclick: () => go(tagIndex - 1), disabled: tagIndex === 0 }, "← Previous"),
+      h("button", { onclick: () => go(tagIndex + 1), disabled: tagIndex >= items.length - 1 }, "Next →")));
   mount(root,
     h("div", { class: "crumbs" }, h("a", { href: runId ? `#/distill/r/${encodeURIComponent(runId)}` : "#/distill" }, runId ? "← Run" : "← Distillation"),
-      h("a", { href: showAll ? base : `${base}?all=1` }, showAll ? "Only untagged" : "Show tagged too")),
+      h("button", { class: "linkish", onclick: toggleGuide }, showGuide ? "Hide guidelines" : "Guidelines (g)")),
     h("h1", {}, "Tag outputs"),
-    h("div", { class: "muted small" }, "Most useful first: outputs the code checks found wrong, then the lowest judge scores. Keys: o = ok, b = bad, j / k = next / previous."),
-    !x ? h("div", { class: "card empty" }, "Nothing to tag.") : h("div", { class: "card tag-card" },
-      h("div", { class: "tag-meta" }, h("b", {}, `${tagIndex + 1} of ${d.total}`),
-        x.checks.teacher_label ? h("span", { class: "chip" }, "teacher label") : x.checks.correct === false ? h("span", { class: "chip critical" }, "✕ fails the checks") : x.checks.correct === true ? h("span", { class: "chip good" }, "✓ passes the checks") : null,
-        h("span", { class: "chip" }, x.task), x.role_family && h("span", { class: "chip" }, x.role_family), x.difficulty && h("span", { class: "chip" }, x.difficulty),
-        h("span", { class: "chip" }, x.source), h("span", { class: "muted small" }, `${ms(x.latency_ms)} · ${x.run_id}`)),
-      x.task === "draft" ? [
-        h("div", { class: "tag-label" }, "Original"), h("p", { class: "tag-original" }, `${x.input.lead || ""} ${x.input.text}`.trim()),
-        h("div", { class: "tag-label" }, "Keywords"), h("p", {}, (x.input.keywords || []).map((k) => h("span", { class: "chip kw" }, k))),
-        x.checks.teacher_label
-          ? h("div", { class: "tag-label" }, "The teacher's label: are these drafts right, or is no draft right?")
-          : h("div", { class: "tag-label" }, `Expected: ${x.target?.expect === "none" ? "no draft (nothing true to say)" : "a draft"}`),
-        h("div", { class: "tag-label" }, `Drafts (${x.output.drafts.length})`),
-        x.output.drafts.length ? h("ol", { class: "tag-drafts" }, x.output.drafts.map((dr) => h("li", {}, `${dr.lead || ""} ${dr.text}`.trim(), dr.evidence && h("div", { class: "muted small" }, `evidence: “${dr.evidence}” · ${dr.edit}`))))
-          : h("p", { class: "muted" }, "No draft."),
-        x.output.rejected?.length > 0 && h("details", {}, h("summary", { class: "small" }, `${x.output.rejected.length} rejected by the code checks`),
-          h("ul", { class: "small" }, x.output.rejected.map((rj) => h("li", {}, rj.text, h("span", { class: "muted" }, ` · ${rj.reason}`))))),
-      ] : x.checks.teacher_label ? [
-        h("div", { class: "tag-label" }, `The teacher's placement (${x.input.owner || ""}): is each keyword on the right achievement, and each gap right?`),
-        table(["Keyword", "Achievement", "Why"], Object.entries(x.output.slots || {}).map(([k, id]) => {
-          const a = (x.input.achievements || []).find((a) => a.id === id);
-          return [k, a ? a.text : h("span", { class: "muted" }, "(gap: none fits)"), h("span", { class: "muted small" }, x.output.why?.[k] || "")];
-        })),
-        h("details", {}, h("summary", { class: "small" }, "All achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
-      ] : [
-        h("div", { class: "tag-label" }, "Keywords → achievement (expected / given)"),
-        table(["Keyword", "Expected", "Given"], Object.entries(x.target || {}).map(([k, want]) => {
-          const got = x.output.slots?.[k.toLowerCase()];
-          return [k, want || "(gap)", h("span", { class: got === want ? "" : "wrong" }, got === undefined ? "–" : got || "(gap)")];
-        })),
-        h("details", {}, h("summary", { class: "small" }, "Achievements"), h("ul", { class: "small" }, (x.input.achievements || []).map((a) => h("li", {}, `[${a.id}] ${a.text}`)))),
-      ],
-      x.judge && Object.keys(x.judge).length > 0 && h("div", { class: "small muted" }, `Judge: natural ${x.judge.natural ?? "–"} · minimal ${x.judge.minimal ?? "–"} · truthful ${x.judge.truthful ?? "–"}`),
-      h("div", { class: "tag-reasons" }, Object.entries(d.reasons).map(([id, label]) => h("button", { class: `reason ${reasons.has(id) ? "on" : ""}`, "aria-pressed": reasons.has(id),
-        onclick: (e) => { reasons.has(id) ? reasons.delete(id) : reasons.add(id); e.currentTarget.classList.toggle("on"); e.currentTarget.setAttribute("aria-pressed", reasons.has(id)); } }, label))),
-      note,
-      h("div", { class: "tag-actions" },
-        h("button", { class: "ok", onclick: () => save("ok") }, "✓ OK"), h("button", { class: "bad", onclick: () => save("bad") }, "✕ Bad"),
-        h("span", { class: "spacer" }),
-        h("button", { onclick: () => { tagIndex = Math.max(0, tagIndex - 1); route(true); }, disabled: tagIndex === 0 }, "← Previous"),
-        h("button", { onclick: () => { tagIndex = Math.min(d.items.length - 1, tagIndex + 1); route(true); }, disabled: tagIndex >= d.items.length - 1 }, "Next →")),
-      x.annotation && h("div", { class: "small muted" }, `Tagged ${x.annotation.verdict}${x.annotation.reasons.length ? ` (${x.annotation.reasons.map((r) => d.reasons[r] || r).join(", ")})` : ""}`)));
+    h("div", { class: `tagger ${showGuide ? "with-guide" : ""}` }, pane, card, showGuide && tagGuide(d)));
+  if (window.matchMedia("(min-width: 901px)").matches) pane.querySelector("li.current")?.scrollIntoView({ block: "nearest" });
 }
 
 // ---------------------------------------------------------------------- email

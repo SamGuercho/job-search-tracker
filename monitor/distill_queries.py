@@ -101,11 +101,13 @@ def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool 
         args.append(run_id)
     if only_todo:
         where.append("a.id IS NULL")
+    has_by = "by" in {r[1] for r in conn.execute("PRAGMA table_info(annotations)")}   # older databases: no column
     rows = conn.execute(
         "SELECT p.id, p.run_id, p.example_id, p.output_json, p.checks_json, p.judge_json, p.latency_ms,"
         " e.task, e.role_family, e.difficulty, e.source, e.input_json, e.target_json,"
-        " a.verdict, a.reasons_json, a.note FROM predictions p JOIN examples e USING (example_id)"
-        f" LEFT JOIN annotations a ON a.prediction_id = p.id WHERE {' AND '.join(where)}", args).fetchall()
+        f" a.verdict, a.reasons_json, a.note, {'a.by' if has_by else 'NULL'} AS by"
+        " FROM predictions p JOIN examples e USING (example_id)"
+        f" LEFT JOIN annotations a ON a.prediction_id = p.id WHERE {' AND '.join(where)} ORDER BY p.id", args).fetchall()
     items = []
     for r in rows:
         checks, judge = json.loads(r["checks_json"]), json.loads(r["judge_json"])
@@ -115,7 +117,15 @@ def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool 
                       "output": json.loads(r["output_json"]), "checks": checks, "judge": judge,
                       "latency_ms": r["latency_ms"],
                       "annotation": None if r["verdict"] is None else
-                      {"verdict": r["verdict"], "reasons": json.loads(r["reasons_json"]), "note": r["note"]}})
-    items.sort(key=lambda x: (x["annotation"] is not None, x["checks"].get("correct") is not False,
-                              x["judge"].get("natural", 6)))
-    return {"items": items[:limit], "total": len(items), "reasons": store.REASONS}
+                      {"verdict": r["verdict"], "reasons": json.loads(r["reasons_json"]), "note": r["note"],
+                       "by": r["by"] or "owner"}})
+    # a sample of the teacher's labels keeps its own, stable order (the tagger lists it); model outputs: most useful first
+    if not (run_id and items and all(x["checks"].get("teacher_label") for x in items)):
+        items.sort(key=lambda x: (x["annotation"] is not None, x["checks"].get("correct") is not False,
+                                  x["judge"].get("natural", 6)))
+    ann = [x["annotation"] for x in items if x["annotation"]]
+    counts = {"total": len(items), "owner": sum(1 for a in ann if a["by"] == "owner"),
+              "auto": sum(1 for a in ann if a["by"] != "owner"),
+              "bad": sum(1 for a in ann if a["verdict"] == "bad"), "todo": len(items) - len(ann)}
+    return {"items": items[:limit], "total": len(items), "counts": counts, "reasons": store.REASONS,
+            "reason_help": store.REASON_HELP}

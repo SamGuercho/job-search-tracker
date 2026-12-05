@@ -634,8 +634,29 @@ def tag_sample(conn, n_draft: int = 80, n_place: int = 20, seed: int = 7) -> str
         task, target, checks = info[eid]
         output = {"drafts": target["drafts"], "rejected": checks.get("rejected", [])} if task == "draft" else target
         store.add_prediction(conn, run_id, eid, output, {"teacher_label": True})
-    store.end_run(conn, run_id, "done", f"{len(picked)} labels to tag")
+    n = pretag(conn, run_id)
+    store.end_run(conn, run_id, "done", f"{len(picked)} labels to tag, {n} easy ones pre-tagged")
     return run_id
+
+
+EASY_TRAPS = ("far", "other")
+
+
+def pretag(conn, run_id: str) -> int:
+    """Pre-tag the easy cases ok (by "auto", which the owner's own tag replaces): an easy trap (a keyword from far
+    away in the persona's family, or from another family) where the teacher drafted nothing. A draft for such a
+    keyword is NOT pre-tagged: it's the likeliest invention, the tagger flags it instead. Returns how many."""
+    rows = conn.execute(
+        "SELECT p.id, p.output_json, e.tags_json FROM predictions p JOIN examples e USING (example_id)"
+        " LEFT JOIN annotations a ON a.prediction_id = p.id WHERE p.run_id = ? AND e.task = 'draft' AND a.id IS NULL",
+        (run_id,)).fetchall()
+    n = 0
+    for pid, out, tags in rows:
+        band = json.loads(tags)[0]
+        if band in EASY_TRAPS and not json.loads(out).get("drafts"):
+            store.annotate(conn, pid, "ok", note=f"pre-tagged: easy trap ({band}), no draft", by="auto")
+            n += 1
+    return n
 
 
 # ----------------------------------------------------------------------------- report and gate

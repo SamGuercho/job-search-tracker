@@ -14,6 +14,7 @@
                                  Batches API (half price, hours); resumable, run it again to continue
   watch [RUN_ID] [--every SECONDS]   wait for a run (default: the running one) to end, then push a notification
   tag [--draft 80] [--place 20]  queue a sample of the teacher's labels in the monitor's tagger (free)
+  pretag RUN_ID                  pre-tag the easy cases of a tag run ok (easy traps with no draft)
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -89,6 +90,10 @@ def main(argv: list[str]) -> int:
         conn = store.connect()
         rid = gen.tag_sample(conn, int(_arg(argv, "--draft", "80")), int(_arg(argv, "--place", "20")))
         print(f"Queued in the tagger: run {rid} (monitor #/distill/review/{rid})")
+        return 0
+    if cmd == "pretag":
+        from . import gen, store
+        print(f"Pre-tagged {gen.pretag(store.connect(), argv[1])} easy cases of run {argv[1]}")
         return 0
     if cmd == "watch":
         from .notify import watch

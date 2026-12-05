@@ -391,6 +391,42 @@ class DistillTests(unittest.TestCase):
         self.assertTrue(all(json.loads(p[2])["teacher_label"] for p in preds))
         self.assertEqual(self.conn.execute("SELECT status FROM runs WHERE run_id = ?", (rid,)).fetchone()[0], "done")
 
+    def test_pretag_marks_only_easy_traps_without_a_draft(self):
+        from jobtracker.distill import gen
+        rows = [{"example_id": f"e{i}", "dataset_version": gen.DATASET, "task": "draft", "split": "train",
+                 "tags": [band, "x"], "input": {}, "target": {"drafts": drafts}, "checks": {}}
+                for i, (band, drafts) in enumerate([("far", []), ("other", []), ("far", [{"text": "d"}]),
+                                                    ("near", []), ("close", [{"text": "d"}])])]
+        store.add_examples(self.conn, rows)
+        rid = store.start_run(self.conn, "gen", "tag", {})
+        for r in rows:
+            store.add_prediction(self.conn, rid, r["example_id"], {"drafts": r["target"]["drafts"]}, {"teacher_label": True})
+        self.assertEqual(gen.pretag(self.conn, rid), 2)            # far and other with no draft; not the far WITH one
+        self.assertEqual(gen.pretag(self.conn, rid), 0)            # nothing twice
+        auto = self.conn.execute("SELECT p.example_id, a.by FROM annotations a JOIN predictions p ON p.id = a.prediction_id"
+                                 ).fetchall()
+        self.assertEqual(sorted(a[0] for a in auto), ["e0", "e1"])
+        self.assertTrue(all(a[1] == "auto" for a in auto))
+        pid = self.conn.execute("SELECT id FROM predictions WHERE example_id = 'e0'").fetchone()[0]
+        store.annotate(self.conn, pid, "bad", ["should_be_empty"])  # the owner's tag replaces the pre-tag
+        self.assertEqual(self.conn.execute("SELECT by, verdict FROM annotations WHERE prediction_id = ?", (pid,)).fetchone()[:],
+                         ("owner", "bad"))
+
+    def test_older_database_gets_the_by_column(self):
+        import sqlite3
+        path = TMP / "old.db"
+        path.unlink(missing_ok=True)
+        old = sqlite3.connect(path)
+        old.execute("CREATE TABLE annotations (id INTEGER PRIMARY KEY, prediction_id INTEGER NOT NULL, verdict TEXT NOT NULL,"
+                    " reasons_json TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', ts_ns INTEGER NOT NULL,"
+                    " UNIQUE(prediction_id))")
+        old.execute("INSERT INTO annotations (prediction_id, verdict, ts_ns) VALUES (1, 'ok', 0)")
+        old.commit()
+        old.close()
+        conn = store.connect(path)
+        self.assertEqual(conn.execute("SELECT by FROM annotations").fetchone()[0], "owner")
+        conn.close()
+
 
 class DistillMonitorTests(unittest.TestCase):
     def setUp(self):
