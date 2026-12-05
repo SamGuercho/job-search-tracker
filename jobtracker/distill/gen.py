@@ -613,7 +613,6 @@ def tag_sample(conn, task_type: str = "variant-review", n: int | None = None, se
       variant-review    drafting labels of the current cases, mixed by band (TAG_MIX); each draft carries where
                         its keywords are written (spans), so the tagger marks them as the app does
       placement-review  v2 placements"""
-    from jobtracker.services import wording
     if task_type not in TAG_DEFAULTS:
         raise ValueError(f"task_type: one of {', '.join(TAG_DEFAULTS)}")
     n = TAG_DEFAULTS[task_type] if n is None else n
@@ -641,19 +640,23 @@ def tag_sample(conn, task_type: str = "variant-review", n: int | None = None, se
                               "cases": CASES}, data_version=DATASET)
     info = {eid: (json.loads(i), json.loads(t), json.loads(c)) for eid, _, i, t, c in rows}
     for eid in picked:
-        inp, target, checks = info[eid]
-        if task == "draft":
-            drafts = []
-            for d in target["drafts"]:
-                found = wording.describe(f"{d.get('lead') or ''} {d['text']}".strip(), inp["keywords"])
-                drafts.append({**d, "covers": found["covers"], "spans": found["spans"]})
-            output = {"drafts": drafts, "rejected": checks.get("rejected", [])}
-        else:
-            output = target
-        store.add_prediction(conn, run_id, eid, output, {"teacher_label": True, "task_type": task_type})
+        store.add_prediction(conn, run_id, eid, _tag_output(task, *info[eid]),
+                             {"teacher_label": True, "task_type": task_type})
     done = pretag(conn, run_id)
     store.end_run(conn, run_id, "done", f"{len(picked)} to tag, {done} easy ones pre-tagged")
     return run_id
+
+
+def _tag_output(task: str, inp: dict, target: dict, checks: dict) -> dict:
+    """What the tagger shows of a label: a draft's keywords marked where written (spans), as in the app."""
+    if task != "draft":
+        return target
+    from jobtracker.services import wording
+    drafts = []
+    for d in target["drafts"]:
+        found = wording.describe(f"{d.get('lead') or ''} {d['text']}".strip(), inp["keywords"])
+        drafts.append({**d, "covers": found["covers"], "spans": found["spans"]})
+    return {"drafts": drafts, "rejected": checks.get("rejected", [])}
 
 
 EASY_TRAPS = ("far", "other")
@@ -674,6 +677,81 @@ def pretag(conn, run_id: str) -> int:
             store.annotate(conn, pid, "ok", note=f"pre-tagged: easy trap ({band}), no draft", by="auto")
             n += 1
     return n
+
+
+# ----------------------------------------------------------------------------- relabeling after a fix
+
+def repeat_victims(conn) -> list[str]:
+    """"No draft" labels of the current cases where a try was thrown away for repeating a word of the keyword
+    that isn't its head word ("data" in "clinical data analysis" next to "Flatiron data"): the repeat check
+    before faa4717 rejected those, the fact check judges them now."""
+    from jobtracker.services import master_cv
+
+    def head(k: str) -> str:
+        ws = [w for w in re.findall(r"[A-Za-z0-9][A-Za-z0-9+#]*", k) if w.lower() not in master_cv.FILLER_WORDS]
+        return ws[-1].lower() if ws else ""
+    current = {f"{DATASET}:draft:{c['id']}" for c in (_load(CASES) or [])}
+    out = []
+    for eid, inp, target, checks in conn.execute(
+            "SELECT example_id, input_json, target_json, checks_json FROM examples WHERE dataset_version = ?"
+            " AND task = 'draft' ORDER BY example_id", (DATASET,)):
+        if eid not in current or json.loads(target)["drafts"]:
+            continue
+        heads = {head(k) for k in json.loads(inp)["keywords"]}
+        for r in json.loads(checks).get("rejected", []):
+            if r["reason"].startswith("repeats "):
+                words = re.findall(r"'([^']+)'", r["reason"].split(":")[0])
+                if words and all(w.lower() not in heads for w in words):
+                    out.append(eid)
+                    break
+    return out
+
+
+def relabel(example_ids: list[str], cap_usd: float = 2.0, mode: str = "batch", progress=print, service=None,
+            poll_s: float = 60.0) -> dict:
+    """Label these drafting examples again with the current drafting code (after a fix of its checks). A tag
+    set showing one of them gets the new label; the tag on it is cleared if the label changed (it judged the
+    old one). The batch cache answers requests already made, so mostly the new calls are paid."""
+    conn = store.connect()
+    caps = load_caps()
+    caps.max_usd_claude = cap_usd
+    ids = set(example_ids)
+    cases = [c for c in (_load(CASES) or []) if f"{DATASET}:draft:{c['id']}" in ids]
+    ledger = Ledger.start(conn, "gen", f"{DATASET} relabel {len(cases)}", {"dataset": DATASET, "teacher": TEACHER,
+                          "mode": mode, "examples": sorted(ids)}, caps, DATASET)
+    status, note, changed, cleared = "done", "", 0, 0
+    try:
+        before = {eid: t for eid, t in conn.execute(
+            f"SELECT example_id, target_json FROM examples WHERE example_id IN ({','.join('?' * len(ids))})",
+            sorted(ids))}
+        conn.execute(f"DELETE FROM examples WHERE example_id IN ({','.join('?' * len(ids))})", sorted(ids))
+        conn.commit()
+        stage_labels(cases, ledger, None, mode, progress=progress, service=service, poll_s=poll_s)
+        for eid, inp, target, checks in conn.execute(
+                f"SELECT example_id, input_json, target_json, checks_json FROM examples WHERE example_id IN"
+                f" ({','.join('?' * len(ids))})", sorted(ids)).fetchall():
+            if json.loads(target) == json.loads(before.get(eid, "null") or "null"):
+                continue
+            changed += 1
+            output = json.dumps(_tag_output("draft", json.loads(inp), json.loads(target), json.loads(checks)))
+            for (pid,) in conn.execute("SELECT id FROM predictions WHERE example_id = ?", (eid,)).fetchall():
+                conn.execute("UPDATE predictions SET output_json = ? WHERE id = ?", (output, pid))
+                cleared += conn.execute("DELETE FROM annotations WHERE prediction_id = ?", (pid,)).rowcount
+        conn.commit()
+        note = f"{len(cases)} relabeled, {changed} changed, {cleared} tags cleared"
+        progress(note)
+    except BudgetExceeded as e:
+        status, note = "stopped", str(e)
+        progress(f"Budget stop: {e}")
+    except BaseException as e:
+        status, note = "error", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        spent = ledger.spent()
+        store.end_run(conn, ledger.run_id, status, note)
+        conn.close()
+    return {"run_id": ledger.run_id, "status": status, "relabeled": len(cases), "changed": changed,
+            "tags_cleared": cleared, "spent_usd": round(spent, 4)}
 
 
 # ----------------------------------------------------------------------------- report and gate

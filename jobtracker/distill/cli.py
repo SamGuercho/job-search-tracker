@@ -17,6 +17,7 @@
                                  variant-review (80) or placement-review (20); both by default.
                                  --retire RUN_ID takes a set off the tab (its tags are kept)
   pretag RUN_ID                  pre-tag the easy cases of a tag run ok (easy traps with no draft)
+  relabel --repeats [--dry-run]  label again the "no draft" labels a repeated word wrongly emptied (batch, cap $2)
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -98,6 +99,16 @@ def main(argv: list[str]) -> int:
         for t in [kind] if kind else list(gen.TAG_DEFAULTS):
             rid = gen.tag_sample(conn, t, int(n) if n else None)
             print(f"New {t} set: {rid} (monitor #/tag/{rid})")
+        return 0
+    if cmd == "relabel":
+        from . import gen, store
+        ids = gen.repeat_victims(store.connect()) if "--repeats" in argv else [a for a in argv[1:] if ":draft:" in a]
+        if not ids or "--dry-run" in argv:
+            print(f"{len(ids)} labels to relabel" + "".join(f"\n  {i}" for i in ids))
+            return 0
+        cap = _arg(argv, "--cap")
+        out = gen.relabel(ids, float(cap) if cap else 2.0, "sync" if "--sync" in argv else "batch")
+        print(json.dumps(out, indent=2))
         return 0
     if cmd == "pretag":
         from . import gen, store

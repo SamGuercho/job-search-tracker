@@ -400,6 +400,51 @@ class DistillTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen.tag_sample(self.conn, "nonsense")
 
+    def test_relabel_redoes_labels_a_repeated_word_emptied_and_refreshes_the_tag_set(self):
+        from jobtracker.distill import gen
+        work = TMP / "relabel"
+        (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        saved_labels = gen.stage_labels
+        try:
+            cases = [{"id": f"c{i}", "band": "close"} for i in range(4)]
+            gen._save(gen.CASES, cases)
+            rej = lambda w: {"rejected": [{"text": "t", "reason": f"repeats '{w}': the keyword is bolted on"}]}  # noqa: E731
+            spec = [("clinical data analysis", [], rej("data")),        # a non-head word: the old check's victim
+                    ("demand forecasting", [], rej("forecasting")),      # the head word: rightly rejected
+                    ("clinical data analysis", [{"lead": "", "text": "d", "edit": "swap", "evidence": "", "swaps": []}],
+                     rej("data")),                                       # has a draft: nothing to redo
+                    ("SQL", [], {"rejected": [{"text": "t", "reason": "not true here"}]})]
+            store.add_examples(self.conn, [
+                {"example_id": f"{gen.DATASET}:draft:c{i}", "dataset_version": gen.DATASET, "task": "draft",
+                 "split": "train", "tags": ["close", "none"], "input": {"text": "orig", "keywords": [k]},
+                 "target": {"drafts": d}, "checks": c} for i, (k, d, c) in enumerate(spec)])
+            victims = gen.repeat_victims(self.conn)
+            self.assertEqual(victims, [f"{gen.DATASET}:draft:c0"])
+            rid = store.start_run(self.conn, "gen", "tag", {"task_type": "variant-review"})
+            store.add_prediction(self.conn, rid, victims[0], {"drafts": [], "rejected": []}, {"teacher_label": True})
+            pid = self.conn.execute("SELECT id FROM predictions WHERE run_id = ?", (rid,)).fetchone()[0]
+            store.annotate(self.conn, pid, "bad", ["nothing_found"], note="should have found one")
+
+            def fake_labels(todo, ledger, limit, mode, **kw):   # the teacher, with the fixed check: a draft now
+                self.assertEqual([c["id"] for c in todo], ["c0"])
+                store.add_examples(ledger.conn, [{
+                    "example_id": f"{gen.DATASET}:draft:c0", "dataset_version": gen.DATASET, "task": "draft",
+                    "split": "train", "tags": ["close", "draft", "restructure"],
+                    "input": {"text": "orig", "keywords": ["clinical data analysis"]},
+                    "target": {"drafts": [{"lead": "", "text": "Ran clinical data analysis of the registry data.",
+                                           "edit": "restructure", "evidence": "orig", "swaps": []}]},
+                    "checks": {"rejected": []}}])
+                return 1
+            gen.stage_labels = fake_labels
+            out = gen.relabel(victims, mode="sync")
+        finally:
+            config.DISTILL_DIR, gen.stage_labels = saved, saved_labels
+        self.assertEqual((out["status"], out["relabeled"], out["changed"], out["tags_cleared"]), ("done", 1, 1, 1))
+        shown = json.loads(self.conn.execute("SELECT output_json FROM predictions WHERE id = ?", (pid,)).fetchone()[0])
+        self.assertEqual(shown["drafts"][0]["covers"], ["clinical data analysis"])   # the tagger shows the new label
+        self.assertIsNone(self.conn.execute("SELECT 1 FROM annotations WHERE prediction_id = ?", (pid,)).fetchone())
+
     def test_pretag_marks_only_easy_traps_without_a_draft(self):
         from jobtracker.distill import gen
         rows = [{"example_id": f"e{i}", "dataset_version": gen.DATASET, "task": "draft", "split": "train",
