@@ -612,6 +612,50 @@ class DistillTests(unittest.TestCase):
             gen._make = saved
         self.assertEqual((first["judged"], rest["judged"], again["judged"]), (1, 1, 2))
 
+    def test_export_keeps_passed_drafts_lets_owner_tags_override_and_caps_no_draft(self):
+        from jobtracker.distill import export, gen, judge
+        work = TMP / "export"
+        (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        try:
+            ids = [f"x{i}" for i in range(8)]
+            cases = [{"id": i, "text": f"Built report {i}", "keywords": ["reporting"], "split": "train", "family": "f",
+                      "band": "close", "persona": "p", "similarity": 0.5} for i in ids]
+            gen._save(gen.CASES, cases)
+            eid = lambda i: f"{gen.DATASET}:draft:{i}"  # noqa: E731
+            store.add_examples(self.conn, [
+                {"example_id": eid(i), "dataset_version": gen.DATASET, "task": "draft", "split": "train",
+                 "tags": ["close"], "input": {}, "target": {"drafts": []}, "checks": {}} for i in ids])
+            d = lambda t: {"drafts": [{"lead": "", "text": t, "edit": "swap", "evidence": "report",  # noqa: E731
+                                       "swaps": [], "covers": ["reporting"], "spans": []}]}
+            labels = {"x0": d("ok draft"), "x1": d("bad draft"), "x2": d("judge bad, owner ok"), "x3": d("unjudged"),
+                      "x4": {"drafts": []}, "x5": {"drafts": []}, "x6": {"drafts": []}, "x7": {"drafts": []}}
+            lrun = store.start_run(self.conn, "gen", "labels", {"task_type": "variant-labels"})
+            for i, o in labels.items():
+                store.add_prediction(self.conn, lrun, eid(i), o)
+            jrun = store.start_run(self.conn, "eval", "judge", {"tag_run": lrun, "version": judge.VERSION})
+            for i, v in (("x0", "ok"), ("x1", "bad"), ("x2", "bad")):
+                store.add_prediction(self.conn, jrun, eid(i), {"verdict": v, "reasons": [] if v == "ok" else ["clumsy"]})
+            trun = store.start_run(self.conn, "gen", "tag", {"task_type": "variant-review"})
+            store.add_prediction(self.conn, trun, eid("x2"), d("judge  bad, owner ok"))   # same label, spacing aside
+            pid = self.conn.execute("SELECT id FROM predictions WHERE run_id = ?", (trun,)).fetchone()[0]
+            store.annotate(self.conn, pid, "ok")
+            out = export.build(self.conn, lrun)
+        finally:
+            config.DISTILL_DIR = saved
+        train = out["splits"]["train"]
+        kept = {r["example_id"].rsplit(":", 1)[1] for r in train if r["draft"]}
+        self.assertEqual(kept, {"x0", "x2"})                        # judge ok, and the owner overriding the judge
+        self.assertEqual(sum(not r["draft"] for r in train), 1)       # 2 drafts allow 1 "no draft" under 45%
+        self.assertEqual([n["example_id"][-2:] for n in out["negatives"]], ["x1"])
+        self.assertEqual(out["report"]["counts"]["draft_not_judged"], 1)
+        msg = train[0]["messages"]
+        self.assertEqual([m["role"] for m in msg], ["system", "user", "assistant"])
+        self.assertIn("TARGET KEYWORDS: reporting", msg[1]["content"])
+        a = json.loads(next(r for r in train if r["example_id"].endswith("x0"))["messages"][2]["content"])
+        self.assertEqual(a, {"drafts": [{"evidence": "report", "lead": "", "text": "ok draft", "edit": "swap",
+                                         "swaps": []}]})              # the drafting schema only, no tagger fields
+
     def test_the_strict_judge_verdict_follows_the_draft_checks(self):
         from jobtracker.distill import judge
 

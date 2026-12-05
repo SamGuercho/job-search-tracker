@@ -30,6 +30,8 @@
   label-all SPEC [--cap N] [--resume RUN_ID]
                                  another teacher labels every drafting case into a run of its own (cap $5);
                                  --resume continues a stopped one
+  export LABEL_RUN               the student's training files from a label run: drafts the judge passed, "no draft"
+                                 labels (subsampled to 45%), owner tags override (see export.py)
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -139,6 +141,10 @@ def main(argv: list[str]) -> int:
         cap, workers = _arg(argv, "--cap"), _arg(argv, "--workers")
         print(json.dumps(gen.label_all(argv[1], float(cap) if cap else 5.0, int(workers) if workers else 8,
                                        resume=_arg(argv, "--resume")), indent=2))
+        return 0
+    if cmd == "export" and len(argv) > 1:
+        from . import export
+        print(json.dumps({k: v for k, v in export.run(argv[1]).items() if k != "system_prompt"}, indent=2))
         return 0
     if cmd == "judge" and len(argv) > 1:
         from . import judge, store
