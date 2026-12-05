@@ -115,8 +115,9 @@ class AnthropicBatches:
     def results(self, batch_id: str) -> Iterable[tuple[str, str | None, dict, str]]:
         """(custom_id, text or None, usage, model or error)."""
         for r in self.client.messages.batches.results(batch_id):
-            if r.result.type != "succeeded":
-                yield r.custom_id, None, {}, r.result.type
+            if r.result.type != "succeeded":   # keep the API's message (a suspended model, an invalid request)
+                err = getattr(getattr(getattr(r.result, "error", None), "error", None), "message", "")
+                yield r.custom_id, None, {}, f"{r.result.type}: {err}" if err else r.result.type
                 continue
             msg = r.result.message
             u = msg.usage
