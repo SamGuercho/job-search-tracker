@@ -662,6 +662,79 @@ class DistillTests(unittest.TestCase):
         self.assertEqual(a, {"drafts": [{"evidence": "report", "lead": "", "text": "ok draft", "edit": "swap",
                                          "swaps": []}]})              # the drafting schema only, no tagger fields
 
+    def test_lora_job_trains_only_on_the_answer_and_skips_long_examples(self):
+        from jobtracker.distill import lora_job
+
+        class Tok:
+            def apply_chat_template(self, msgs, tokenize, add_generation_prompt, enable_thinking):
+                self.seen = (tokenize, add_generation_prompt, enable_thinking)
+                return " ".join(m["content"] for m in msgs) + " <gen>"
+
+            def __call__(self, text, add_special_tokens):
+                return {"input_ids": [len(w) for w in text.split()]}
+        tok = Tok()
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "a b"},
+                {"role": "assistant", "content": '{"drafts": []}'}]
+        e = lora_job.encode(tok, msgs, 100)
+        self.assertEqual(tok.seen, (False, True, False))                 # as llama-server: thinking off
+        self.assertEqual(len(e["input_ids"]), len(e["labels"]))
+        prompt_len = 4                                                   # "sys a b <gen>"
+        self.assertEqual(e["labels"][:prompt_len], [-100] * prompt_len)  # the prompt is not trained on
+        self.assertEqual(e["labels"][prompt_len:], e["input_ids"][prompt_len:])
+        self.assertIsNone(lora_job.encode(tok, msgs, 5))
+
+    def test_train_sends_the_export_to_the_gpu_records_the_cost_and_saves_the_adapter(self):
+        from jobtracker.distill import gen, train
+        work = TMP / "train"
+        folder = work / "data" / gen.DATASET / "export"
+        folder.mkdir(parents=True, exist_ok=True)
+        (work / "budget.toml").write_text("[caps]\nmax_usd_gpu = 0.0\n[gpu_usd_per_hour]\nL4 = 0.74\n",
+                                          encoding="utf-8")
+        row = {"example_id": "e1", "messages": [{"role": "user", "content": "u"}, {"role": "assistant",
+                                                                                   "content": '{"drafts": []}'}]}
+        for name in ("train", "val"):
+            (folder / f"{name}.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+        (folder / "report.json").write_text(json.dumps({"label_run": "L", "counts": {}}), encoding="utf-8")
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        sent = {}
+
+        def fake_remote(tr, va, cfg):
+            sent.update(train=tr, val=va, cfg=cfg)
+            return {"files": {"adapter.gguf": b"gguf", "adapter_config.json": b"{}"},
+                    "metrics": {"history": [{"epoch": 0, "val_loss": 2.0}, {"epoch": 1, "train_loss": 1.5,
+                                                                             "val_loss": 1.2}],
+                                "best_epoch": 1, "val_json_ok": 1.0, "val_same_draft_or_none": 0.9},
+                    "val_answers": [{"example_id": "e1", "json_ok": True}]}
+        try:
+            out = train.run("L4", {"epochs": 1}, cap_usd=5.0, progress=lambda m: None, remote=fake_remote)
+        finally:
+            config.DISTILL_DIR = saved
+        self.assertEqual(out["status"], "done")
+        self.assertEqual((len(sent["train"]), sent["cfg"]["epochs"], sent["cfg"]["base"]), (1, 1, "Qwen/Qwen3-1.7B"))
+        dest = work / "adapters" / out["run_id"]
+        self.assertEqual((dest / "adapter.gguf").read_bytes(), b"gguf")
+        self.assertTrue((dest / "val_answers.jsonl").exists())
+        gpu = self.conn.execute("SELECT source, model FROM costs WHERE run_id = ?", (out["run_id"],)).fetchall()
+        self.assertEqual([tuple(r) for r in gpu], [("gpu", "L4")])
+
+    def test_train_refuses_to_start_without_a_gpu_budget(self):
+        from jobtracker.distill import gen, train
+        work = TMP / "train0"
+        folder = work / "data" / gen.DATASET / "export"
+        folder.mkdir(parents=True, exist_ok=True)
+        (work / "budget.toml").write_text("[caps]\nmax_usd_gpu = 0.0\n[gpu_usd_per_hour]\nL4 = 0.74\n",
+                                          encoding="utf-8")
+        for name in ("train", "val"):
+            (folder / f"{name}.jsonl").write_text("", encoding="utf-8")
+        (folder / "report.json").write_text("{}", encoding="utf-8")
+        saved, config.DISTILL_DIR = config.DISTILL_DIR, work
+        called = []
+        try:
+            out = train.run("L4", cap_usd=0.0, progress=lambda m: None, remote=lambda *a: called.append(a))
+        finally:
+            config.DISTILL_DIR = saved
+        self.assertEqual((out["status"], called), ("stopped", []))
+
     def test_the_strict_judge_verdict_follows_the_draft_checks(self):
         from jobtracker.distill import judge
 

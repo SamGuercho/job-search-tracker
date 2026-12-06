@@ -33,6 +33,9 @@
   export LABEL_RUN               the student's training files from a label run: drafts the judge passed, "no draft"
                                  labels (subsampled to 45%), owner tags override (see export.py);
                                  --tag-set [--n 50]: a tag set of random training examples instead
+  train [--gpu L4] [--epochs N] [--lr X] [--rank N] [--cap USD]
+                                 Phase 4: a LoRA adapter trained on Modal from the export (needs MODAL_TOKEN_ID/
+                                 MODAL_TOKEN_SECRET and max_usd_gpu); output in distill/adapters/<run id>
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -142,6 +145,13 @@ def main(argv: list[str]) -> int:
         cap, workers = _arg(argv, "--cap"), _arg(argv, "--workers")
         print(json.dumps(gen.label_all(argv[1], float(cap) if cap else 5.0, int(workers) if workers else 8,
                                        resume=_arg(argv, "--resume")), indent=2))
+        return 0
+    if cmd == "train":
+        from . import train
+        cfg = {k: t(_arg(argv, f"--{k}")) for k, t in (("epochs", int), ("lr", float), ("rank", int))
+               if _arg(argv, f"--{k}")}
+        cap = _arg(argv, "--cap")
+        print(json.dumps(train.run(_arg(argv, "--gpu", train.GPU), cfg, float(cap) if cap else None), indent=2))
         return 0
     if cmd == "export" and len(argv) > 1:
         from . import export
