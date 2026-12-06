@@ -334,11 +334,11 @@ next steps are filled in by hand once the results have been read. Details live i
   | Draft when one was possible | 82% | **98%** |
   | Empty on traps | **100%** | 32% |
   | Real cases (24): right choice | **92%** | 71% |
-  | Truthful (astra) | **0.84** | 0.62* |
-  | Natural, 1–5 (astra) | 3.62 | 3.83* |
+  | Truthful (astra) | **0.84** | 0.67 |
+  | Natural, 1–5 (astra) | 3.62 | **3.80** |
   | Time per bullet, median | 19.5 s | **2.6 s** |
 
-  \* 36 of 57 gpt-5.4-mini drafts graded; the rest were stopped by the ChatGPT quota and resume after it resets.
+  All drafts graded: the student's 37 and gpt-5.4-mini's 57 (the last 21 after a ChatGPT quota reset).
   - The student is the more careful one: no draft on any trap, more truthful drafts, slightly less natural ones; it
     misses about 1 in 6 possible drafts.
   - Placement is not trained; the student's placement scores (slots 78%, gaps 0%) don't count.
@@ -374,6 +374,8 @@ next steps are filled in by hand once the results have been read. Details live i
   | Draft when one was possible | 20% | 82% | **98%** |
   | Empty on traps | 79%* | **100%** | 32% |
   | Real cases (24): right choice | 37.5% | **92%** | 71% |
+  | Truthful (astra) | 0.15 | **0.84** | 0.62 |
+  | Natural, 1–5 (astra) | 3.23 | 3.62 | **3.83** |
   | Time per bullet, median | 5.4 s | 19.5 s | **2.6 s** |
 
   \* Not a choice: the model always rewrites. Its trap drafts are empty because the code checks threw them out.
@@ -383,8 +385,43 @@ next steps are filled in by hand once the results have been read. Details live i
     expertise in penetration testing.").
   - Faster per bullet only because its answer is one short sentence with no JSON. It also runs at Q8_0, which is
     better quality than our student's Q4_K_M, so the comparison favours it.
-  - Not graded yet: astra hit the ChatGPT usage limit. `distill grade 20261206-144950-bench-resume-optimizer-q8-0`
-    (with `JOBTRACKER_DISTILL_DIR=/data/distill`) resumes it. The Codex error now shows the `ERROR` line (the usage
-    limit) instead of a code-mode warning that hid it.
+  - Graded by astra after the ChatGPT quota reset (`20261206-162009-eval-grade…`): only 2 of its 13 kept drafts
+    are truthful (0.15). Both traps it filled scored natural 1. The Codex error now shows the `ERROR` line (the
+    usage limit) instead of a code-mode warning that hid it.
 - **Decision:** no public model replaces the student. What our data adds is exactly what this model lacks: putting
   the job's own word in, refusing when it isn't true, and never adding facts. Keep training our own.
+
+## 2026-12-06 · Placement by shortlist + drafter: how often does the shortlist hold the right achievement?
+- **Idea (owner):** instead of training placement, draft on the achievements and keep what the drafter writes (it is
+  empty on 100% of traps). To keep the calls down, shortlist first: the achievements closest to the keyword by
+  embedding similarity, then draft only on those. The question is recall: is the labeled achievement on the list?
+- **Data:** the 540 synth-v1 placement examples (Sonnet labels, used only as a measuring stick, never trained on):
+  1,855 keyword → achievement slots, 1,385 gaps (not scored: the drafter handles them). 8 achievements per case,
+  fewer than a real CV, so each case was also padded with 16 achievements from personas of other role families
+  (24 in all). Embeddings: text-embedding-3-small, 256 dims, cosine. Cost: under a cent.
+
+  | Shortlist size | 8 achievements | 24 achievements | random (24) |
+  |---|---|---|---|
+  | top 1 | 61% | 51% | 4% |
+  | top 3 | 83% | 73% | 13% |
+  | top 5 | 93% | **81%** | 21% |
+  | top 8 | | **88%** | 33% |
+  | top 10 | | 91% | 42% |
+
+  - Embedding the keyword with its lexicon kind and aliases ("Python (language): Py, Python 3…") is slightly worse
+    (79% at top 5): not worth it.
+  - Misses are abstract keywords whose achievement says the concrete thing: "performance optimization" for adding
+    Redis caching, "people management" for mentoring two juniors, "event-driven architecture" for moving work to a
+    Sidekiq queue. Some labels are arguable ("Customer Success Management" for an onboarding playbook).
+  - The padding comes from other role families, so it confuses less than a real CV's own achievements would: on
+    real CVs, recall is probably lower.
+- **Reading:** a top-5 to top-8 shortlist plus the drafter places without any training, losing about 12–19% of the
+  slots, the abstract ones. Cost on the server's CPU: 5–8 drafter calls per keyword, mostly "no draft" (~2.5 s
+  each with the prompt cache), so a few minutes per job in the background.
+- **Next, if pursued:** add the student's own zero-shot pick (one PLACE call over the whole CV; 78% of slots on the
+  bench) to the shortlist and measure the union's recall. The abstract misses are where a model's judgement should
+  beat similarity. If the union is still short, that is the case for training placement on its own data.
+- **The student's own pick, timed (same day):** the adapter with the production PLACE prompt on 24-achievement
+  cases took 78 s, 146 s (ran out of tokens mid-answer: broken JSON) and over 300 s (timed out) on 3 cases. Never
+  trained on placement, it writes long "why" lines for every keyword. Too slow to measure on the server's CPU, let
+  alone serve. **Paused** (owner): measure the union on the GTX 1060 once it serves the model.

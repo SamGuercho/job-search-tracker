@@ -35,14 +35,12 @@ it. Modal GPU time is billed separately.
    ($0, stricter than the owner: 94% of bad caught, 38% of good flagged; real cases may go to it), or Opus once
    Anthropic restores access (2–4 weeks). Real cases never go to DeepSeek.
    - **Done** (2026-12-06, JOURNAL), judged by astra. The adapter is ahead on the choice (87.5% vs 78.1%), on traps
-     (100% vs 32%) and on truth (0.84 vs 0.62), slightly behind on naturalness (3.62 vs 3.83). It is 7× slower
-     (19.5 s vs 2.6 s per bullet). gpt-5.4-mini's grades are partial (36/57): `distill grade
-     20261206-104242-teacher-gpt-5-4-mini` resumes after the ChatGPT quota resets.
+     (100% vs 32%) and on truth (0.84 vs 0.67), slightly behind on naturalness (3.62 vs 3.80). It is 7× slower
+     (19.5 s vs 2.6 s per bullet). All drafts of both models graded.
    - **Public baseline done** (2026-12-06, JOURNAL): `vsr9awc/resume-optimizer` (Qwen2.5-1.5B, Q8_0, `bench --plain`),
      the closest public model to the task. Right choice 37.5% (adapter 87.5%), a draft when one was possible 20%,
      real cases 37.5%; it ignores the keyword and invents numbers. No public model replaces the student. Its 13
-     kept drafts aren't graded yet: `JOBTRACKER_DISTILL_DIR=/data/distill distill grade
-     20261206-144950-bench-resume-optimizer-q8-0` after the ChatGPT quota resets. Its GGUF and weights (~4.7 GB) are in
+     kept drafts are truthful 0.15 (adapter 0.84, gpt-5.4-mini 0.62) by astra. Its GGUF and weights (~4.7 GB) are in
      C:\JobSearch\models\ and can be deleted.
    - **Serving on the GTX 1060** (the owner's unused gaming PC, on the VPN), the fix for latency:
      - Why: generating each token reads the whole model (~1.1 GB at Q4_K_M) from memory. The 1060 has ~192 GB/s;
@@ -58,7 +56,11 @@ it. Modal GPU time is billed separately.
      - Not Modal: a serverless GPU has 10–60 s cold starts, and keeping an L4 warm costs ~$540/month.
      - Already tried on the CPU: more threads (no gain; 2 cores) and the prompt cache (on; "no draft" ~2.5 s).
        Left on the CPU: shorter answers, e.g. dropping `swaps` (needs a retrain), maybe 30–50%.
-4. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
+4. **Placement without training** (2026-12-06, JOURNAL): an embedding shortlist holds the labeled achievement 81% of
+   the time at top 5 and 88% at top 8 (24-achievement CVs); the drafter then keeps only what is true. The student's own
+   PLACE pick takes 78–300 s on the CPU (2 of 3 failed): **paused until the GTX 1060 serves the model**, then measure
+   the shortlist plus that pick together, before deciding to train placement.
+5. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
    Bench small Qwen4 sizes too when they are released (only the 35B-A3B is out, too big for the server).
 
 **To do: maintenance windows on the server** (asked 2026-12-04). Heavy CPU work on the home server (benchmarks,
