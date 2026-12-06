@@ -31,7 +31,8 @@
                                  another teacher labels every drafting case into a run of its own (cap $5);
                                  --resume continues a stopped one
   export LABEL_RUN               the student's training files from a label run: drafts the judge passed, "no draft"
-                                 labels (subsampled to 45%), owner tags override (see export.py)
+                                 labels (subsampled to 45%), owner tags override (see export.py);
+                                 --tag-set [--n 50]: a tag set of random training examples instead
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -144,6 +145,10 @@ def main(argv: list[str]) -> int:
         return 0
     if cmd == "export" and len(argv) > 1:
         from . import export
+        if "--tag-set" in argv:
+            rid = export.tag_set(argv[1], int(_arg(argv, "--n", "50")))
+            print(f"New tag set: {rid} (monitor #/tag/{rid})")
+            return 0
         print(json.dumps({k: v for k, v in export.run(argv[1]).items() if k != "system_prompt"}, indent=2))
         return 0
     if cmd == "judge" and len(argv) > 1:

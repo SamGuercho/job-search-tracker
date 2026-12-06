@@ -156,3 +156,25 @@ def run(label_run: str) -> dict:
     report = {**out["report"], "folder": str(folder), "system_prompt": SYSTEM}
     (folder / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     return report
+
+
+def tag_set(label_run: str, n: int = 50, seed: int = 11) -> str:
+    """A tag set of n random training examples, as the export keeps them (the label as the teacher wrote it; the
+    judge's verdict is not shown): the owner's tags measure the share of bad labels in the training data. Easy
+    traps with no draft are pre-tagged as usual. Returns the set's run id."""
+    from .gen import pretag
+    conn = store.connect()
+    try:
+        train = build(conn, label_run)["splits"].get("train", [])
+        picked = random.Random(seed).sample(sorted(r["example_id"] for r in train), min(n, len(train)))
+        labels = {eid: json.loads(o) for eid, o in conn.execute(
+            "SELECT example_id, output_json FROM predictions WHERE run_id = ?", (label_run,))}
+        run_id = store.start_run(conn, "gen", f"Training data check · {len(picked)}",
+                                 {"task_type": "variant-review", "n": n, "from_export_of": label_run}, data_version=DATASET)
+        for eid in picked:
+            store.add_prediction(conn, run_id, eid, labels[eid], {"teacher_label": True, "task_type": "variant-review"})
+        done = pretag(conn, run_id)
+        store.end_run(conn, run_id, "done", f"{len(picked)} to tag, {done} easy ones pre-tagged")
+        return run_id
+    finally:
+        conn.close()

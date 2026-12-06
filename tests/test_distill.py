@@ -641,8 +641,12 @@ class DistillTests(unittest.TestCase):
             pid = self.conn.execute("SELECT id FROM predictions WHERE run_id = ?", (trun,)).fetchone()[0]
             store.annotate(self.conn, pid, "ok")
             out = export.build(self.conn, lrun)
+            check = export.tag_set(lrun, n=2)
         finally:
             config.DISTILL_DIR = saved
+        picked = self.conn.execute("SELECT example_id, checks_json FROM predictions WHERE run_id = ?", (check,)).fetchall()
+        self.assertEqual(len(picked), 2)                             # a tag set of training examples
+        self.assertTrue(all(json.loads(c)["teacher_label"] for _, c in picked))
         train = out["splits"]["train"]
         kept = {r["example_id"].rsplit(":", 1)[1] for r in train if r["draft"]}
         self.assertEqual(kept, {"x0", "x2"})                        # judge ok, and the owner overriding the judge
