@@ -36,6 +36,8 @@
   train [--gpu L4] [--epochs N] [--lr X] [--rank N] [--cap USD]
                                  Phase 4: a LoRA adapter trained on Modal from the export (needs MODAL_TOKEN_ID/
                                  MODAL_TOKEN_SECRET and max_usd_gpu); output in distill/adapters/<run id>
+  efficiency [--json]            where the money went: in the training data, exploration, or wasted (unusable,
+                                 redone, lost); labels made vs kept
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
 """
 from __future__ import annotations
@@ -145,6 +147,11 @@ def main(argv: list[str]) -> int:
         cap, workers = _arg(argv, "--cap"), _arg(argv, "--workers")
         print(json.dumps(gen.label_all(argv[1], float(cap) if cap else 5.0, int(workers) if workers else 8,
                                        resume=_arg(argv, "--resume")), indent=2))
+        return 0
+    if cmd == "efficiency":
+        from . import efficiency
+        r = efficiency.run()
+        print(json.dumps(r, indent=2) if "--json" in argv else efficiency.markdown(r))
         return 0
     if cmd == "train":
         from . import train

@@ -3,6 +3,7 @@ Distill pages (jobtracker/distill, monitor/distill_queries.py)."""
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -734,6 +735,24 @@ class DistillTests(unittest.TestCase):
         finally:
             config.DISTILL_DIR = saved
         self.assertEqual((out["status"], called), ("stopped", []))
+
+    def test_efficiency_sorts_spend_and_halves_deepseek_off_peak(self):
+        from jobtracker.distill import efficiency
+        sat = int(datetime(2026, 12, 5, 12, tzinfo=UTC).timestamp() * 1e9)      # a Saturday: off-peak
+        tue = int(datetime(2026, 12, 8, 8, tzinfo=UTC).timestamp() * 1e9)       # a Tuesday 08:00 UTC: peak
+        self.assertEqual(efficiency.real_usd("deepseek/deepseek-flash", 2.0, sat), 1.0)
+        self.assertEqual(efficiency.real_usd("deepseek/deepseek-flash", 2.0, tue), 2.0)
+        self.assertEqual(efficiency.real_usd("anthropic/claude-opus-5-5", 2.0, sat), 2.0)
+        self.assertEqual(efficiency.classify("20261205-185706-gen-labels---deepseek-flash---1494",
+                                             "deepseek/deepseek-flash")[0], "used")
+        self.assertEqual(efficiency.classify("20261204-194046-gen-synth-v1-full", "claude-sonnet-5-5")[0], "redone")
+        self.assertEqual(efficiency.classify("20261204-135808-teacher-claude-opus-5-5-medium",
+                                             "anthropic/claude-opus-5-5")[0], "unusable")
+        self.assertEqual(efficiency.classify("20261205-173058-gen-variant-review---deepseek-v4-pro-trial--",
+                                             "deepseek/deepseek-v4-pro")[0], "lost")
+        self.assertEqual(efficiency.classify("x-new-run", "m")[0], "unclassified")
+        md = efficiency.markdown(efficiency.report(self.conn))
+        self.assertIn("Total real spend", md)
 
     def test_the_strict_judge_verdict_follows_the_draft_checks(self):
         from jobtracker.distill import judge
