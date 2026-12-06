@@ -288,3 +288,23 @@ next steps are filled in by hand once the results have been read. Details live i
   Astra is the stricter reader: it misses almost no bad label but fails four in ten good ones, mostly drafts from
   the DeepSeek teachers. As the training filter that would cost too much good data; as the benchmark judge it
   is usable for a comparison (both models get the same strict reader), not for absolute scores.
+
+## 2026-12-06 · Owner check of the training data; "no draft" filter
+- **Owner tagged 50 random training examples** (`20261206-085644-gen-training-data-check---50`): 10 bad (20%).
+  Drafts: 5 of 29 bad (17%) although the judge passed them: 2 bigger claims ("drove product adoption" from a used
+  feature, "toil reduction" from a fairer rotation), 2 clumsy, 1 should be empty. "No draft": 5 of 21 bad, each
+  a lost good draft (the owner wrote it in the note).
+- **Pattern, on all owner tags (157 + 50):** a "no draft" label where the teacher wrote nothing was never wrong
+  (0 of 31); one where it wrote tries and its checks rejected them all was wrong 14 of 26 times (grounding
+  and clumsiness checks mostly). Training on those would teach the student to give up too often.
+- **Export rule (64b1f56):** such labels are dropped unless the owner tagged them; 163 dropped. Rebuilt:
+
+  | Split | Examples | With a draft | "No draft" share |
+  |---|---|---|---|
+  | train | 764 | 504 | 34% |
+  | val | 87 | 51 | 41% |
+  | test | 54 | 32 | 41% |
+  | test-unseen | 78 | 44 | 44% |
+
+- **Left as is:** about 1 bad draft in 6 among those the judge passes; the benchmark will say if that is good
+  enough. 338 negatives kept for DPO.

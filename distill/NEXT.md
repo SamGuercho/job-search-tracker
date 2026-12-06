@@ -15,8 +15,9 @@ it. Modal GPU time is billed separately.
      (access back in an estimated 2–4 weeks). No distill requests to Claude meanwhile; prompts carry the task only.
    - **Training files are built** (2026-12-05, JOURNAL): DeepSeek Flash labeled all 1,494 cases, the DeepSeek
      judge (strict-1b) passed 639 of its 972 drafts, `distill export` wrote
-     `/data/distill/data/synth-v1/export`: train 899 (509 with a draft), val 92, test 58, test-unseen 80, plus 333
-     negatives for DPO. To rebuild after new owner tags: `distill export 20261205-185706-gen-labels---deepseek-flash---1494`.
+     `/data/distill/data/synth-v1/export`: train 764 (504 with a draft), val 87, test 54, test-unseen 78, plus 338
+     negatives for DPO ("no draft" labels whose tries were all rejected are dropped; owner check of 50: 20% bad
+     before that rule, JOURNAL 2026-12-06). To rebuild after new owner tags: `distill export 20261205-185706-gen-labels---deepseek-flash---1494`.
      DeepSeek balance after the runs: about $4 (owner's top-ups are their action).
    - The owner's tags: 157 on the variant-review sets (Sonnet, Flash, Pro), the reference to measure any judge
      (`judge TAG_RUN --owner-tagged --spec …`, then compare). The 20 placement-review labels are not tagged;
