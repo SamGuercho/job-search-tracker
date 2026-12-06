@@ -2,7 +2,7 @@
 
   status                         runs so far, their status and spend; the budget caps
   estimate [--plan pilot|standard]   what a data-generation + training run should cost, step by step (sends nothing)
-  bench --url URL --model NAME [--seed-only] [--speed-only] [--judge]
+  bench --url URL --model NAME [--seed-only] [--speed-only] [--judge] [--short-prompt]
                                  Phase 1: speed and zero-shot quality of a student served by llama-server at URL
   teacher [--models SPEC,SPEC] [--seed-only] [--no-judge] [--smoke]
                                  Phase 2: the teacher bake-off (paid: needs max_usd_claude in distill/budget.toml);
@@ -36,6 +36,8 @@
   train [--gpu L4] [--epochs N] [--lr X] [--rank N] [--cap USD]
                                  Phase 4: a LoRA adapter trained on Modal from the export (needs MODAL_TOKEN_ID/
                                  MODAL_TOKEN_SECRET and max_usd_gpu); output in distill/adapters/<run id>
+  grade RUN_ID [--spec SPEC]     grade the drafts of a bench/teacher run with a judge (default astra via Codex);
+                                 resumable after a quota stop
   efficiency [--json]            where the money went: in the training data, exploration, or wasted (unusable,
                                  redone, lost); labels made vs kept
   import PATH                    merge the runs of another distill.db (e.g. made from a laptop) into this one
@@ -84,7 +86,8 @@ def main(argv: list[str]) -> int:
             print("bench needs --model <name> (the GGUF the server runs, e.g. Qwen3-1.7B-Q4_K_M)")
             return 2
         sources = ("seed",) if "--seed-only" in argv else ("real", "seed")
-        out = run(url, model, sources, judge="--judge" in argv, speed_only="--speed-only" in argv)
+        out = run(url, model, sources, judge="--judge" in argv, speed_only="--speed-only" in argv,
+                  short_prompt="--short-prompt" in argv)
         print(json.dumps(out, indent=2, default=str))
         return 0
     if cmd == "teacher":
@@ -147,6 +150,10 @@ def main(argv: list[str]) -> int:
         cap, workers = _arg(argv, "--cap"), _arg(argv, "--workers")
         print(json.dumps(gen.label_all(argv[1], float(cap) if cap else 5.0, int(workers) if workers else 8,
                                        resume=_arg(argv, "--resume")), indent=2))
+        return 0
+    if cmd == "grade" and len(argv) > 1:
+        from .bench import grade
+        print(json.dumps(grade(argv[1], _arg(argv, "--spec", "codex:gpt-6.2-astra:high")), indent=2))
         return 0
     if cmd == "efficiency":
         from . import efficiency

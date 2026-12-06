@@ -228,12 +228,14 @@ def draft_variants(bullet_id: str, keywords: list[str], count: int = 3, facts: s
     return draft_for(bullet, keywords, count, facts)
 
 
-def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", instructions: str = "") -> dict:
+def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", instructions: str = "",
+              raw_instructions: str = "") -> dict:
     """Drafts for an achievement (saved or not). `instructions` replaces INSTRUCTIONS (the drafting eval compares
-    versions of the prompt with it)."""
+    versions of the prompt with it); `raw_instructions` is used as it is, without the guide (a fine-tuned model's
+    short prompt)."""
     bullet_id = bullet.id
     keywords = [k.strip() for k in keywords if k.strip()]
-    instructions = (instructions or INSTRUCTIONS).format(count=count) + guides.read("bullets")
+    instructions = raw_instructions or (instructions or INSTRUCTIONS).format(count=count) + guides.read("bullets")
     prompt = _prompt(bullet, keywords, facts)
     allowed = numbers(f"{bullet.lead} {bullet.text} {facts} {bullet.parts.as_text() if bullet.parts else ''}")
     seen = {f"{w.lead} {w.text}".strip().lower() for w in bullet.wordings()}

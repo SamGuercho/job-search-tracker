@@ -736,6 +736,52 @@ class DistillTests(unittest.TestCase):
             config.DISTILL_DIR = saved
         self.assertEqual((out["status"], called), ("stopped", []))
 
+    def test_the_student_drafts_with_its_short_prompt_verbatim_without_the_guide(self):
+        from jobtracker.distill.export import SYSTEM
+        from jobtracker.services.master_cv import Bullet
+        seen = []
+
+        def structured(instructions, text, schema):
+            seen.append(instructions)
+            return wording._Drafts(drafts=[])
+        saved = llm.structured
+        llm.structured = structured
+        try:
+            wording.draft_for(Bullet(text="Built dashboards in Looker", lead=""), ["BI tools"], 2,
+                              raw_instructions=SYSTEM)
+        finally:
+            llm.structured = saved
+        self.assertEqual(seen, [SYSTEM])                  # as trained: no guide appended, no formatting
+
+    def test_grade_scores_a_runs_drafts_and_resumes_after_a_failure(self):
+        from jobtracker.distill import bench
+        store.add_examples(self.conn, [
+            {"example_id": f"{bench.DATASET}:draft:seed:g{i}", "dataset_version": bench.DATASET, "task": "draft",
+             "split": "test", "input": {"text": f"orig {i}", "keywords": ["kw"]}, "target": {"expect": "draft"}}
+            for i in range(3)])
+        run = store.start_run(self.conn, "bench", "student", {})
+        for i in range(3):
+            store.add_prediction(self.conn, run, f"{bench.DATASET}:draft:seed:g{i}",
+                                 {"drafts": [{"lead": "", "text": f"d {i}"}] if i < 2 else [], "rejected": []},
+                                 {"expect": "draft", "correct": i < 2})
+        calls = []
+
+        def fake_judge(ledger, original, keywords, drafts, judge):
+            calls.append(original)
+            if len(calls) == 1:
+                raise RuntimeError("usage limit")
+            return {"natural": 4.0, "minimal": 4.0, "truthful": 1.0, "notes": []}
+        saved = bench._judge
+        bench._judge = fake_judge
+        try:
+            first = bench.grade(run, "codex:gpt-6.2-astra:high", progress=lambda m: None, judge=object())
+            again = bench.grade(run, "codex:gpt-6.2-astra:high", progress=lambda m: None, judge=object())
+        finally:
+            bench._judge = saved
+        self.assertEqual((first["graded"], first["failed"], again["graded"]), (1, 1, 1))
+        self.assertEqual(again["all"]["natural"], 4.0)
+        self.assertEqual((again["graded_total"], again["all"]["accuracy"]), (2, round(2 / 3, 3)))
+
     def test_efficiency_sorts_spend_and_halves_deepseek_off_peak(self):
         from jobtracker.distill import efficiency
         sat = int(datetime(2026, 12, 5, 12, tzinfo=UTC).timestamp() * 1e9)      # a Saturday: off-peak

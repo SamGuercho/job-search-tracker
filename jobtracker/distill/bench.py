@@ -93,7 +93,7 @@ def _drafting_checks(case: dict, result: dict) -> dict:
 
 
 def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bool = False,
-            progress=print) -> tuple[dict, list[dict]]:
+            progress=print, raw_instructions: str = "") -> tuple[dict, list[dict]]:
     from jobtracker.services import wording
     from jobtracker.services.bullet_builder import PLACE, _Slots
     from jobtracker.services.master_cv import Bullet
@@ -108,7 +108,8 @@ def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bo
         start = time.perf_counter()
         try:
             with drafting_with(student):
-                result = wording.draft_for(Bullet(text=case["text"], lead=case.get("lead", "")), case["keywords"], 2)
+                result = wording.draft_for(Bullet(text=case["text"], lead=case.get("lead", "")), case["keywords"], 2,
+                                           raw_instructions=raw_instructions)
             error = None
         except BudgetExceeded:   # the cap stops the run; it is not the model's mistake
             raise
@@ -215,10 +216,14 @@ def summarize(rows: list[dict], place_rows: list[dict]) -> dict:
 
 
 def run(url: str, model: str, sources: tuple[str, ...] = ("real", "seed"), judge: bool = False, threads: int = 0,
-        speed_only: bool = False, progress=print) -> dict:
+        speed_only: bool = False, progress=print, short_prompt: bool = False) -> dict:
+    """short_prompt: draft with the fine-tuned student's prompt (export.SYSTEM, no guide) instead of production's."""
+    from .export import SYSTEM
+    raw = SYSTEM if short_prompt else ""
     student = Student(url=url, name=model)
     conn = store.connect()
     cfg = {"model": model, "url": url, "sources": list(sources), "judge": judge, "threads": threads,
+           "short_prompt": short_prompt,
            "server": "home server CPU (i5-7200U, llama.cpp)", "dataset": DATASET}
     ledger = Ledger.start(conn, "bench", model, cfg, load_caps(), DATASET)
     shown = progress
@@ -233,7 +238,8 @@ def run(url: str, model: str, sources: tuple[str, ...] = ("real", "seed"), judge
             "bench/long_prompt_tps": sp["long"]["prompt_tps_cold"], "bench/gen_tps": sp["short"]["gen_tps"],
             "bench/long_wall_s": sp["long"]["wall_ms_cold"] / 1000,
             "bench/short_wall_s": sp["short"]["wall_ms_cold"] / 1000})
-        summary, samples = ({}, []) if speed_only else quality(student, conn, ledger, load_cases(sources), judge, progress)
+        summary, samples = ({}, []) if speed_only else quality(student, conn, ledger, load_cases(sources), judge, progress,
+                                                                    raw)
         metrics = {"speed": sp, **summary, "cost_usd": round(ledger.spent(), 4)}
         flat = {f"bench/{k}": v for k, v in (summary.get("drafting", {}).get("all", {}) | {}).items()
                 if isinstance(v, int | float) and v is not None}
@@ -283,3 +289,74 @@ def _report(run_id: str, model: str, m: dict) -> str:
                   f" over {p['keywords']} keywords, {p['wall_s_p50']} s per CV (p50)."]
     lines += ["", f"API cost: ${m['cost_usd']:.4f}. Samples (may quote the owner's CV): `samples.jsonl`, not in git."]
     return "\n".join(lines)
+
+
+def grade(run_id: str, spec: str, progress=print, judge=None) -> dict:
+    """Grade the drafts of a finished bench or teacher run with a judge (e.g. codex:gpt-6.2-astra:high): natural,
+    minimal, truthful, as the bake-off did. Resumable: drafts this judge already graded are skipped, so a quota
+    stop is continued by running it again. The judge's grades replace the prediction's judge field. Returns the
+    drafting summary of the run (accuracy from its own checks, grades from this judge)."""
+    from .teacher import Teacher
+    conn = store.connect()
+    judge = judge or Teacher(spec)
+    ledger = Ledger.start(conn, "eval", f"grade · {run_id[:15]} · {spec.split(':')[1]}",
+                          {"graded_run": run_id, "judge": spec, "dataset": DATASET}, load_caps(), DATASET)
+    graded = failed = 0
+    status, note = "done", ""
+    try:
+        rows = conn.execute("SELECT p.id, p.example_id, p.output_json, p.judge_json, e.input_json FROM predictions p"
+                            " JOIN examples e USING (example_id) WHERE p.run_id = ? AND e.task = 'draft' ORDER BY p.id",
+                            (run_id,)).fetchall()
+        todo = [r for r in rows if json.loads(r[2]).get("drafts") and json.loads(r[3] or "{}").get("judge") != spec]
+        progress(f"{len(todo)} of {len(rows)} labels to grade with {spec}")
+        streak = 0
+        for pid, eid, out, _, inp in todo:
+            o, i = json.loads(out), json.loads(inp)
+            original = f"{i.get('lead', '')} {i['text']}".strip()
+            try:
+                g = _judge(ledger, original, i["keywords"], o["drafts"], judge)
+                streak = 0
+            except BudgetExceeded:
+                raise
+            except Exception as e:   # a quota hit or a bad answer: left for the next run
+                failed += 1
+                streak += 1
+                progress(f"  {eid}: not graded ({type(e).__name__}: {str(e)[:120]})")
+                if streak >= 3:
+                    note = "stopped after 3 failures in a row (quota?): run again later"
+                    break
+                continue
+            conn.execute("UPDATE predictions SET judge_json = ? WHERE id = ?", (json.dumps({**g, "judge": spec}), pid))
+            conn.commit()
+            graded += 1
+            progress(f"  [{graded}/{len(todo)}] {eid}: natural {g.get('natural')}, truthful {g.get('truthful')}")
+        summary = run_summary(conn, run_id, spec)
+        store.log_metrics(conn, ledger.run_id, 0, {f"grade/{k}": v for k, v in summary["all"].items()
+                                                   if isinstance(v, int | float) and v is not None})
+        note = f"{graded} graded, {failed} failed" + (f"; {note}" if note else "")
+    except BaseException as e:
+        status, note = "error", f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        store.end_run(conn, ledger.run_id, status, note)
+        conn.close()
+    return {"run_id": ledger.run_id, "graded_run": run_id, "graded": graded, "failed": failed, "note": note,
+            **summary}
+
+
+def run_summary(conn, run_id: str, spec: str | None = None) -> dict:
+    """The drafting summary of a run from its stored predictions: accuracy from the checks, grades from `spec`'s
+    judge (or whatever judge field is stored)."""
+    rows = []
+    for eid, checks, jj, ms in conn.execute(
+            "SELECT p.example_id, p.checks_json, p.judge_json, p.latency_ms FROM predictions p JOIN examples e"
+            " USING (example_id) WHERE p.run_id = ? AND e.task = 'draft'", (run_id,)):
+        c, j = json.loads(checks or "{}"), json.loads(jj or "{}")
+        if spec and j.get("judge") not in (None, spec):
+            j = {}
+        rows.append({"source": eid.split(":")[2], "expect": c.get("expect"), "correct": bool(c.get("correct")),
+                     "error": c.get("error"), "wall_ms": ms or 0, "natural": j.get("natural"),
+                     "truthful": j.get("truthful")})
+    d = summarize(rows, [])["drafting"]
+    graded = [r for r in rows if r["natural"] is not None]
+    return {**d, "graded_total": len(graded)}
