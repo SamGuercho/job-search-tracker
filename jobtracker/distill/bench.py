@@ -19,7 +19,7 @@ import time
 from .. import config
 from . import journal, notify, store
 from .budget import BudgetExceeded, Ledger, load_caps
-from .student import Student, drafting_with
+from .student import PlainRewriter, Student, drafting_with
 
 DATASET = "bench-v1"
 REAL_CASES = config.ROOT / "evals" / "local" / "drafting" / "cases.json"
@@ -67,6 +67,8 @@ def speed(student: Student, repeats: int = 3) -> dict:
     from jobtracker.services import wording
     from jobtracker.services.master_cv import Bullet
     case = load_cases(("seed",))[0]
+    if isinstance(student, PlainRewriter):
+        student.case = case
     bullet = Bullet(text=case["text"], lead=case.get("lead", ""))
     user = wording._prompt(bullet, case["keywords"], "")
     out = {}
@@ -105,6 +107,8 @@ def quality(student: Student, conn, ledger: Ledger, cases: list[dict], judge: bo
     rows, samples = [], []
     for n, case in enumerate(cases, 1):
         student.calls.clear()
+        if isinstance(student, PlainRewriter):
+            student.case = case
         start = time.perf_counter()
         try:
             with drafting_with(student):
@@ -216,14 +220,15 @@ def summarize(rows: list[dict], place_rows: list[dict]) -> dict:
 
 
 def run(url: str, model: str, sources: tuple[str, ...] = ("real", "seed"), judge: bool = False, threads: int = 0,
-        speed_only: bool = False, progress=print, short_prompt: bool = False) -> dict:
-    """short_prompt: draft with the fine-tuned student's prompt (export.SYSTEM, no guide) instead of production's."""
+        speed_only: bool = False, progress=print, short_prompt: bool = False, plain: bool = False) -> dict:
+    """short_prompt: draft with the fine-tuned student's prompt (export.SYSTEM, no guide) instead of production's.
+    plain: the model is a public plain-text rewriter (student.PlainRewriter), prompted in its own format."""
     from .export import SYSTEM
     raw = SYSTEM if short_prompt else ""
-    student = Student(url=url, name=model)
+    student = PlainRewriter(url=url, name=model) if plain else Student(url=url, name=model)
     conn = store.connect()
     cfg = {"model": model, "url": url, "sources": list(sources), "judge": judge, "threads": threads,
-           "short_prompt": short_prompt,
+           "short_prompt": short_prompt, "plain": plain,
            "server": "home server CPU (i5-7200U, llama.cpp)", "dataset": DATASET}
     ledger = Ledger.start(conn, "bench", model, cfg, load_caps(), DATASET)
     shown = progress

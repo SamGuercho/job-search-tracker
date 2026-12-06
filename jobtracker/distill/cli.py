@@ -2,7 +2,7 @@
 
   status                         runs so far, their status and spend; the budget caps
   estimate [--plan pilot|standard]   what a data-generation + training run should cost, step by step (sends nothing)
-  bench --url URL --model NAME [--seed-only] [--speed-only] [--judge] [--short-prompt]
+  bench --url URL --model NAME [--seed-only] [--speed-only] [--judge] [--short-prompt] [--plain]
                                  Phase 1: speed and zero-shot quality of a student served by llama-server at URL
   teacher [--models SPEC,SPEC] [--seed-only] [--no-judge] [--smoke]
                                  Phase 2: the teacher bake-off (paid: needs max_usd_claude in distill/budget.toml);
@@ -95,7 +95,7 @@ def _main(argv: list[str]) -> int:
             return 2
         sources = ("seed",) if "--seed-only" in argv else ("real", "seed")
         out = run(url, model, sources, judge="--judge" in argv, speed_only="--speed-only" in argv,
-                  short_prompt="--short-prompt" in argv)
+                  short_prompt="--short-prompt" in argv, plain="--plain" in argv)
         print(json.dumps(out, indent=2, default=str))
         return 0
     if cmd == "teacher":

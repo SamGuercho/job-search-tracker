@@ -68,3 +68,45 @@ def drafting_with(student: Student, fact_check: bool = False):
         yield
     finally:
         llm.structured, wording.fact_check = saved
+
+
+# A public rewriter (e.g. vsr9awc/resume-optimizer, Qwen2.5-1.5B): plain text in its own prompt format, no JSON, no
+# evidence, no "no draft". Benched through the same production drafting code: its one answer becomes one draft.
+PLAIN_PROMPT = ("Rewrite the resume entry so it aligns with the given job description.\n\n"
+                "Resume Entry:\n{entry}\n\nJob Description:\n{job}\n\nRESPONSE:")
+
+
+@dataclass
+class PlainRewriter(Student):
+    """`case` is set by the bench before each drafting call (the production prompt is not what this model reads).
+    The job description is one sentence naming the target keywords, like the model card's example. Its draft cites
+    the whole original as evidence: it can't cite words, so the grounding check doesn't apply to it; the other code
+    checks (keyword used, no invented numbers, no repeats) do."""
+    case: dict | None = None
+    max_tokens: int = 160
+
+    def complete(self, prompt: str) -> str:
+        body = {"prompt": prompt, "n_predict": self.max_tokens, "temperature": 0.2, "cache_prompt": self.cache,
+                "stop": ["\n\n", "<|im_end|>", "<|endoftext|>", "Resume Entry:", "Job Description:"]}
+        req = urllib.request.Request(f"{self.url.rstrip('/')}/completion", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        start = time.perf_counter()
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            out = json.loads(r.read())
+        t = out.get("timings", {})
+        self.calls.append({"schema": "plain", "wall_ms": (time.perf_counter() - start) * 1000,
+                           "prompt_n": t.get("prompt_n"), "prompt_ms": t.get("prompt_ms"),
+                           "prompt_tps": t.get("prompt_per_second"), "gen_n": t.get("predicted_n"),
+                           "gen_ms": t.get("predicted_ms"), "gen_tps": t.get("predicted_per_second"),
+                           "cached_n": t.get("cache_n")})
+        return (out.get("content") or "").strip().lstrip("-•* ").strip()
+
+    def structured(self, instructions: str, text: str, schema: type[S]) -> S:
+        from jobtracker.services import wording
+        if schema is not wording._Drafts or not self.case:
+            raise ValueError("a plain rewriter only drafts")
+        original = f"{self.case.get('lead', '')} {self.case['text']}".strip()
+        job = f"Seeking a candidate with experience in {', '.join(self.case['keywords'])}."
+        answer = self.complete(PLAIN_PROMPT.format(entry=original, job=job))
+        drafts = [{"evidence": original, "lead": "", "text": answer, "edit": "restructure", "swaps": []}] if answer else []
+        return schema.model_validate({"drafts": drafts})

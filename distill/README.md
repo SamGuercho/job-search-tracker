@@ -148,6 +148,7 @@ llama.cpp with `--lora`. Only the champion is merged and quantized.
 python -m jobtracker distill status
 python -m jobtracker distill estimate --plan pilot
 python -m jobtracker distill bench --url http://127.0.0.1:8090 --model Qwen3-1.7B-Q4_K_M [--seed-only] [--judge]
+python -m jobtracker distill bench --url … --model NAME --plain   # a public plain-text rewriter, in its own prompt format
 python -m jobtracker distill watch [RUN_ID]      # push a notification when the run (default: the running one) ends
 python -m jobtracker distill import PATH         # merge another distill.db (e.g. a laptop's) into this one
 python -m jobtracker distill tag [--type variant-review|placement-review] [--n N]   # new tag sets (free)

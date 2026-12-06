@@ -38,6 +38,12 @@ it. Modal GPU time is billed separately.
      (100% vs 32%) and on truth (0.84 vs 0.62), slightly behind on naturalness (3.62 vs 3.83). It is 7× slower
      (19.5 s vs 2.6 s per bullet). gpt-5.4-mini's grades are partial (36/57): `distill grade
      20261206-104242-teacher-gpt-5-4-mini` resumes after the ChatGPT quota resets.
+   - **Public baseline done** (2026-12-06, JOURNAL): `vsr9awc/resume-optimizer` (Qwen2.5-1.5B, Q8_0, `bench --plain`),
+     the closest public model to the task. Right choice 37.5% (adapter 87.5%), a draft when one was possible 20%,
+     real cases 37.5%; it ignores the keyword and invents numbers. No public model replaces the student. Its 13
+     kept drafts aren't graded yet: `JOBTRACKER_DISTILL_DIR=/data/distill distill grade
+     20261206-144950-bench-resume-optimizer-q8-0` after the ChatGPT quota resets. Its GGUF and weights (~4.7 GB) are in
+     C:\JobSearch\models\ and can be deleted.
    - **Serving on the GTX 1060** (the owner's unused gaming PC, on the VPN), the fix for latency:
      - Why: generating each token reads the whole model (~1.1 GB at Q4_K_M) from memory. The 1060 has ~192 GB/s;
        the server's CPU reaches ~10 tok/s. Expected on the 1060: ~60–90 tok/s generation, the prompt in under

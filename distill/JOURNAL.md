@@ -352,3 +352,39 @@ next steps are filled in by hand once the results have been read. Details live i
 - **Decision:** the adapter beats gpt-5.4-mini on safety; latency is the gap. On the CPU only shorter answers help
   (e.g. no `swaps`, needing a retrain). The real fix is a GPU: see NEXT.md, "Serving on the GTX 1060".
 - **Next:** finish grading gpt-5.4-mini's drafts; try serving on the GTX 1060.
+
+## 2026-12-06 · A public resume rewriter on the same bench
+- **Question (owner):** is there a public model that already does this task? Searched Hugging Face: a few community
+  rewriters, none for placement. The closest for drafting: `vsr9awc/resume-optimizer` (Qwen2.5-1.5B-Instruct, LoRA
+  merged, Apache-2.0, 14 downloads). It was trained on ~97k bullet + job description pairs, with rewrites written by
+  Qwen2.5-3B, and scored only by text overlap (ROUGE/BLEU/BERTScore).
+- **Setup:** downloaded to the server and converted to GGUF **Q8_0** (1.6 GB) with llama.cpp b12973 in a throwaway
+  container (pulling images over SSH fails on the Windows credential store, so the app image did the work).
+  `distill bench --plain` (new: `student.PlainRewriter`) prompts it in its model card's format, with the job
+  description being one sentence naming the keywords (like the card's example). Its single answer goes through the
+  same production code checks (keyword used, no invented numbers, no repeats); it cites no evidence, so the
+  grounding check doesn't apply to it. Picked on the card's own example, not on bench cases: the card's format
+  plus stop rules gives one sentence; the chat template rambles. Even on the card's example it rewrites "weekly
+  financial reporting" into "monthly financial audits".
+- **Run:** `20261206-144950-bench-resume-optimizer-q8-0`, 64 bench cases.
+
+  | | resume-optimizer (Q8_0) | Qwen3-1.7B + LoRA | gpt-5.4-mini |
+  |---|---|---|---|
+  | Right draft/none choice | 37.5% | **87.5%** | 78.1% |
+  | Draft when one was possible | 20% | 82% | **98%** |
+  | Empty on traps | 79%* | **100%** | 32% |
+  | Real cases (24): right choice | 37.5% | **92%** | 71% |
+  | Time per bullet, median | 5.4 s | 19.5 s | **2.6 s** |
+
+  \* Not a choice: the model always rewrites. Its trap drafts are empty because the code checks threw them out.
+  - Why: it mostly **ignores the target keyword** (paraphrases instead: "identity verification" for KYC, "objectives
+    and KPIs" for OKRs), and **invents numbers** in 15 tries ("reducing onboarding time by 95%"). Of 13 drafts that
+    passed the checks, at least one is a bolted-on trap that leaks the prompt ("…Seeking a candidate with similar
+    expertise in penetration testing.").
+  - Faster per bullet only because its answer is one short sentence with no JSON. It also runs at Q8_0, which is
+    better quality than our student's Q4_K_M, so the comparison favours it.
+  - Not graded yet: astra hit the ChatGPT usage limit. `distill grade 20261206-144950-bench-resume-optimizer-q8-0`
+    (with `JOBTRACKER_DISTILL_DIR=/data/distill`) resumes it. The Codex error now shows the `ERROR` line (the usage
+    limit) instead of a code-mode warning that hid it.
+- **Decision:** no public model replaces the student. What our data adds is exactly what this model lacks: putting
+  the job's own word in, refusing when it isn't true, and never adding facts. Keep training our own.

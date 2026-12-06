@@ -149,7 +149,9 @@ class Teacher:
             done = subprocess.run(cmd, input=f"{instructions}\n\n---\n\n{text}", capture_output=True, text=True,
                                   cwd=tmp, timeout=CODEX_TIMEOUT_S)
             if done.returncode != 0 or not answer.exists():
-                raise RuntimeError(f"codex exit {done.returncode}: {(done.stderr or done.stdout).strip()[-500:]}")
+                log = (done.stderr or done.stdout).strip()
+                errors = [ln for ln in log.splitlines() if ln.startswith("ERROR")]   # e.g. the usage limit, not warnings
+                raise RuntimeError(f"codex exit {done.returncode}: {(errors[-1] if errors else log[-500:])}")
             out = answer.read_text(encoding="utf-8").strip()
         usage.record_plan(self.model, time.perf_counter() - start)
         a, b = out.find("{"), out.rfind("}")

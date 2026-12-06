@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from jobtracker import config
 from jobtracker.distill import bench, estimate, store
 from jobtracker.distill.budget import BudgetExceeded, Caps, Ledger, claude_usd
-from jobtracker.distill.student import drafting_with
+from jobtracker.distill.student import PlainRewriter, drafting_with
 from jobtracker.services import llm, wording
 from monitor import app as monitor
 from tests.test_core import reset
@@ -923,6 +923,40 @@ class DistillTests(unittest.TestCase):
         conn = store.connect(path)
         self.assertEqual(conn.execute("SELECT by FROM annotations").fetchone()[0], "owner")
         conn.close()
+
+
+class PlainRewriterTests(unittest.TestCase):
+    """A public plain-text rewriter goes through the production drafting code: its answer is one draft, held to the
+    same code checks (keyword used, no invented numbers)."""
+
+    def setUp(self):
+        reset()
+
+    def run_case(self, answers: list[str]) -> tuple[dict, list[str]]:
+        from unittest import mock
+        from jobtracker.services.master_cv import Bullet
+        prompts = []
+        r = PlainRewriter(url="http://x")
+        r.case = {"text": "Built Grafana dashboards for 40 services.", "keywords": ["observability"]}
+
+        def complete(prompt):
+            prompts.append(prompt)
+            return answers.pop(0) if answers else ""
+        with mock.patch.object(r, "complete", side_effect=complete), drafting_with(r):
+            out = wording.draft_for(Bullet(text=r.case["text"]), r.case["keywords"], 2)
+        return out, prompts
+
+    def test_answer_with_keyword_is_a_draft(self):
+        out, prompts = self.run_case(["Built observability dashboards in Grafana for 40 services."])
+        self.assertEqual([d["text"] for d in out["drafts"]], ["Built observability dashboards in Grafana for 40 services."])
+        self.assertIn("Resume Entry:\nBuilt Grafana dashboards for 40 services.", prompts[0])
+        self.assertIn("experience in observability.", prompts[0])
+
+    def test_invented_number_and_missing_keyword_are_rejected(self):
+        out, _ = self.run_case(["Built Grafana dashboards for 40 services, cutting MTTR by 50%.",
+                                "Built Grafana dashboards for 40 services."])
+        self.assertEqual(out["drafts"], [])
+        self.assertTrue(any("numbers" in r["reason"] for r in out["rejected"]))
 
 
 class DistillMonitorTests(unittest.TestCase):
