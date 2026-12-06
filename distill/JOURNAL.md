@@ -308,3 +308,17 @@ next steps are filled in by hand once the results have been read. Details live i
 
 - **Left as is:** about 1 bad draft in 6 among those the judge passes; the benchmark will say if that is good
   enough. 338 negatives kept for DPO.
+
+## 2026-12-06 · First LoRA (Phase 4) and the efficiency report
+- **Run** `20261206-101428-train-lora---qwen3-1-7b---764` (Modal L4, 18.5 min, $0.23): LoRA r16 on Qwen3-1.7B,
+  764 train / 87 val, answer-only loss. Val loss 1.557 before training, 0.269 / **0.243** / 0.246 after epochs
+  1–3: epoch 2 kept (epoch 3 starts to overfit). Adapter: `adapter.gguf`, 35 MB, in
+  `/data/distill/adapters/<run id>`.
+- **Greedy answers on the 87 val prompts** (no JSON grammar, which llama-server adds at serving): JSON valid 100%;
+  same choice as the label (a draft or none) 86%. Of 51 labels with a draft, the model drafted 42 and gave up on
+  9; of 36 "no draft" labels it drafted 3. It errs on the cautious side. Quality of its drafts is not measured
+  yet: that is the benchmark (Phase 5).
+- **Efficiency (`distill efficiency`):** $30.53 real so far. In the training data 35%, exploration that informed a
+  decision 14%, tested but unusable 11% (the Claude teacher comparison), made then redone 38% (pilot labels on
+  bad cases $4.88; Sonnet labels and placements $6.37, replaced by DeepSeek; relabels $0.30), paid with nothing
+  saved 2% (the first Pro trial's budget stop, the refused Opus batches). Of 1,494 Flash labels, 983 kept (66%).
