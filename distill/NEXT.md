@@ -25,10 +25,14 @@ it. Modal GPU time is billed separately.
    - Done in the export: the 3 cases whose keyword is already in the original are dropped. The 33 relabeled
      Sonnet labels no longer matter (the Flash labels replace them). Later, with placement: turn the 38 placement
      slots the drafter can't fill into gaps (JOURNAL, 2026-12-05).
-2. **Phase 4: training on Modal.** It waits for the owner's Modal account and token on the server (planned
-   2026-12-06). Then: a LoRA SFT script for Qwen3-1.7B on train.jsonl (val for early stopping), GGUF conversion,
-   served by llama-server with the export's short system prompt (the student path must skip the achievement
-   guide the production code appends).
+2. **Phase 4: training on Modal: the script is ready** (`distill train`, 48e9289; not run yet). It waits for the
+   owner's Modal token: MODAL_TOKEN_ID and MODAL_TOKEN_SECRET in the server's .env, then the app container
+   recreated so it reads them. Then `distill train` (L4, ~$0.30–0.50, cap max_usd_gpu = 5 in /data/distill/budget.toml):
+   LoRA r16 on all projections, 3 epochs, lr 2e-4, answer-only loss, the best epoch by val loss, a greedy pass on
+   val (JSON ok, same draft/none choice), and adapter.gguf in /data/distill/adapters/<run id>. The prompt matches
+   llama-server's rendering (checked: Qwen3 template, empty think block). Serving: the slm-bench container with
+   `--lora /models/<adapter>.gguf` on the base Q4_K_M; the student path must use the export's short system prompt
+   and skip the achievement guide the production code appends.
 3. **Phase 5: benchmark against gpt-5.4-mini** (today's production model: 83% accuracy, 42% on traps, truthful
    0.77 in the bake-off, judged by Opus). Both models are re-scored by the same judge. Options: astra via Codex
    ($0, stricter than the owner: 94% of bad caught, 38% of good flagged; real cases may go to it), or Opus once
