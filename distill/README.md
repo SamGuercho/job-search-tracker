@@ -5,6 +5,10 @@
 step). Every run has a folder in `runs/<run_id>/` holding `report.md`, `metrics.json` and `config.json`. The monitor's
 **Distill** tab (`#/distill`) shows the same runs live.
 
+**To learn from it:** [`SYNTHETIC_DATA.md`](SYNTHETIC_DATA.md) walks through how the training data was made, step
+by step: the goal, the problems met, how they were solved, and the theory behind each step (distillation, hard
+negatives, entailment vs similarity, judge calibration, label noise, LoRA), with formulas and examples.
+
 ## Goal
 
 The app drafts CV variants in three LLM calls, today made by `gpt-5.4-mini`:
