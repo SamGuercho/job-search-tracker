@@ -11,25 +11,28 @@ it. Modal GPU time is billed separately.
    540 placements, gate passed. Spent: $19.29 of $66.
    - **Claude is out as teacher and judge for now** (2026-12-05): Anthropic refused the judge batch
      (`reasoning_extraction`) and suspended Opus twice. The 1,494 Sonnet labels stay in the examples table, not
-     trained on, until Anthropic answers. No distill requests to Claude meanwhile.
-   - **DeepSeek is the teacher and the judge** (its API terms allow distillation; $10 prepaid 2026-12-05, about
-     $7.4 left before the runs below; the ledger shows peak prices, off-peak and weekends are half):
-     - `distill label-all deepseek:deepseek-flash:high` labels all 1,494 cases into a run of its own (started
-       2026-12-05; see JOURNAL for its run id and result).
-     - Then `distill judge RUN --spec deepseek:deepseek-v4-pro:high --drafts-only` (judge strict-1: 80% of the
-       owner's bad labels caught, 25% false alarms). A budget stop resumes by running it again. If the balance
-       runs out, the owner tops up (their action), or the unjudged drafts are left out of the export.
+     trained on for now. The owner checked the project is allowed under Claude's terms and asked support
+     (access back in an estimated 2–4 weeks). No distill requests to Claude meanwhile; prompts carry the task only.
+   - **Training files are built** (2026-12-05, JOURNAL): DeepSeek Flash labeled all 1,494 cases, the DeepSeek
+     judge (strict-1b) passed 639 of its 972 drafts, `distill export` wrote
+     `/data/distill/data/synth-v1/export`: train 899 (509 with a draft), val 92, test 58, test-unseen 80, plus 333
+     negatives for DPO. To rebuild after new owner tags: `distill export 20261205-185706-gen-labels---deepseek-flash---1494`.
+     DeepSeek balance after the runs: about $4 (owner's top-ups are their action).
    - The owner's tags: 157 on the variant-review sets (Sonnet, Flash, Pro), the reference to measure any judge
-     change (`judge TAG_RUN --owner-tagged --spec …`, then compare). The 20 placement-review labels are not tagged.
-   - Not done yet: the export of examples to the student's short-prompt format (part of Phase 4). It takes the
-     Flash labels: drafts the judge passed, "no draft" labels as they are (subsampled to keep "no draft" under
-     45%), the owner's tags overriding the judge where they exist.
-   - At export: drop the 33 relabeled labels (runs `20261205-100956`, `20261205-105002`) unless the owner tagged
-     them; drop the cases whose keyword is already in the original in another form (the case filter misses
-     forms: `synth-v1:draft:p0132:5:style guides`, `p0064:6:a/b testing`, `p0007:0:onboarding` were tagged), and
-     turn the 38 placement slots the drafter can't fill into gaps (JOURNAL, 2026-12-05).
-2. **Phase 4: training on Modal.** It waits for the owner's Modal account and token on the server.
-3. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
+     (`judge TAG_RUN --owner-tagged --spec …`, then compare). The 20 placement-review labels are not tagged;
+     placement stays out of the first training run.
+   - Done in the export: the 3 cases whose keyword is already in the original are dropped. The 33 relabeled
+     Sonnet labels no longer matter (the Flash labels replace them). Later, with placement: turn the 38 placement
+     slots the drafter can't fill into gaps (JOURNAL, 2026-12-05).
+2. **Phase 4: training on Modal.** It waits for the owner's Modal account and token on the server (planned
+   2026-12-06). Then: a LoRA SFT script for Qwen3-1.7B on train.jsonl (val for early stopping), GGUF conversion,
+   served by llama-server with the export's short system prompt (the student path must skip the achievement
+   guide the production code appends).
+3. **Phase 5: benchmark against gpt-5.4-mini** (today's production model: 83% accuracy, 42% on traps, truthful
+   0.77 in the bake-off, judged by Opus). Both models are re-scored by the same judge. Options: astra via Codex
+   ($0, stricter than the owner: 94% of bad caught, 38% of good flagged; real cases may go to it), or Opus once
+   Anthropic restores access (2–4 weeks). Real cases never go to DeepSeek.
+4. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
    Bench small Qwen4 sizes too when they are released (only the 35B-A3B is out, too big for the server).
 
 **To do: maintenance windows on the server** (asked 2026-12-04). Heavy CPU work on the home server (benchmarks,

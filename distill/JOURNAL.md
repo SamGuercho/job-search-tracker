@@ -275,3 +275,16 @@ next steps are filled in by hand once the results have been read. Details live i
   Plus 333 negatives (judge-failed drafts with reasons) for DPO later. Files in `/data/distill/data/synth-v1/export`.
 - **Note for serving:** the student must get the same short system prompt; the production code appends the
   achievement guide to the instructions, so the student path has to skip it.
+- **Astra as a judge, all 157 owner tags** (runs `20261205-192116…`, `20261206-003005…`, `-003111…`, `-003459…`,
+  `-054030…`; the ChatGPT plan's limit stopped it twice, about 60–90 calls per 5-hour window):
+
+  | | Astra (Codex) | DeepSeek V4 Pro, strict-1 |
+  |---|---|---|
+  | Bad labels caught | 47 / 50 (94%) | 40 / 50 (80%) |
+  | Good labels flagged | 41 / 107 (38%) | 27 / 107 (25%) |
+  | Sonnet / Flash / Pro: caught | 12/14 · 18/19 · 17/17 | 8/14 · 17/19 · 15/17 |
+  | Sonnet / Flash / Pro: flagged | 12/60 · 14/25 · 15/22 | 8/60 · 10/25 · 9/22 |
+
+  Astra is the stricter reader: it misses almost no bad label but fails four in ten good ones, mostly drafts from
+  the DeepSeek teachers. As the training filter that would cost too much good data; as the benchmark judge it
+  is usable for a comparison (both models get the same strict reader), not for absolute scores.
