@@ -1,5 +1,6 @@
 // Costs: what the AI features cost, from the usage each provider reported × list prices (estimates; the
-// providers' bills are the reference). Codex preps run on the ChatGPT plan: $0 here.
+// providers' bills are the reference). Codex preps run on the ChatGPT plan: $0 here. The app's own usage and the
+// distill experiment's spend (its ledger: API calls and GPU time) are shown apart, each with its own totals.
 import { call } from "../api.js";
 import { h, mount, usd } from "../ui.js";
 
@@ -9,7 +10,10 @@ const FEATURES = {
   "cv.variant.draft": "Wording drafts", "recording.transcribe": "Recording transcription", "recording.analyze": "Recording debrief",
   "recording.reanalyze": "Recording debrief (again)", "prep.start": "Interview prep (Codex)", "other": "Other",
 };
-const PROVIDERS = { openai: "OpenAI (API credits)", anthropic: "Anthropic (Claude fallback)", codex: "Codex (ChatGPT plan)" };
+const PROVIDERS = { openai: "OpenAI (API credits)", anthropic: "Anthropic (Claude fallback)", codex: "Codex (ChatGPT plan)",
+  deepseek: "DeepSeek", gpu: "GPU (Modal)" };
+const PHASES = { bench: "Benchmarks", teacher: "Teacher trials", lexicon: "Lexicon", gen: "Training data", train: "Training", eval: "Evaluation and grading" };
+const modelName = (name) => `${PROVIDERS[name.split("/")[0]] || name.split("/")[0]} · ${name.split("/").slice(1).join("/")}`;
 const SVG = "http://www.w3.org/2000/svg";
 
 export async function renderCosts(root) {
@@ -27,8 +31,10 @@ export async function renderCosts(root) {
         h("div", { class: "sub muted" }, `Estimated from the usage each provider reports × list prices (checked ${r.prices_checked_on}). Your bills are the reference: `,
           h("a", { href: "https://platform.openai.com/usage", target: "_blank" }, "OpenAI usage ↗"), " · ",
           h("a", { href: "https://platform.claude.com/usage", target: "_blank" }, "Anthropic usage ↗")))),
+    h("h2", { class: "section-title" }, "App usage"),
+    h("p", { class: "small muted" }, "The app's own AI calls for your work: the assistant, CV wording, job matching, recordings…"),
     h("div", { class: "kpis" },
-      tile("This month", usd(r.this_month_usd), r.unpriced_calls ? `+ ${r.unpriced_calls} calls with no known price` : "API usage"),
+      tile("This month", usd(r.this_month_usd), r.unpriced_calls ? `+ ${r.unpriced_calls} calls with no known price` : "App API usage"),
       tile("Last month", usd(r.last_month_usd)),
       tile("Interview preps this month", String(r.plan_runs_this_month), "$0: covered by your ChatGPT plan"),
       averages["chat.send"] && tile("Assistant message", `≈ ${usd(averages["chat.send"].average_usd)}`, `average over ${averages["chat.send"].uses}`)),
@@ -40,7 +46,7 @@ export async function renderCosts(root) {
           : h("p", { class: "muted" }, "No AI usage this month yet.")),
       h("div", { class: "card" }, h("h2", {}, "This month by provider and model"),
         r.by_model.length ? table(["Model", "Calls", "Usage", "Cost"], r.by_model.map((g) => h("tr", {},
-          h("td", {}, `${PROVIDERS[g.name.split("/")[0]] || g.name.split("/")[0]} · ${g.name.split("/").slice(1).join("/")}`), h("td", {}, g.calls),
+          h("td", {}, modelName(g.name)), h("td", {}, g.calls),
           h("td", { class: "small muted" }, usage(g)), h("td", {}, usd(g.cost_usd)))))
           : h("p", { class: "muted" }, "—"))),
     Object.keys(averages).length > 0 && h("div", { class: "card" }, h("h2", {}, "Typical cost per use"),
@@ -56,7 +62,29 @@ export async function renderCosts(root) {
         h("td", { class: "small" }, `${e.provider} · ${e.model}`),
         h("td", { class: "small muted" }, usage({ input_tokens: e.input_tokens + e.cached_tokens + e.cache_write_tokens, output_tokens: e.output_tokens, seconds: e.seconds })),
         h("td", {}, e.covered_by_plan ? "$0 (plan)" : usd(e.cost_usd)))))
-        : h("p", { class: "muted" }, "Nothing yet.")));
+        : h("p", { class: "muted" }, "Nothing yet.")),
+    r.distill && distillSection(r.distill, tile, table, usage));
+}
+
+// The distill experiment: its own ledger (distill.db), never added to the app's totals above.
+function distillSection(d, tile, table, usage) {
+  return h("div", {},
+    h("h2", { class: "section-title" }, "Distill experiment"),
+    h("p", { class: "small muted" }, "Fine-tuning a small model for CV wording: its API calls and GPU time, from the experiment's own ledger. Not part of the app usage above."),
+    h("div", { class: "kpis" },
+      tile("This month", usd(d.this_month_usd), "API calls and GPU"),
+      tile("Last month", usd(d.last_month_usd)),
+      tile("Since it started", usd(d.total_usd))),
+    h("div", { class: "card" }, h("h2", {}, "Last 30 days"), dailyChart(d.per_day)),
+    h("div", { class: "grid cols-2" },
+      h("div", { class: "card" }, h("h2", {}, "This month by phase"),
+        d.by_phase.length ? table(["Phase", "Calls", "Cost"], d.by_phase.map((g) => h("tr", {},
+          h("td", {}, PHASES[g.name] || g.name), h("td", {}, g.calls), h("td", {}, usd(g.cost_usd)))))
+          : h("p", { class: "muted" }, "No distill spend this month.")),
+      h("div", { class: "card" }, h("h2", {}, "This month by provider and model"),
+        d.by_model.length ? table(["Model", "Calls", "Usage", "Cost"], d.by_model.map((g) => h("tr", {},
+          h("td", {}, modelName(g.name)), h("td", {}, g.calls), h("td", { class: "small muted" }, usage(g)), h("td", {}, usd(g.cost_usd)))))
+          : h("p", { class: "muted" }, "—"))));
 }
 
 // One bar per day, single hue; hover a bar for the day and amount (the tables above hold the same totals).

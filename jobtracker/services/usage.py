@@ -4,9 +4,15 @@ cost at list prices (prices.py). Codex runs are logged too, at $0: they use the 
 These are estimates from measured usage; the providers' bills are the reference (they can differ slightly:
 taxes, rounding, price changes). Each person's usage is in their own usage.json; the owner also sees everyone's
 (they pay for it). The feature is the user-facing action that caused the call (chat.send, recording.analyze…).
+
+The source keeps the distill experiment apart from the app: its CLI runs inside `source("distill")`, so its calls
+are marked and left out of the app's totals. The experiment's spend is read from its own ledger (the costs table
+of distill.db: API calls and GPU time), so the cost tab shows the two side by side, neither inflating the other.
 """
 from __future__ import annotations
 
+import bisect
+import sqlite3
 from collections import defaultdict
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -22,6 +28,17 @@ store = UserDocument("usage.json", UsageBook)
 MAX_ENTRIES = 20_000
 _feature: ContextVar[str] = ContextVar("usage_feature", default="")
 _tallies: ContextVar[tuple] = ContextVar("usage_tallies", default=())
+_source: ContextVar[str] = ContextVar("usage_source", default="app")
+
+
+@contextmanager
+def source(name: str):
+    """Mark the AI calls made inside as `name`'s ("distill": the experiment's CLI) instead of the app's."""
+    token = _source.set(name)
+    try:
+        yield
+    finally:
+        _source.reset(token)
 
 
 @contextmanager
@@ -63,6 +80,7 @@ def _archive(old: list[UsageEntry]) -> None:
 
 
 def _add(entry: UsageEntry) -> UsageEntry:
+    entry.source = _source.get()
     for collected in _tallies.get():
         collected.append(entry)
     try:
@@ -170,10 +188,100 @@ def _all_books() -> dict[str, UsageBook]:
     return books
 
 
+# Entries logged before the source field: a call with no feature that the distill ledger also recorded (same
+# model, within this many seconds) was the experiment's.
+LEGACY_MATCH_SECONDS = 600
+
+
+def _ledger_times(path: Path) -> dict[str, list[float]]:
+    """Per model (provider prefix dropped), the sorted local timestamps of the distill ledger's API rows."""
+    times: dict[str, list[float]] = defaultdict(list)
+    for model, ts_ns in _ledger_rows(path, "SELECT model, ts_ns FROM costs WHERE source = 'api'"):
+        times[model.split("/", 1)[-1]].append(ts_ns / 1e9)
+    for t in times.values():
+        t.sort()
+    return times
+
+
+def _ledger_rows(path: Path, sql: str) -> list[tuple]:
+    if not path.exists():
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            return conn.execute(sql).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        log.warning("Could not read the distill ledger: %s", e)
+        return []
+
+
+def split(entries: list[UsageEntry]) -> tuple[list[UsageEntry], list[UsageEntry]]:
+    """(the app's entries, the distill experiment's), by each entry's source; entries from before the source
+    field are matched against the distill ledger."""
+    app, distill, times = [], [], None
+    for e in entries:
+        is_distill = e.source == "distill"
+        if not e.source and not e.feature:
+            times = _ledger_times(config.DISTILL_DB) if times is None else times
+            at = datetime.fromisoformat(e.at).timestamp()
+            ts = times.get(e.model.split("/", 1)[-1], [])
+            i = bisect.bisect_left(ts, at - LEGACY_MATCH_SECONDS)
+            is_distill = i < len(ts) and ts[i] <= at + LEGACY_MATCH_SECONDS
+        (distill if is_distill else app).append(e)
+    return app, distill
+
+
+def distill_report(days: int = 30) -> dict | None:
+    """The distill experiment's spend from its own ledger (distill.db costs: API calls and GPU time): this month,
+    last month, ever, this month by phase and by model, per day. None when there is no ledger."""
+    if not config.DISTILL_DB.exists():
+        return None
+    rows = _ledger_rows(config.DISTILL_DB, "SELECT ts_ns, phase, source, model, input_tokens, output_tokens,"
+                                           " cached_tokens, gpu_seconds, usd FROM costs")
+    today = date.today()
+    month_start = today.replace(day=1).isoformat()
+    last_month_start = (today.replace(day=1) - timedelta(days=1)).replace(day=1).isoformat()
+    since = today - timedelta(days=days - 1)
+    per_day = {(since + timedelta(days=i)).isoformat(): 0.0 for i in range(days)}
+    by_phase: dict = defaultdict(lambda: {"cost_usd": 0.0, "calls": 0})
+    by_model: dict = defaultdict(lambda: {"cost_usd": 0.0, "calls": 0, "input_tokens": 0, "output_tokens": 0,
+                                          "seconds": 0.0})
+    this_month = last_month = ever = 0.0
+    for ts_ns, phase, src, model, tin, tout, cached, gpu_s, usd in rows:
+        d = datetime.fromtimestamp(ts_ns / 1e9).date().isoformat()
+        ever += usd
+        if d in per_day:
+            per_day[d] += usd
+        if last_month_start <= d < month_start:
+            last_month += usd
+        if d < month_start:
+            continue
+        this_month += usd
+        by_phase[phase]["cost_usd"] += usd
+        by_phase[phase]["calls"] += 1
+        m = by_model[f"gpu/{model}" if src == "gpu" else model if "/" in model else f"anthropic/{model}"]
+        m["cost_usd"] += usd
+        m["calls"] += 1
+        m["input_tokens"] += tin + cached
+        m["output_tokens"] += tout
+        m["seconds"] += gpu_s
+
+    def rows_of(groups):
+        return sorted(({"name": k, **{n: round(v, 4) if isinstance(v, float) else v for n, v in g.items()}}
+                       for k, g in groups.items()), key=lambda g: -g["cost_usd"])
+
+    return {"this_month_usd": round(this_month, 4), "last_month_usd": round(last_month, 4),
+            "total_usd": round(ever, 4), "by_phase": rows_of(by_phase), "by_model": rows_of(by_model),
+            "per_day": [{"date": d, "cost_usd": round(c, 4)} for d, c in sorted(per_day.items())]}
+
+
 def report(days: int = 30) -> dict:
-    """Costs this month, last month and over the last `days` days: by provider, feature and model, per day,
-    recent calls, and (owner in multi-user mode) per person."""
-    entries = store.load().entries
+    """The app's own costs (the experiment's calls left out) this month, last month and over the last `days` days:
+    by provider, feature and model, per day, recent calls, and (owner in multi-user mode) per person. The owner
+    also gets the distill experiment's spend apart, under "distill"."""
+    entries, _ = split(store.load().entries)
     today = date.today()
     month_start = today.replace(day=1)
     last_month_start = (month_start - timedelta(days=1)).replace(day=1)
@@ -213,11 +321,12 @@ def report(days: int = 30) -> dict:
         "per_day": [{"date": d, "cost_usd": round(c, 4)} for d, c in sorted(per_day.items())],
         "recent": [e.model_dump(mode="json") for e in entries[-50:][::-1]],
         "people": None,
+        "distill": distill_report(days) if users.current() == "" else None,
     }
     if users.enabled() and users.current() == "":
         out["people"] = [{"user": login or (users.owner() or "you (owner)"),
-                          "this_month_usd": total([e for e in b.entries if day(e) >= month_start.isoformat()]),
-                          "last_month_usd": total([e for e in b.entries
+                          "this_month_usd": total([e for e in es if day(e) >= month_start.isoformat()]),
+                          "last_month_usd": total([e for e in es
                                                    if last_month_start.isoformat() <= day(e) < month_start.isoformat()])}
-                         for login, b in _all_books().items()]
+                         for login, b in _all_books().items() for es in [split(b.entries)[0]]]
     return out

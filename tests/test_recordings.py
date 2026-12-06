@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from jobtracker import config, prices, registry, users
 from jobtracker.api import app
-from jobtracker.models import Debrief, DebriefQuestion, TranscriptSegment
+from jobtracker.models import Debrief, DebriefQuestion, TranscriptSegment, UsageEntry
 from jobtracker.services import companies, llm, practice, prep, recordings, usage
 from tests.test_assistant import FakeOpenAI
 from tests.test_core import reset  # sets the temp data/output env vars first
@@ -168,6 +168,65 @@ class UsageTests(unittest.TestCase):
         self.assertEqual(report["by_feature"][0]["name"], "cv.import.parse")
         self.assertEqual(report["plan_runs_this_month"], 1)
         self.assertIsNone(prices.token_cost("openai", "unknown-model", 10, 10))
+
+    def distill_ledger(self):
+        """A distill.db of its own for the test: one DeepSeek call and some GPU time, both today."""
+        from jobtracker.distill import store as dstore
+        self._db = config.DISTILL_DB
+        config.DISTILL_DB = Path(tempfile.mkdtemp()) / "distill.db"
+        self.addCleanup(setattr, config, "DISTILL_DB", self._db)
+        conn = dstore.connect()
+        run = dstore.start_run(conn, "gen", "t", {})
+        dstore.log_cost(conn, run, "gen", "api", 0.5, "deepseek/deepseek-flash", 1000, 100)
+        dstore.log_cost(conn, run, "gen", "gpu", 0.25, "L4", gpu_seconds=600)
+        conn.close()
+
+    def test_distill_spend_is_kept_apart_from_app_usage(self):
+        self.distill_ledger()
+        with usage.feature("chat.send"):
+            usage.record_openai(self.openai_response(), "gpt-5.4-mini")
+        with usage.source("distill"):  # what the distill CLI wraps every command in
+            usage.record_deepseek(NS(usage=NS(prompt_tokens=1000, prompt_cache_hit_tokens=0, prompt_cache_miss_tokens=1000,
+                                              completion_tokens=100)), "deepseek-flash")
+            usage.record_plan("gpt-6.2-astra", 30)
+        entries = usage.store.load().entries
+        self.assertEqual([e.source for e in entries], ["app", "distill", "distill"])
+        report = registry.run("usage.report", {})
+        self.assertAlmostEqual(report["this_month_usd"], round(entries[0].cost_usd, 4))  # the app's call only
+        self.assertEqual([g["name"] for g in report["by_model"]], ["openai/gpt-5.4-mini-2026-03-17"])
+        self.assertEqual(report["plan_runs_this_month"], 0)
+        self.assertEqual(len(report["recent"]), 1)
+        d = report["distill"]  # from the experiment's ledger: API and GPU
+        self.assertEqual((d["this_month_usd"], d["total_usd"]), (0.75, 0.75))
+        self.assertEqual({g["name"] for g in d["by_model"]}, {"deepseek/deepseek-flash", "gpu/L4"})
+        self.assertEqual(d["by_phase"], [{"name": "gen", "cost_usd": 0.75, "calls": 2}])
+        self.assertAlmostEqual(sum(x["cost_usd"] for x in d["per_day"]), 0.75)
+
+    def test_distill_cli_marks_its_calls(self):
+        from jobtracker.distill import cli
+        orig, cli._main = cli._main, lambda argv: usage.record_plan("gpt-6.2-astra", 1) or 0
+        try:
+            cli.main(["grade"])
+        finally:
+            cli._main = orig
+        usage.record_plan("gpt-6.2-astra", 1)  # back in the app
+        self.assertEqual([e.source for e in usage.store.load().entries], ["distill", "app"])
+
+    def test_entries_from_before_the_source_are_matched_to_the_ledger(self):
+        self.distill_ledger()
+        now = time.strftime("%Y-%m-%dT%H:%M:%S")
+        with usage.store.transaction() as book:  # as logged before the source field: no feature, no source
+            book.entries += [UsageEntry(at=now, provider="deepseek", model="deepseek-flash", cost_usd=0.5),
+                             UsageEntry(at=now, provider="openai", model="gpt-5.4-mini", cost_usd=0.1),
+                             UsageEntry(at=now, provider="openai", model="gpt-5.4-mini", feature="chat.send", cost_usd=0.2)]
+        app_entries, distill_entries = usage.split(usage.store.load().entries)
+        self.assertEqual([e.model for e in distill_entries], ["deepseek-flash"])
+        self.assertEqual(registry.run("usage.report", {})["this_month_usd"], 0.3)
+
+    def test_no_distill_section_without_a_ledger(self):
+        self._db, config.DISTILL_DB = config.DISTILL_DB, Path(tempfile.mkdtemp()) / "none.db"
+        self.addCleanup(setattr, config, "DISTILL_DB", self._db)
+        self.assertIsNone(registry.run("usage.report", {})["distill"])
 
     def test_actions_are_billed_to_the_outermost_feature(self):
         with usage.feature("chat.send"), usage.feature("cv.summary.review"):

@@ -47,6 +47,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ..services import usage
 from . import store
 from .budget import load_caps
 
@@ -68,6 +69,13 @@ def status() -> dict:
 
 
 def main(argv: list[str]) -> int:
+    """Every AI call a distill command makes is the experiment's spend, not the app's: usage.json marks it so
+    (the cost tab keeps it apart from the app's own usage)."""
+    with usage.source("distill"):
+        return _main(argv)
+
+
+def _main(argv: list[str]) -> int:
     if not argv or argv[0] in {"-h", "--help", "help"}:
         print(__doc__)
         return 0

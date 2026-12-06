@@ -762,6 +762,7 @@ class UsageEntry(BaseModel):
     seconds: float = 0           # audio length (transcription) or run time (Codex)
     cost_usd: float | None = None  # None: no price known for this model (see prices.py)
     covered_by_plan: bool = False  # Codex on the ChatGPT plan: no per-use cost
+    source: str = ""             # app (your own work) | distill (the experiment's CLI); "" = logged before this
 
 
 class UsageBook(BaseModel):
