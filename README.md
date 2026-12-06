@@ -2,28 +2,57 @@
 
 <img src="web/logo.png" alt="Ezri" width="120">
 
-Ezri is your job search coach: a job search tracker with tailored CVs, interview prep and practice.
+**Ezri is a job search coach that learns from your data.** The more you tell it about your experience, the better it
+tailors each CV. Applying through it raises your chances, and it plans your training before every interview.
 
 [![CI](https://github.com/SamGuercho/job-search-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/SamGuercho/job-search-tracker/actions/workflows/ci.yml) [![License: All rights reserved](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey.svg)](LICENSE)
 
-A local web app to run a job search: follow every application through its process, keep one
-**master CV** and generate a **one-page CV tailored to each job** (Word + PDF), with an optional
-**AI assistant** that can do it all for you from a job link.
+A job search is three jobs at once: selling your experience, applying well, and preparing for interviews. Most
+tools help with one of them. Ezri connects all three around one record of your career.
 
-Everything runs on your computer. Your data stays in files on your disk; nothing is sent anywhere
-unless you add an OpenAI key (then only the text needed for AI features goes to OpenAI).
+### 1. Train your CV with data
+Write your career down once as **achievements**: one fact each, in several wordings. The more you share, the more
+Ezri has to work with. For every job it matches the posting's requirements to the words **actually in your CV**,
+builds a **one-page CV tailored to that job** (Word + PDF), gives it a **match score** and lists the gaps. It
+never invents a fact or a number. Over time it learns which keywords the jobs you target ask for, and how often the
+wider market asks for them.
+
+### 2. Apply to improve your chances
+Add a job in one tap from any job page (browser extension, bookmark or phone share). You get your match score, a
+tailored CV and **the people you know there** (from your LinkedIn export), since a referral beats a cold application.
+Ezri then follows each application through its process: follow-ups due, news read from your email (read-only),
+interviews in your calendar, and analytics on where your applications stop.
+
+### 3. Train before interviews, on a schedule
+For each interview Ezri researches the company and writes a **prep pack**: likely process, topics, exercises with
+rubrics, and questions to ask. It then **schedules your training** in your study hours, before the interview date: a
+session to learn each topic, then spaced checks on what you missed. You practise with the assistant, which grades
+your answers. Your behavioural stories are kept in STAR form, and recorded interviews come back as a graded debrief.
+
+### Why it's built this way
+- **Grounded, not generated:** CVs are built from your own record, and AI rewordings never add a fact or a number.
+  Any AI text that would add to your CV waits for your approval.
+- **Your data stays yours:** it runs on your computer or your home server, in plain files. AI features are optional
+  and only send the text they need.
+- **One engine, every interface:** each feature is one typed action, exposed as the web app, a CLI, the in-app
+  assistant's tools and an **MCP server** (use it from Claude, Cursor or Codex).
+- **Measured:** every assistant turn is traced. Flagged turns become eval cases, and prompts are fixed against those
+  cases. A small local model is being distilled for CV drafting ([`distill/`](distill/README.md)).
 
 ---
 
 ## Contents
 1. [Quick start](#quick-start)
 2. [First steps](#first-steps)
-3. [What you can do](#what-you-can-do)
-4. [Use it from Cursor / Claude (MCP)](#use-it-from-cursor--claude-mcp)
-5. [Your data and privacy](#your-data-and-privacy)
-6. [Configuration](#configuration)
-7. [Troubleshooting](#troubleshooting)
-8. [For developers](#for-developers)
+3. [Train your CV with data](#1-train-your-cv-with-data-1)
+4. [Apply to improve your chances](#2-apply-to-improve-your-chances-1)
+5. [Train before interviews](#3-train-before-interviews)
+6. [The assistant](#the-assistant)
+7. [Use it from Cursor / Claude (MCP)](#use-it-from-cursor--claude-mcp)
+8. [Your data and privacy](#your-data-and-privacy)
+9. [Configuration](#configuration)
+10. [Troubleshooting](#troubleshooting)
+11. [For developers](#for-developers)
 
 ---
 
@@ -102,7 +131,68 @@ Then add your first application with **+ Add company** (paste the job descriptio
 
 ---
 
-## What you can do
+## 1. Train your CV with data
+
+### Master CV
+Your whole career, as **achievements** (one fact each) with keywords. An achievement can have several
+**wordings** (same facts, different keywords); a CV uses at most one wording per achievement, so nothing
+is repeated. Keywords only count when they are written in the text (✓/✗ shown live).
+**✨ Draft wordings with AI** proposes rewordings that never add facts or numbers; nothing is saved until
+you click *Keep*. **📄 Create general CV** makes a CV for no job in particular (headhunters, networking),
+saved in a `Master CV` folder. Also: education, skills, languages, synonyms, extra keywords to watch.
+
+### CV builder (a CV for one job)
+Pick the application or paste the job description → **Find matching keywords**: each requirement of the
+ad is matched to the words **actually written in your CV** (same word, synonym, or AI), with the
+requirements your CV doesn't cover listed as gaps. The preview shows which achievements are used and why;
+**Create CV** writes `<Company>/<First>-<Last>-<Position>-<Company>.docx` and `.pdf` (first and last name from your profile). Every achievement is used, each in its wording
+that best fits the job, so a short job description still gets a full CV; only when it exceeds one page are
+bullets cut, those matching no keyword first, then those repeating covered keywords.
+
+Each generated CV gets a **match score**: the share of the job's requirements written in the Word file
+(required ones count double), next to the most your master CV could reach. The application page lists the
+requirements in this CV, those cut to fit one page, and those your CV doesn't have. **Check again** after
+editing the file or the job description.
+
+### Keyword trends
+Every week Ezri stores a snapshot of **what you apply to**: your applications by role family (data science,
+sales, nursing…, read from the position's title) and the keywords those jobs asked for. It also stores **how often the
+market asks for your keywords**: it reads the public boards of about 160 companies on Greenhouse, Lever and Ashby (plus
+the boards it learned from your job links), one request per second, and counts the postings that mention each of your
+keywords, overall and per role family. No AI is used, so it costs nothing.
+
+Big job sites (LinkedIn, Indeed) don't give access to their postings and forbid scraping them, and the "skills on the
+rise" lists they publish are yearly reports. Company boards are public JSON, so Ezri reads those.
+
+There is no page for this yet: the data builds up so that later features can show your interests over time, the
+skills that are rising in the roles you target, and the gaps worth learning. Ask the assistant (`trends.history`), or
+turn it off with `JOBTRACKER_TRENDS=0`.
+
+---
+
+## 2. Apply to improve your chances
+
+### Adding a job from a link
+Ezri reads job links through the job boards' official public APIs when it can (Greenhouse, Lever, Ashby,
+SmartRecruiters, including Greenhouse jobs shown on a company's own site once Ezri knows its account), else
+the page itself (the job data embedded for search engines, or its text). It never pretends to be a browser:
+sites that refuse robots or need a login (LinkedIn) are sent from your own browser instead:
+- **computer:** 🔔 → drag **➕ Send to Ezri** to your bookmarks bar, then click it on any job page;
+- **Android:** select the job's text (or share its link) → *Share* → *Ezri*; **iPhone:** paste the text in the
+  assistant.
+- **Chrome / Edge extension** (`extension/`): a side panel on any job page shows whether you track it, your match
+  score (and fixes for what your CV says with other words), *Add & make my CV* then *Download CV*, *Fill this form*
+  (never submitted), applications marked Applied when sent, and on a company's site *Update its info*. See
+  [extension/README.md](extension/README.md).
+The bookmark and *Share → Ezri* open *Add this job?*: whether you already track it, your **match score**, then **Add & make my CV**
+and **Send** the CV (the phone's share sheet) or open it. A link alone is read there once you tap *Read the job*.
+Nothing happens until you tap. A link to the assistant coming from
+outside the app only pre-fills the message: it is never sent by itself.
+
+### Today
+The app opens on **Today**: your next interviews (time, place or call link, prep ready or not, your practice
+score, 📅), what is waiting for you (a recording to finish, a prep being written), follow-ups due (one tap to log
+them), what came back (preps, debriefs), and what to review.
 
 ### Follow-up (home page)
 One row per application: status and current step, days since the last update (by you or them), location
@@ -126,76 +216,6 @@ steps, so moving to *In process* asks which step happened, and moving back asks 
   funding, values, news); interview prep uses it.
 - **Generated CVs**, map, follow-up log.
 
-### CV builder (a CV for one job)
-Pick the application or paste the job description → **Find matching keywords**: each requirement of the
-ad is matched to the words **actually written in your CV** (same word, synonym, or AI), with the
-requirements your CV doesn't cover listed as gaps. The preview shows which achievements are used and why;
-**Create CV** writes `<Company>/<First>-<Last>-<Position>-<Company>.docx` and `.pdf` (first and last name from your profile). Every achievement is used, each in its wording
-that best fits the job, so a short job description still gets a full CV; only when it exceeds one page are
-bullets cut, those matching no keyword first, then those repeating covered keywords.
-
-Each generated CV gets a **match score**: the share of the job's requirements written in the Word file
-(required ones count double), next to the most your master CV could reach. The application page lists the
-requirements in this CV, those cut to fit one page, and those your CV doesn't have. **Check again** after
-editing the file or the job description.
-
-### Master CV
-Your whole career, as **achievements** (one fact each) with keywords. An achievement can have several
-**wordings** (same facts, different keywords); a CV uses at most one wording per achievement, so nothing
-is repeated. Keywords only count when they are written in the text (✓/✗ shown live).
-**✨ Draft wordings with AI** proposes rewordings that never add facts or numbers; nothing is saved until
-you click *Keep*. **📄 Create general CV** makes a CV for no job in particular (headhunters, networking),
-saved in a `Master CV` folder. Also: education, skills, languages, synonyms, extra keywords to watch.
-
-### Analytics
-Applications sent, response rate, interviews (incl. technical), offers, days searching, time to a response,
-funnel, where applications stop, applications per week, results by source and work model.
-
-### Interview prep
-On an application's page, **✨ Prepare interview** (premium accounts) has Codex research the company and write a
-prep pack: likely interview process, topics, your angle, exercises with solutions and 10-point rubrics, questions
-to ask (also saved as `Interview_Prep.md`). **Practice with the assistant** then quizzes you and grades your
-answers with the rubrics. Codex runs with your ChatGPT plan, not API billing: setup in the home-server guide.
-
-### Stories (for "tell me about a time…" questions)
-Behavioral questions ("Tell me about a disagreement with your manager", "…a project that failed") have no right
-answer: the interviewer wants a true story from your past, told well. The **Stories** page keeps yours, written
-once in the STAR shape (Situation, Task, Action, Result, plus the lesson), each tagged with the questions it
-answers and linked to the master CV achievements it tells. It shows which common questions have no story yet;
-tap one to write it with the assistant, which asks you one question at a time and only uses what you say.
-
-A prep has **technical exercises** (a reference solution, a rubric, scheduled as study sessions) and **story
-questions** (no model answer: the prep names which of your stories fits, how to tell it, and what this
-interviewer listens for). Story questions are never scheduled as study sessions; practising one grades how you
-told your story and records it on the story.
-
-### Study plan: learn, then check
-Under the prep, **📅 Schedule my prep** turns each technical exercise into a topic to learn, with an estimated time: a
-**learn** session (the assistant teaches the notion, then gives the exercise and grades it), **check 1** one or two
-days later, and **check 2** three or four days after check 1. A 3rd check is added only when check 2 scores below
-7/10 or drops 2 points below check 1. Checks ask new questions, never the exercise again, and must cover the
-rubric points you missed last time.
-
-Slots are proposed between now and the interview, only in your study hours (**Profile → Working and study
-hours**: working hours, weekend days, Friday and Saturday by default, whether you study on weekends, and the most
-per day), never in working hours or around interviews. You accept them (untick what you don't want); they then
-show on Today with **Start** (opens the session with the assistant) and **Move**, and in the calendar feed. A
-missed session moves to the next free slot by itself. Practice answers that show a notion new to you (a first
-score below 7, or a first 7+ after low scores) suggest two checks on Today.
-
-### Interview recordings
-On an application's page, upload the audio of an interview (from your phone's recorder, Zoom/Meet…). You see the
-estimated cost first (≈ $0.006 per minute to transcribe, a few cents for the debrief), then: transcription with
-speaker labels, you pick which voice is yours, and a debrief: summary, what they said about the role, next
-steps, every question with your answer graded /10 and what was missed, strengths, what to improve, and a
-thank-you email (also saved as `Debrief_….md`). The graded answers go to the Practice page (as "interview"), and
-the next prep builds on them. Needs `OPENAI_API_KEY` and ffmpeg (included in the Docker image).
-
-### Today
-The app opens on **Today**: your next interviews (time, place or call link, prep ready or not, your practice
-score, 📅), what is waiting for you (a recording to finish, a prep being written), follow-ups due (one tap to log
-them), what came back (preps, debriefs), and what to review.
-
 ### LinkedIn contacts and profile
 LinkedIn gives no app access to your network, so Ezri uses your own **LinkedIn data export**. On **Profile →
 Update my LinkedIn contacts**: request your data on LinkedIn (Connections, Profile, Positions, Education,
@@ -209,23 +229,6 @@ profile are kept; the zip itself isn't stored. Do it again every few weeks.
   Applied), **Find a new one** (and counts the referees you've tried there) or **Apply directly**.
 - **Check LinkedIn vs my CV** lists what differs: roles or schools on one side only, dates, job titles, CV skills
   missing from LinkedIn, the headline. The assistant can give you the exact text to paste on LinkedIn.
-
-### Adding a job from a link
-Ezri reads job links through the job boards' official public APIs when it can (Greenhouse, Lever, Ashby,
-SmartRecruiters, including Greenhouse jobs shown on a company's own site once Ezri knows its account), else
-the page itself (the job data embedded for search engines, or its text). It never pretends to be a browser:
-sites that refuse robots or need a login (LinkedIn) are sent from your own browser instead:
-- **computer:** 🔔 → drag **➕ Send to Ezri** to your bookmarks bar, then click it on any job page;
-- **Android:** select the job's text (or share its link) → *Share* → *Ezri*; **iPhone:** paste the text in the
-  assistant.
-- **Chrome / Edge extension** (`extension/`): a side panel on any job page shows whether you track it, your match
-  score (and fixes for what your CV says with other words), *Add & make my CV* then *Download CV*, *Fill this form*
-  (never submitted), applications marked Applied when sent, and on a company's site *Update its info*. See
-  [extension/README.md](extension/README.md).
-The bookmark and *Share → Ezri* open *Add this job?*: whether you already track it, your **match score**, then **Add & make my CV**
-and **Send** the CV (the phone's share sheet) or open it. A link alone is read there once you tap *Read the job*.
-Nothing happens until you tap. A link to the assistant coming from
-outside the app only pre-fills the message: it is never sent by itself.
 
 ### Email (news about your applications)
 Connect your Gmail, your personal Outlook or both on **Profile → Email** (read-only: Ezri can't send or delete anything;
@@ -249,16 +252,9 @@ doesn't name the application the way Ezri knows it, or the AI misread it. Then y
 its Details), or tell Ezri what the email really was. You can also choose to share that one email with the server's
 owner. Dismissing an update asks why in one tap (wrong application, misread, not news, already done).
 
-### Company logos
-When an application has a website, Ezri finds the company's logo on it (the icon the site declares for phones,
-else its other icons) and shows it in the lists, on the application page and on Today; without one, colored
-initials. Tap the logo on the application page to search again, use your own image, or show the initials. The
-logo is fetched from the company's own site only (no third-party logo service), and SVG logos can never run code.
-
-### Offline reading
-Your applications, preps, debriefs, practice and CV are saved on each device in the background. Without network
-(train, plane) or when the home server is off, the app still opens and shows them, with an *Offline · read
-only* banner; changes wait until the server is back. 🔔 → *Save now* refreshes the saved copy.
+### Analytics
+Applications sent, response rate, interviews (incl. technical), offers, days searching, time to a response,
+funnel, where applications stop, applications per week, results by source and work model.
 
 ### On your phone
 - **Add to calendar:** give an interview step a date, time, duration and place (address or video link), then
@@ -272,11 +268,64 @@ only* banner; changes wait until the server is back. 🔔 → *Save now* refresh
   they work in the app installed on the Home Screen (iOS 16.4+). The follow-ups due also show as a badge on the
   app icon (Android, desktop).
 
-### Costs
-The **Costs** page shows what the AI features cost: this month and last, per day, by feature, provider and model,
-the typical cost of one use of each feature, and (owner, shared server) per person. Each Assistant answer shows
-its cost too. These are estimates from the usage the providers report × list prices (`jobtracker/prices.py`);
-your OpenAI / Anthropic bills are the reference. Codex preps are $0 (ChatGPT plan).
+### Offline reading
+Your applications, preps, debriefs, practice and CV are saved on each device in the background. Without network
+(train, plane) or when the home server is off, the app still opens and shows them, with an *Offline · read
+only* banner; changes wait until the server is back. 🔔 → *Save now* refreshes the saved copy.
+
+### Company logos
+When an application has a website, Ezri finds the company's logo on it (the icon the site declares for phones,
+else its other icons) and shows it in the lists, on the application page and on Today; without one, colored
+initials. Tap the logo on the application page to search again, use your own image, or show the initials. The
+logo is fetched from the company's own site only (no third-party logo service), and SVG logos can never run code.
+
+---
+
+## 3. Train before interviews
+
+### Interview prep
+On an application's page, **✨ Prepare interview** (premium accounts) has Codex research the company and write a
+prep pack: likely interview process, topics, your angle, exercises with solutions and 10-point rubrics, questions
+to ask (also saved as `Interview_Prep.md`). **Practice with the assistant** then quizzes you and grades your
+answers with the rubrics. Codex runs with your ChatGPT plan, not API billing: setup in the home-server guide.
+
+### Study plan: learn, then check
+Under the prep, **📅 Schedule my prep** turns each technical exercise into a topic to learn, with an estimated time: a
+**learn** session (the assistant teaches the notion, then gives the exercise and grades it), **check 1** one or two
+days later, and **check 2** three or four days after check 1. A 3rd check is added only when check 2 scores below
+7/10 or drops 2 points below check 1. Checks ask new questions, never the exercise again, and must cover the
+rubric points you missed last time.
+
+Slots are proposed between now and the interview, only in your study hours (**Profile → Working and study
+hours**: working hours, weekend days, Friday and Saturday by default, whether you study on weekends, and the most
+per day), never in working hours or around interviews. You accept them (untick what you don't want); they then
+show on Today with **Start** (opens the session with the assistant) and **Move**, and in the calendar feed. A
+missed session moves to the next free slot by itself. Practice answers that show a notion new to you (a first
+score below 7, or a first 7+ after low scores) suggest two checks on Today.
+
+### Stories (for "tell me about a time…" questions)
+Behavioral questions ("Tell me about a disagreement with your manager", "…a project that failed") have no right
+answer: the interviewer wants a true story from your past, told well. The **Stories** page keeps yours, written
+once in the STAR shape (Situation, Task, Action, Result, plus the lesson), each tagged with the questions it
+answers and linked to the master CV achievements it tells. It shows which common questions have no story yet;
+tap one to write it with the assistant, which asks you one question at a time and only uses what you say.
+
+A prep has **technical exercises** (a reference solution, a rubric, scheduled as study sessions) and **story
+questions** (no model answer: the prep names which of your stories fits, how to tell it, and what this
+interviewer listens for). Story questions are never scheduled as study sessions; practising one grades how you
+told your story and records it on the story.
+
+### Interview recordings
+On an application's page, upload the audio of an interview (from your phone's recorder, Zoom/Meet…). You see the
+estimated cost first (≈ $0.006 per minute to transcribe, a few cents for the debrief), then: transcription with
+speaker labels, you pick which voice is yours, and a debrief: summary, what they said about the role, next
+steps, every question with your answer graded /10 and what was missed, strengths, what to improve, and a
+thank-you email (also saved as `Debrief_….md`). The graded answers go to the Practice page (as "interview"), and
+the next prep builds on them. Needs `OPENAI_API_KEY` and ffmpeg (included in the Docker image).
+
+---
+
+## The assistant
 
 ### Assistant (needs an OpenAI key)
 A chat that uses the app's features for you: add a job from a link or pasted text (company, details, saved
@@ -285,6 +334,12 @@ review your summary, interview you to grow your master CV, show analytics. Anyth
 overwrites data, or adds text to your CV, waits for your Approve / Reject**. Conversations are titled
 "Company · stage" automatically. Answers stream in as they are written; the tools it uses show as they run
 (several at once when it asks for several).
+
+### Costs
+The **Costs** page shows what the AI features cost: this month and last, per day, by feature, provider and model,
+the typical cost of one use of each feature, and (owner, shared server) per person. Each Assistant answer shows
+its cost too. These are estimates from the usage the providers report × list prices (`jobtracker/prices.py`);
+your OpenAI / Anthropic bills are the reference. Codex preps are $0 (ChatGPT plan).
 
 ### Monitor (the assistant's telemetry)
 Every assistant turn is recorded as a stream of events: the turn and its trigger (your message or an approval),
@@ -375,6 +430,7 @@ drafts, reviews, import) use the `OPENAI_API_KEY` from `.env` (and Claude as fal
 | Generated CVs, saved job descriptions | `output/<Company>/` (or `JOBTRACKER_OUTPUT_DIR`) | **No** |
 | OpenAI key, local paths | `.env` | **No** |
 | Email access (a read-only Google or Microsoft token) and the updates found | `data/mail.json` | **No** |
+| Keyword trends (yours; the market's shape, nothing personal) | `data/keyword_trends.json`, `data/market_trends.json` | **No** |
 | Assistant telemetry (messages, answers, tool results, timings) | `data/telemetry.db` in the app folder, never in `JOBTRACKER_DATA_DIR` (or `JOBTRACKER_TELEMETRY_DB`) | **No** |
 | Example data for new users | `data/seed/` | Yes (fictional) |
 
@@ -409,6 +465,7 @@ All settings live in `.env` (created from `.env.example` on first run). Restart 
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | empty | A Google OAuth client ("Web application", redirect URI `<app address>/mail/callback`) so people can connect their Gmail (read-only) for news on Today. See the home-server guide, "Email". |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | empty | A Microsoft Entra app registration (personal Microsoft accounts only, Web redirect URI `<app address>/mail/callback`) so people can connect their Outlook (read-only). See the home-server guide, "Email". |
 | `JOBTRACKER_MAIL_EVERY_MIN` | `10` | How often the server checks the connected mailboxes (`JOBTRACKER_MAIL=0`: never). |
+| `JOBTRACKER_TRENDS` / `JOBTRACKER_TRENDS_EVERY_DAYS` | on / `7` | The keyword trends snapshot: `0` turns it off; how many days between two snapshots. |
 | `JOBTRACKER_PRICES` | empty | A JSON file to override or add model prices for the Costs page (same shape as `jobtracker/prices.py`). |
 | `JOBTRACKER_CODEX` | `codex` | The Codex command (installed in the Docker image; on a Mac, the one inside the ChatGPT app works too). |
 | `JOBTRACKER_OUTPUT_DIR` | `./output` | Where company folders with CVs and job descriptions go. `~` allowed. |
@@ -482,7 +539,7 @@ jobtracker/
   registry.py             @action decorator: one typed function = API endpoint + CLI command + AI tool
   actions.py              every operation of the app, as named actions
   services/               business logic (no HTTP): companies, master_cv, cv_builder, jd_match, wording,
-                          summary, analytics, cv_import, assistant, llm, pdf, files, web
+                          summary, analytics, keyword_stats, keyword_trends, cv_import, assistant, llm, pdf, files, web
   telemetry/              assistant events: schema (envelope + payload), emit (turn/span context), store
                           (SQLite, one row per event, written live by one thread), metrics (latency math)
   cv_templates/           Word templates (elegant.py); add one and register it in __init__.py

@@ -53,6 +53,7 @@ from .services import (
     jd_match,
     jobs,
     keyword_stats,
+    keyword_trends,
     learning,
     linkedin,
     llm,
@@ -1286,6 +1287,21 @@ def cv_keywords_importance(limit: int = 30):
     on a CV), and `missing`: often asked for but written nowhere in the master CV (gaps worth an achievement or a
     wording, if the user truly has that experience)."""
     return keyword_stats.report(limit)
+
+
+@action("trends.history")
+def trends_history(keyword: Optional[str] = None, limit: int = 12):
+    """The user's stored keyword snapshots (one a week): their applications by role family and the keywords those
+    jobs asked for, plus how many public job board postings mention each of their keywords. With `keyword`: that
+    keyword over time (applications asking for it, market postings and share)."""
+    return keyword_trends.history(keyword, limit)
+
+
+@action("trends.snapshot")
+def trends_snapshot():
+    """Store today's snapshot of the user's interests (applications by role family, keywords asked for) now, without
+    reading the job boards (that runs weekly in the background)."""
+    return keyword_trends.snapshot(None).model_dump(mode="json")
 
 
 @action("cv.generate")

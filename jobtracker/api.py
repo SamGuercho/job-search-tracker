@@ -27,7 +27,7 @@ from . import (
     registry,
     users,
 )
-from .services import assistant, calendar, linkedin, llm, logos, mail, pdf, recordings, reminders, usage
+from .services import assistant, calendar, keyword_trends, linkedin, llm, logos, mail, pdf, recordings, reminders, usage
 from .services.companies import NotFound
 from .services.cv_import import SUPPORTED
 from .services.llm import LLMUnavailable
@@ -43,6 +43,7 @@ async def lifespan(_app):
     maintenance.check_data()  # a version that can't read the data says so on /health (the update script rolls back)
     reminders.start()  # interview / follow-up notifications (JOBTRACKER_REMINDERS=0 turns them off)
     mail.start()  # reads connected mailboxes for news about applications (JOBTRACKER_MAIL=0 turns it off)
+    keyword_trends.start()  # weekly keyword snapshots (JOBTRACKER_TRENDS=0 turns it off)
     async with manager.run():
         _mcp["app"] = StreamableHTTPASGIApp(manager)
         yield

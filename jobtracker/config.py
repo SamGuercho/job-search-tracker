@@ -106,3 +106,7 @@ MICROSOFT_CLIENT_SECRET = os.environ.get("MICROSOFT_CLIENT_SECRET", "").strip()
 MAIL_REDIRECT_URL = os.environ.get("JOBTRACKER_MAIL_REDIRECT_URL", "").strip()  # default: from the request
 MAIL = os.environ.get("JOBTRACKER_MAIL", "1").lower() not in ("0", "false", "no")   # the background check
 MAIL_EVERY_MIN = max(2, int(os.environ.get("JOBTRACKER_MAIL_EVERY_MIN", "10") or 10))
+# Keyword trends (services/keyword_trends.py): a weekly snapshot of what each user applies to and how often public
+# job boards ask for it. JOBTRACKER_TRENDS=0 turns it off.
+TRENDS = os.environ.get("JOBTRACKER_TRENDS", "1").lower() not in ("0", "false", "no")
+TRENDS_EVERY_DAYS = max(1, int(os.environ.get("JOBTRACKER_TRENDS_EVERY_DAYS", "7") or 7))
