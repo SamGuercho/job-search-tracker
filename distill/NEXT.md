@@ -34,6 +34,24 @@ it. Modal GPU time is billed separately.
    0.77 in the bake-off, judged by Opus). Both models are re-scored by the same judge. Options: astra via Codex
    ($0, stricter than the owner: 94% of bad caught, 38% of good flagged; real cases may go to it), or Opus once
    Anthropic restores access (2–4 weeks). Real cases never go to DeepSeek.
+   - **Done** (2026-12-06, JOURNAL), judged by astra. The adapter is ahead on the choice (87.5% vs 78.1%), on traps
+     (100% vs 32%) and on truth (0.84 vs 0.62), slightly behind on naturalness (3.62 vs 3.83). It is 7× slower
+     (19.5 s vs 2.6 s per bullet). gpt-5.4-mini's grades are partial (36/57): `distill grade
+     20261206-104242-teacher-gpt-5-4-mini` resumes after the ChatGPT quota resets.
+   - **Serving on the GTX 1060** (the owner's unused gaming PC, on the VPN), the fix for latency:
+     - Why: generating each token reads the whole model (~1.1 GB at Q4_K_M) from memory. The 1060 has ~192 GB/s;
+       the server's CPU reaches ~10 tok/s. Expected on the 1060: ~60–90 tok/s generation, the prompt in under
+       0.5 s, so **~2–3 s per bullet**, on par with gpt-5.4-mini, at no running cost.
+     - Bonus: 6 GB of VRAM fits Q8_0 or even the bf16 base (3.4 GB), the precision the adapter was trained on.
+     - Setup: llama.cpp built for **CUDA 12** (CUDA 13 dropped Pascal), NVIDIA driver from the 580 branch (the last
+       one with Pascal support, as far as known). `llama-server.exe` on Windows, or Docker with the GPU, with the
+       same model, adapter and flags as `slm-lora`. The app points at `http://<pc-vpn-address>:8080` instead of
+       `http://slm-lora:8080`.
+     - Availability: the PC must be on, or the app falls back to gpt-5.4-mini (or the CPU server) when it doesn't
+       answer.
+     - Not Modal: a serverless GPU has 10–60 s cold starts, and keeping an L4 warm costs ~$540/month.
+     - Already tried on the CPU: more threads (no gain; 2 cores) and the prompt cache (on; "no draft" ~2.5 s).
+       Left on the CPU: shorter answers, e.g. dropping `swaps` (needs a retrain), maybe 30–50%.
 4. Free, on the server: speed of Qwen3-0.6B (`--speed-only`), to settle C5 (0.6B vs 1.7B).
    Bench small Qwen4 sizes too when they are released (only the 35B-A3B is out, too big for the server).
 

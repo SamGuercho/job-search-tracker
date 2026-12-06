@@ -322,3 +322,33 @@ next steps are filled in by hand once the results have been read. Details live i
   decision 14%, tested but unusable 11% (the Claude teacher comparison), made then redone 38% (pilot labels on
   bad cases $4.88; Sonnet labels and placements $6.37, replaced by DeepSeek; relabels $0.30), paid with nothing
   saved 2% (the first Pro trial's budget stop, the refused Opus batches). Of 1,494 Flash labels, 983 kept (66%).
+
+## 2026-12-06 · Phase 5: the first adapter against gpt-5.4-mini; serving speed
+- **Runs:** student `20261206-104241-bench-qwen3-1-7b-lora-20261206` (short system prompt, `--short-prompt`),
+  gpt-5.4-mini `20261206-104242-teacher-gpt-5-4-mini`. Drafts graded by astra (`distill grade`).
+- **Results:** 64 bench cases, same code checks for both.
+
+  | | Qwen3-1.7B + LoRA | gpt-5.4-mini |
+  |---|---|---|
+  | Right draft/none choice | **87.5%** | 78.1% |
+  | Draft when one was possible | 82% | **98%** |
+  | Empty on traps | **100%** | 32% |
+  | Real cases (24): right choice | **92%** | 71% |
+  | Truthful (astra) | **0.84** | 0.62* |
+  | Natural, 1–5 (astra) | 3.62 | 3.83* |
+  | Time per bullet, median | 19.5 s | **2.6 s** |
+
+  \* 36 of 57 gpt-5.4-mini drafts graded; the rest were stopped by the ChatGPT quota and resume after it resets.
+  - The student is the more careful one: no draft on any trap, more truthful drafts, slightly less natural ones; it
+    misses about 1 in 6 possible drafts.
+  - Placement is not trained; the student's placement scores (slots 78%, gaps 0%) don't count.
+- **Speed on the server** (i5-7200U, 2 cores / 4 threads; 8 val prompts):
+  - Threads: `-t 2` is no faster than `-t 4` (median 10.4 s vs 10.7 s, cold prompt). 4 threads kept; there are no
+    more to give.
+  - Prompt cache: the ~300-token prompt reads at ~35 tok/s (~8.5 s). With `cache_prompt` (the app's default) the
+    shared system prompt is reused: a "no draft" answer drops from ~9 s to ~2.5 s.
+  - What is left is generation at ~10 tok/s: a 2-draft answer (150–200 tokens) takes ~20 s. Memory bandwidth limits
+    it, not threads.
+- **Decision:** the adapter beats gpt-5.4-mini on safety; latency is the gap. On the CPU only shorter answers help
+  (e.g. no `swaps`, needing a retrain). The real fix is a GPU: see NEXT.md, "Serving on the GTX 1060".
+- **Next:** finish grading gpt-5.4-mini's drafts; try serving on the GTX 1060.
