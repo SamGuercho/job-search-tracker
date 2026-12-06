@@ -618,7 +618,7 @@ class DistillTests(unittest.TestCase):
         (work / "data" / gen.DATASET).mkdir(parents=True, exist_ok=True)
         saved, config.DISTILL_DIR = config.DISTILL_DIR, work
         try:
-            ids = [f"x{i}" for i in range(8)]
+            ids = [f"x{i}" for i in range(9)]
             cases = [{"id": i, "text": f"Built report {i}", "keywords": ["reporting"], "split": "train", "family": "f",
                       "band": "close", "persona": "p", "similarity": 0.5} for i in ids]
             gen._save(gen.CASES, cases)
@@ -629,7 +629,8 @@ class DistillTests(unittest.TestCase):
             d = lambda t: {"drafts": [{"lead": "", "text": t, "edit": "swap", "evidence": "report",  # noqa: E731
                                        "swaps": [], "covers": ["reporting"], "spans": []}]}
             labels = {"x0": d("ok draft"), "x1": d("bad draft"), "x2": d("judge bad, owner ok"), "x3": d("unjudged"),
-                      "x4": {"drafts": []}, "x5": {"drafts": []}, "x6": {"drafts": []}, "x7": {"drafts": []}}
+                      "x4": {"drafts": []}, "x5": {"drafts": []}, "x6": {"drafts": []}, "x7": {"drafts": []},
+                      "x8": {"drafts": [], "rejected": [{"text": "a try", "reason": "reads clumsily: x"}]}}
             lrun = store.start_run(self.conn, "gen", "labels", {"task_type": "variant-labels"})
             for i, o in labels.items():
                 store.add_prediction(self.conn, lrun, eid(i), o)
@@ -653,6 +654,7 @@ class DistillTests(unittest.TestCase):
         self.assertEqual(sum(not r["draft"] for r in train), 1)       # 2 drafts allow 1 "no draft" under 45%
         self.assertEqual([n["example_id"][-2:] for n in out["negatives"]], ["x1"])
         self.assertEqual(out["report"]["counts"]["draft_not_judged"], 1)
+        self.assertEqual(out["report"]["counts"]["none_dropped_tried"], 1)   # tried, all rejected: dropped
         msg = train[0]["messages"]
         self.assertEqual([m["role"] for m in msg], ["system", "user", "assistant"])
         self.assertIn("TARGET KEYWORDS: reporting", msg[1]["content"])

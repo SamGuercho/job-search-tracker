@@ -6,6 +6,8 @@
 - Filter: a label with a draft is kept when the judge passed it (every judge run of the current judge version on
   LABEL_RUN counts); "no draft" labels are kept as they are. The owner's tag on an identical label (any tag set)
   overrides the judge, either way.
+- "No draft" labels where the teacher wrote tries and its checks rejected them all are dropped (unless the owner
+  tagged them): the owner found 14 of 26 such labels wrong, against 0 of 31 where the teacher wrote nothing.
 - Dropped: DROP (the keyword is already in the original in another form; the case filter misses these).
 - Balance: in each split, "no draft" labels are subsampled to at most NONE_SHARE_MAX of the examples.
 - Splits: train and val are for training; test and test-unseen are written too, for evaluation only.
@@ -103,6 +105,9 @@ def build(conn, label_run: str, seed: int = 7) -> dict:
                 n["draft_not_judged"] += 1
                 continue
             verdict, reasons, by = j["verdict"], j.get("reasons", []), "judge"
+        elif out.get("rejected"):   # tried, and its checks threw every try away: often a good draft was lost
+            n["none_dropped_tried"] += 1
+            continue
         else:
             verdict, reasons, by = "ok", [], "none"
         n[f"{'draft' if draft else 'none'}_{verdict}_by_{by}"] += 1
