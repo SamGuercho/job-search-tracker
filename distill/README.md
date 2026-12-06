@@ -8,6 +8,8 @@ step). Every run has a folder in `runs/<run_id>/` holding `report.md`, `metrics.
 **To learn from it:** [`SYNTHETIC_DATA.md`](SYNTHETIC_DATA.md) walks through how the training data was made, step
 by step: the goal, the problems met, how they were solved, and the theory behind each step (distillation, hard
 negatives, entailment vs similarity, judge calibration, label noise, LoRA), with formulas and examples.
+[`TRAINING.md`](TRAINING.md) covers the training itself: labels to chat examples, the format, the answer-only loss,
+LoRA, the PyTorch loop and the checks, with pointers to the code.
 
 ## Goal
 
