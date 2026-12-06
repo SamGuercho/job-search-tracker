@@ -7,6 +7,8 @@ tailors each CV. Applying through it raises your chances, and it plans your trai
 
 [![CI](https://github.com/SamGuercho/job-search-tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/SamGuercho/job-search-tracker/actions/workflows/ci.yml) [![License: All rights reserved](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey.svg)](LICENSE)
 
+*Screenshots show fictional example data.*
+
 A job search is three jobs at once: selling your experience, applying well, and preparing for interviews. Most
 tools help with one of them. Ezri connects all three around one record of your career.
 
@@ -17,17 +19,26 @@ builds a **one-page CV tailored to that job** (Word + PDF), gives it a **match s
 never invents a fact or a number. Over time it learns which keywords the jobs you target ask for, and how often the
 wider market asks for them.
 
+<img src="docs/screenshots/cv-builder.png" alt="CV builder: the job's requirements matched to the achievements in your CV" width="800">
+
+
 ### 2. Apply to improve your chances
 Add a job in one tap from any job page (browser extension, bookmark or phone share). You get your match score, a
 tailored CV and **the people you know there** (from your LinkedIn export), since a referral beats a cold application.
 Ezri then follows each application through its process: follow-ups due, news read from your email (read-only),
 interviews in your calendar, and analytics on where your applications stop.
 
+<img src="docs/screenshots/follow-up.png" alt="Follow-up: every application, its current step and the follow-ups due" width="800">
+
+
 ### 3. Train before interviews, on a schedule
 For each interview Ezri researches the company and writes a **prep pack**: likely process, topics, exercises with
 rubrics, and questions to ask. It then **schedules your training** in your study hours, before the interview date: a
 session to learn each topic, then spaced checks on what you missed. You practise with the assistant, which grades
 your answers. Your behavioural stories are kept in STAR form, and recorded interviews come back as a graded debrief.
+
+<img src="docs/screenshots/today.png" alt="Today: the next interview, how ready you are, study sessions and follow-ups" width="800">
+
 
 ### Why it's built this way
 - **Grounded, not generated:** CVs are built from your own record, and AI rewordings never add a fact or a number.
