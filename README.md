@@ -465,6 +465,8 @@ All settings live in `.env` (created from `.env.example` on first run). Restart 
 | `OPENAI_API_KEY` | empty | Enables the assistant and AI features. Keys: platform.openai.com/api-keys. Usage is billed by OpenAI, typically cents per action. |
 | `OPENAI_MODEL` | `gpt-5.4-mini` | Model for import, matching, drafts, reviews. |
 | `OPENAI_CHAT_MODEL` | = `OPENAI_MODEL` | Model for the assistant (a stronger one gives better conversations). |
+| `JOBTRACKER_STUDENT_URLS` | (empty) | Fine-tuned drafting model's llama-servers, tried in order before the API model (e.g. the GPU PC, then the home server's CPU): [deploy/gpu-pc](deploy/gpu-pc/README.md). |
+| `JOBTRACKER_STUDENT_TIMEOUT` | `120` | Seconds a drafting call to one of them may take before the next drafter is tried. |
 | `ANTHROPIC_API_KEY` | empty | Fallback: when OpenAI fails on quota, billing, access or rate limits, the app switches to Claude and says so (a toast, or a note in the chat; a chat then stays on Claude). Used directly if there is no OpenAI key. Billed per token by Anthropic. |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Claude model for the fallback. |
 | `ANTHROPIC_EFFORT` | `medium` | Claude reasoning effort for the assistant: `low` … `max`. |

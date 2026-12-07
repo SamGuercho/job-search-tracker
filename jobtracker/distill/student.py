@@ -16,6 +16,22 @@ from pydantic import BaseModel
 
 S = TypeVar("S", bound=BaseModel)
 
+COUNT = 2   # the labels were drafted with up to 2 drafts
+
+# The fine-tuned student's system prompt, verbatim as in its training files (export.py writes them): it must be
+# served with exactly this text, and no guide appended.
+SYSTEM = f"""Rewrite ONE achievement of a CV so it uses the TARGET KEYWORDS, in up to {COUNT} drafts, as JSON \
+{{"drafts": [{{"evidence", "lead", "text", "edit", "swaps"}}]}}.
+- Each draft contains a target keyword verbatim or as a close form of the word.
+- Same facts only: no new tools, numbers, scope, results, roles or responsibilities. The keyword must name \
+something the original says; evidence copies those exact words of the ORIGINAL (or USER FACTS).
+- Change as little as possible: draft 1 replaces only the phrase the keyword stands for (edit "swap"); \
+"restructure" only when needed. One natural sentence, at most 20% longer, never the keyword bolted on next to \
+words that already say it.
+- lead: keep the bold label as it is, "" if none. swaps: up to 3 other words of the draft with 2-4 one-to-one \
+replacements (phrase copied exactly), [] if none.
+- If no truthful, natural draft can use the keyword, return {{"drafts": []}}."""
+
 
 @dataclass
 class Student:

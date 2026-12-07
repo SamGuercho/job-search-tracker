@@ -26,7 +26,7 @@ def traced(kind: str, text: str, work: Callable[[], dict], **payload) -> dict:
                            placements=[{"original": p.get("original"), "keywords": p.get("keywords"), "why": p.get("why"),
                                         "drafts": [_brief(d) for d in p.get("drafts", [])]}
                                        for p in out.get("placements", [])],
-                           no_slot=out.get("no_slot", []))
+                           no_slot=out.get("no_slot", []), drafter=out.get("drafter", ""))
             title = f"{KINDS[kind]}: {out.get('original') or text}"
             telemetry.set_turn("completed" if drafts else "no_drafts", title=title[:120], drafts=len(drafts),
                                rejected=len(rejected))

@@ -53,6 +53,9 @@ it. Modal GPU time is billed separately.
        `http://slm-lora:8080`.
      - Availability: the PC must be on, or the app falls back to gpt-5.4-mini (or the CPU server) when it doesn't
        answer.
+     - **Wired** (2026-12-07): the drafting chain (`services/drafter.py`): GPU PC → `slm-lora` on the server's CPU →
+       gpt-5.4-mini; the PC awake 09:00–22:00 (owner, to save power). Setup: `deploy/gpu-pc/README.md`. To do: set
+       the PC up, then bench it (`--short-prompt`) and measure the placement union on it.
      - Not Modal: a serverless GPU has 10–60 s cold starts, and keeping an L4 warm costs ~$540/month.
      - Already tried on the CPU: more threads (no gain; 2 cores) and the prompt cache (on; "no draft" ~2.5 s).
        Left on the CPU: shorter answers, e.g. dropping `swaps` (needs a retrain), maybe 30–50%.

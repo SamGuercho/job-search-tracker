@@ -25,7 +25,7 @@ from pydantic import BaseModel
 
 from .. import guides
 from ..textstyle import plain_dashes
-from . import llm, master_cv
+from . import drafter, llm, master_cv
 
 
 class Swap(BaseModel):
@@ -232,10 +232,20 @@ def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", inst
               raw_instructions: str = "") -> dict:
     """Drafts for an achievement (saved or not). `instructions` replaces INSTRUCTIONS (the drafting eval compares
     versions of the prompt with it); `raw_instructions` is used as it is, without the guide (a fine-tuned model's
-    short prompt)."""
+    short prompt). With neither (production), the drafting calls go to the student when one answers (drafter.py);
+    `drafter` in the result says who wrote the drafts."""
     bullet_id = bullet.id
     keywords = [k.strip() for k in keywords if k.strip()]
+    production = not (instructions or raw_instructions)
     instructions = raw_instructions or (instructions or INSTRUCTIONS).format(count=count) + guides.read("bullets")
+    who = []
+
+    def ask(text: str) -> _Drafts:
+        if not production:
+            return llm.structured(instructions, text, _Drafts)
+        out, by = drafter.draft(instructions, text, _Drafts)
+        who.append(by)
+        return out
     prompt = _prompt(bullet, keywords, facts)
     allowed = numbers(f"{bullet.lead} {bullet.text} {facts} {bullet.parts.as_text() if bullet.parts else ''}")
     seen = {f"{w.lead} {w.text}".strip().lower() for w in bullet.wordings()}
@@ -294,7 +304,7 @@ def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", inst
                 notes.append(f"{full}  <- {reason}")
         return kept, notes
 
-    missed = review(llm.structured(instructions, prompt, _Drafts))
+    missed = review(ask(prompt))
     drafts[:], clumsy = check(list(drafts))
     if not drafts and (missed or clumsy):  # one more try, told exactly what was wrong
         retry = (prompt + "\n\nYOUR PREVIOUS DRAFTS WERE THROWN AWAY:\n" + "\n".join(f"- {m}" for m in missed + clumsy)
@@ -302,9 +312,9 @@ def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", inst
                    " inserting the word next to the existing phrase is clumsy, rewrite that clause around it. A category"
                    " reads well with its product in parentheses or as an apposition (\"a CRM (HubSpot)\", \"tracked"
                    " orders in Shopify, our e-commerce platform\"). Return [] if it can't be said truthfully.")
-        review(llm.structured(instructions, retry, _Drafts))
+        review(ask(retry))
         drafts[:], _ = check(list(drafts))
     # Most keywords first, then the smallest change
     drafts.sort(key=lambda d: (-len(d["covers"]), d["edit"] != "swap"))
     return {"bullet_id": bullet_id, "original": f"{bullet.lead} {bullet.text}".strip(),
-            "keywords": keywords, "drafts": drafts, "rejected": rejected}
+            "keywords": keywords, "drafts": drafts, "rejected": rejected, "drafter": who[-1] if who else "api"}

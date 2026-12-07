@@ -25,24 +25,12 @@ from collections import Counter
 
 from . import store
 from .gen import CASES, DATASET, _load, _same, ddir
+from .student import COUNT, SYSTEM  # noqa: F401  (SYSTEM: the trained prompt, also served in production)
 
 NONE_SHARE_MAX = 0.45
-COUNT = 2   # the labels were drafted with up to 2 drafts
 DROP = {f"{DATASET}:draft:p0132:5:style guides", f"{DATASET}:draft:p0064:6:a/b testing",
         f"{DATASET}:draft:p0007:0:onboarding"}
 FIELDS = ("evidence", "lead", "text", "edit", "swaps")
-
-SYSTEM = f"""Rewrite ONE achievement of a CV so it uses the TARGET KEYWORDS, in up to {COUNT} drafts, as JSON \
-{{"drafts": [{{"evidence", "lead", "text", "edit", "swaps"}}]}}.
-- Each draft contains a target keyword verbatim or as a close form of the word.
-- Same facts only: no new tools, numbers, scope, results, roles or responsibilities. The keyword must name \
-something the original says; evidence copies those exact words of the ORIGINAL (or USER FACTS).
-- Change as little as possible: draft 1 replaces only the phrase the keyword stands for (edit "swap"); \
-"restructure" only when needed. One natural sentence, at most 20% longer, never the keyword bolted on next to \
-words that already say it.
-- lead: keep the bold label as it is, "" if none. swaps: up to 3 other words of the draft with 2-4 one-to-one \
-replacements (phrase copied exactly), [] if none.
-- If no truthful, natural draft can use the keyword, return {{"drafts": []}}."""
 
 
 def _user(text: str, keywords: list[str]) -> str:

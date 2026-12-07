@@ -223,7 +223,7 @@ def run(url: str, model: str, sources: tuple[str, ...] = ("real", "seed"), judge
         speed_only: bool = False, progress=print, short_prompt: bool = False, plain: bool = False) -> dict:
     """short_prompt: draft with the fine-tuned student's prompt (export.SYSTEM, no guide) instead of production's.
     plain: the model is a public plain-text rewriter (student.PlainRewriter), prompted in its own format."""
-    from .export import SYSTEM
+    from .student import SYSTEM
     raw = SYSTEM if short_prompt else ""
     student = PlainRewriter(url=url, name=model) if plain else Student(url=url, name=model)
     conn = store.connect()

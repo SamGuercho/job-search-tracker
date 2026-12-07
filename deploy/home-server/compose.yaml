@@ -62,5 +62,24 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # The fine-tuned drafting model (distill/README.md) on this PC's CPU: the always-on step of the drafting chain
+  # (the GPU PC first when it is awake, then this, then the API model). The app reaches it at http://slm-lora:8080
+  # (JOBTRACKER_STUDENT_URLS in .env); no port is published. Opt in with COMPOSE_PROFILES=student in .env, once
+  # the base model and the adapter are in C:\JobSearch\models.
+  slm-lora:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["student"]
+    command: ["-m", "/models/${STUDENT_BASE_GGUF:-Qwen3-1.7B-Q4_K_M.gguf}",
+              "--lora", "/models/${STUDENT_ADAPTER_GGUF:-adapter.gguf}",
+              "-c", "4096", "-np", "1", "-t", "4", "--jinja", "--host", "0.0.0.0", "--port", "8080"]
+    volumes:
+      - ${HOST_MODELS_DIR:-C:/JobSearch/models}:/models:ro
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   telemetry:
