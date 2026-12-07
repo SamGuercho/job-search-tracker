@@ -11,14 +11,19 @@ param(
     [int]$AwakeUntil = 22
 )
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # Windows PowerShell 5 downloads many times slower while drawing it
 
 # 1. llama.cpp built for CUDA 12 (CUDA 13 builds dropped Pascal cards like the GTX 1060), plus its CUDA runtime
 $llama = Join-Path $Dir "llama.cpp"
 if (-not (Test-Path (Join-Path $llama "llama-server.exe"))) {
     New-Item -ItemType Directory -Force -Path $llama | Out-Null
-    $release = Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
-    $assets = $release.assets | Where-Object { $_.name -match "win-cuda-12[.\d]*-x64\.zip$" }
-    if (-not $assets) { throw "No CUDA 12 Windows build in llama.cpp $($release.tag_name)" }
+    # The newest build release (tags b<number>) with CUDA 12 files: GitHub's "latest" can be another kind of release
+    $cuda12 = "win-cuda-12[.\d]*-x64\.zip$"
+    $release = Invoke-RestMethod "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=30" |
+        Where-Object { $_.tag_name -match "^b\d+$" -and ($_.assets.name -match $cuda12) } | Select-Object -First 1
+    if (-not $release) { throw "No recent llama.cpp build with CUDA 12 Windows files" }
+    $assets = $release.assets | Where-Object { $_.name -match $cuda12 }
+    Write-Host "llama.cpp $($release.tag_name)"
     foreach ($a in $assets) {   # llama-<tag>-bin-win-cuda-12.x-x64.zip and cudart-llama-bin-win-cuda-12.x-x64.zip
         $zip = Join-Path $env:TEMP $a.name
         Write-Host "Downloading $($a.name)"
