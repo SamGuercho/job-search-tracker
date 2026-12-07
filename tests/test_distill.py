@@ -1024,6 +1024,20 @@ class DistillMonitorTests(unittest.TestCase):
         self.assertEqual((body["runs"], body["running"], body["to_tag"]), ([], False, 0))
         self.assertEqual(self.client.get("/api/distill/runs/nope").status_code, 404)
 
+    def test_unlimited_cap_does_not_break_the_page(self):
+        conn = store.connect()
+        new = store.start_run(conn, "eval", "new", {}, {"max_usd_claude_total": float("inf"), "max_hours": 72.0})
+        conn.execute("UPDATE runs SET caps_json = ? WHERE run_id = ?",         # one saved before the fix
+                     ('{"max_usd_claude_total": Infinity}', store.start_run(conn, "eval", "old", {})))
+        conn.commit()
+        conn.close()
+        r = self.client.get("/api/distill/overview")
+        self.assertEqual(r.status_code, 200)
+        caps = {x["name"]: x["caps"] for x in r.json()["runs"]}
+        self.assertEqual(caps["new"], {"max_usd_claude_total": None, "max_hours": 72.0})
+        self.assertEqual(caps["old"], {"max_usd_claude_total": None})
+        self.assertEqual(self.client.get(f"/api/distill/runs/{new}").status_code, 200)
+
     def test_runs_curves_costs_and_tagging(self):
         run_id = self.seed()
         overview = self.client.get("/api/distill/overview").json()

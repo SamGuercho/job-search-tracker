@@ -11,6 +11,11 @@ from jobtracker.distill.budget import load_caps
 MAX_POINTS = 400   # per curve: longer series are thinned evenly (the last point is always kept)
 
 
+def _loads(text: str):
+    """json.loads, with Infinity/NaN (an unlimited cap Python saved) read as null: a response can't carry them."""
+    return json.loads(text, parse_constant=lambda _: None)
+
+
 def _cost_by_run(conn: sqlite3.Connection) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for r in conn.execute("SELECT run_id, source, SUM(usd) AS usd FROM costs GROUP BY run_id, source"):
@@ -39,8 +44,8 @@ def overview(conn: sqlite3.Connection) -> dict:
     runs = []
     for r in conn.execute("SELECT * FROM runs ORDER BY started_ns DESC"):
         run = dict(r)
-        run["caps"] = json.loads(run.pop("caps_json") or "{}")
-        run["config"] = json.loads(run.pop("config_json") or "{}")
+        run["caps"] = _loads(run.pop("caps_json") or "{}")
+        run["config"] = _loads(run.pop("config_json") or "{}")
         run["cost"] = costs.get(run["run_id"], {"api": 0.0, "gpu": 0.0})
         run["hours"] = round(((run["ended_ns"] or time.time_ns()) - run["started_ns"]) / 3.6e12, 2)
         run["models"] = models(run["config"])
@@ -68,8 +73,8 @@ def run(conn: sqlite3.Connection, run_id: str) -> dict | None:
     if not row:
         return None
     out = dict(row)
-    out["caps"] = json.loads(out.pop("caps_json") or "{}")
-    out["config"] = json.loads(out.pop("config_json") or "{}")
+    out["caps"] = _loads(out.pop("caps_json") or "{}")
+    out["config"] = _loads(out.pop("config_json") or "{}")
     series: dict[str, list] = {}
     for m in conn.execute("SELECT name, step, value FROM metrics WHERE run_id = ? ORDER BY name, step, ts_ns",
                           (run_id,)):
@@ -88,7 +93,7 @@ def run(conn: sqlite3.Connection, run_id: str) -> dict | None:
         "SELECT p.checks_json, p.latency_ms, e.task, e.source FROM predictions p JOIN examples e USING (example_id)"
         " WHERE p.run_id = ?", (run_id,))]
     out["predictions"] = {"n": len(preds),
-                          "correct": sum(1 for p in preds if json.loads(p["checks_json"]).get("correct") is True)}
+                          "correct": sum(1 for p in preds if _loads(p["checks_json"]).get("correct") is True)}
     return out
 
 
@@ -107,7 +112,7 @@ def tag_sets(conn: sqlite3.Connection) -> dict:
     sets = []
     for r in rows:
         d = {k: r[k] for k in r.keys()}
-        cfg = json.loads(d.pop("config_json") or "{}")
+        cfg = _loads(d.pop("config_json") or "{}")
         for k in ("owner", "auto", "bad", "ok", "teacher"):
             d[k] = d[k] or 0
         d["kind"] = "teacher" if d["teacher"] == d["total"] else "model"
@@ -146,14 +151,14 @@ def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool 
         f" LEFT JOIN annotations a ON a.prediction_id = p.id WHERE {' AND '.join(where)} ORDER BY p.id", args).fetchall()
     items = []
     for r in rows:
-        checks, judge = json.loads(r["checks_json"]), json.loads(r["judge_json"])
+        checks, judge = _loads(r["checks_json"]), _loads(r["judge_json"])
         items.append({"id": r["id"], "run_id": r["run_id"], "example_id": r["example_id"], "task": r["task"],
                       "role_family": r["role_family"], "difficulty": r["difficulty"], "source": r["source"],
-                      "input": json.loads(r["input_json"]), "target": json.loads(r["target_json"] or "null"),
-                      "output": json.loads(r["output_json"]), "checks": checks, "judge": judge,
+                      "input": _loads(r["input_json"]), "target": _loads(r["target_json"] or "null"),
+                      "output": _loads(r["output_json"]), "checks": checks, "judge": judge,
                       "latency_ms": r["latency_ms"],
                       "annotation": None if r["verdict"] is None else
-                      {"verdict": r["verdict"], "reasons": json.loads(r["reasons_json"]), "note": r["note"],
+                      {"verdict": r["verdict"], "reasons": _loads(r["reasons_json"]), "note": r["note"],
                        "by": r["by"] or "owner"}})
     # a sample of the teacher's labels keeps its own, stable order (the tagger lists it); model outputs: most useful first
     if not (run_id and items and all(x["checks"].get("teacher_label") for x in items)):
@@ -169,7 +174,7 @@ def review(conn: sqlite3.Connection, run_id: str | None = None, only_todo: bool 
                          (run_id,)).fetchone()
         if r:
             run = dict(r)
-            cfg = json.loads(run.pop("config_json") or "{}")
+            cfg = _loads(run.pop("config_json") or "{}")
             teacher = bool(items) and all(x["checks"].get("teacher_label") for x in items)
             run["task_type"] = cfg.get("task_type") or ("mixed" if teacher else "model-output-review")
     return {"items": items[:limit], "total": len(items), "counts": counts, "reasons": store.REASONS,
