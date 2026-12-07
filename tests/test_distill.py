@@ -934,6 +934,7 @@ class PlainRewriterTests(unittest.TestCase):
 
     def run_case(self, answers: list[str]) -> tuple[dict, list[str]]:
         from unittest import mock
+
         from jobtracker.services.master_cv import Bullet
         prompts = []
         r = PlainRewriter(url="http://x")

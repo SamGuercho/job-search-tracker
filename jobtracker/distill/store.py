@@ -138,7 +138,8 @@ def start_run(conn, phase: str, name: str, cfg: dict, caps: dict | None = None, 
     conn.execute("INSERT INTO runs (run_id, phase, name, status, config_json, config_hash, data_version, caps_json,"
                  " started_ns) VALUES (?,?,?,?,?,?,?,?,?)",
                  (run_id, phase, name, "running", json.dumps(cfg, default=str), config_hash(cfg), data_version,
-                  json.dumps({k: v if not isinstance(v, float) or math.isfinite(v) else None for k, v in (caps or {}).items()}),
+                  json.dumps({k: v if not isinstance(v, float) or math.isfinite(v) else None
+                              for k, v in (caps or {}).items()}),
                   time.time_ns()))
     conn.commit()
     return run_id
