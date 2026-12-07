@@ -15,7 +15,7 @@ $ProgressPreference = "SilentlyContinue"   # Windows PowerShell 5 downloads many
 
 # 1. llama.cpp built for CUDA 12 (CUDA 13 builds dropped Pascal cards like the GTX 1060), plus its CUDA runtime
 $llama = Join-Path $Dir "llama.cpp"
-if (-not (Test-Path (Join-Path $llama "llama-server.exe"))) {
+if (-not ((Test-Path (Join-Path $llama "llama-server.exe")) -and (Test-Path (Join-Path $llama "cudart64_12.dll")))) {
     New-Item -ItemType Directory -Force -Path $llama | Out-Null
     # The newest build release (tags b<number>) with CUDA 12 files: GitHub's "latest" can be another kind of release
     $cuda12 = "win-cuda-12[.\d]*-x64\.zip$"
