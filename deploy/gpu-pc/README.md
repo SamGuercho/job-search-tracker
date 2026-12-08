@@ -30,8 +30,9 @@ The rest can be done over SSH.
    ```
    It installs llama.cpp's CUDA 12 build in `C:\JobSearch\llama.cpp`, opens port 8080 to Tailscale addresses
    only, and registers two tasks that run as SYSTEM, without a login:
-   - **JobSearch llama-server** (at boot): `start-llama.ps1` runs `llama-server` on the GPU and restarts it when it
-     exits or after the PC wakes from sleep (the GPU's memory is lost in sleep). Log: `C:\JobSearch\llama-server.log`.
+   - **JobSearch llama-server** (at boot): `start-llama.ps1` runs `llama-server` on the GPU, 4 requests at once
+     (a job's variants arrive together), and restarts it when it exits or after the PC wakes from sleep (the GPU's
+     memory is lost in sleep). Log: `C:\JobSearch\llama-server.log`.
    - **JobSearch awake hours** (09:00, waking the PC, and at boot): `keep-awake.ps1` keeps it awake until 22:00.
      After that the 15-minute idle timeout puts it to sleep, unless someone is using it.
 3. Check: `curl http://127.0.0.1:8080/health` on the PC answers 200 once the model is loaded.

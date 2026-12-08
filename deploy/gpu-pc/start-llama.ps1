@@ -5,13 +5,14 @@ param(
     [string]$Dir = "C:\JobSearch",
     [string]$Base = "Qwen3-1.7B-Q4_K_M.gguf",
     [string]$Adapter = "adapter.gguf",
-    [int]$Port = 8080
+    [int]$Port = 8080,
+    [int]$Slots = 4        # requests served at once (a job's variants arrive together); 4096 tokens of context each
 )
 $exe = Join-Path $Dir "llama.cpp\llama-server.exe"
 $models = Join-Path $Dir "models"
 $log = Join-Path $Dir "llama-server.log"
 $llamaArgs = @("-m", (Join-Path $models $Base), "--lora", (Join-Path $models $Adapter),
-          "-ngl", "99", "-c", "4096", "-np", "1", "--jinja", "--host", "0.0.0.0", "--port", "$Port")
+          "-ngl", "99", "-c", "$(4096 * $Slots)", "-np", "$Slots", "--jinja", "--host", "0.0.0.0", "--port", "$Port")
 
 while ($true) {
     Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
