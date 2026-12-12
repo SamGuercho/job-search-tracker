@@ -2,6 +2,7 @@
 import { call, fileUrl, upload } from "../api.js";
 import { attempt, chatHref, chips, companyLogo, confirmSheet, daysBadge, field, formatDate, h, joinList, mapsUrl, markdown, matchPanel, modal, mount, readForm, sendPdfButton, studyRow, toast } from "../ui.js";
 import { processCard } from "./process-graph.js";
+import { interviewsCard } from "./interviews.js";
 import { recordingsCard } from "./recordings.js";
 
 export async function renderCompany(root, id) {
@@ -11,6 +12,8 @@ export async function renderCompany(root, id) {
   let practiceLog = await call("practice.history", { company: id });  // newest first
   let prepLanguage = (await call("profile.get").catch(() => null))?.interview_language || "English";
   const recordings = recordingsCard(company, info);
+  const interviews = interviewsCard(company, info, { language: () => prepLanguage });
+  let checked = await sharedChecks();  // the shared prep's assumptions, as checked in the interview notes
   let review = null;   // last AI review of the summary, kept across re-renders
   let network = await call("linkedin.contacts", { company: id }).catch(() => null);  // LinkedIn contacts there
   let courses = await call("learning.courses", { company: id }).catch(() => []);   // study sessions for this prep
@@ -89,7 +92,16 @@ export async function renderCompany(root, id) {
 
   // --------------------------------------------------------- process graph
   // The graph keeps its own state (selection, forms); it re-renders the page after each change.
-  const process = () => processCard(company, { stepTypes: info.step_types, askHeard: mailConnected, onChange: async () => { await reload(); render(); } });
+  const process = () => processCard(company, { stepTypes: info.step_types, askHeard: mailConnected, onChange: async () => { await reload(); interviews.refresh(); render(); } });
+
+  // Every checked assumption of the application, by claim (latest wins)
+  async function sharedChecks() {
+    const steps = await call("interview.list", { company: id }).catch(() => []);
+    const all = await Promise.all(steps.map((s) => call("interview.notes.get", { company: id, step: s.step }).catch(() => null)));
+    const out = {};
+    for (const n of all.filter(Boolean)) for (const c of n.checks) if (c.verdict !== "unchecked") out[c.claim.trim().toLowerCase()] = { ...c, step: n.step_name };
+    return out;
+  }
 
   // ---------------------------------------------------------------- details
   const select = (name, options, value) => h("select", { name },
@@ -366,7 +378,8 @@ export async function renderCompany(root, id) {
       title: "Language of the prep (e.g. Hebrew for an HR round in Hebrew)", onchange: (e) => { prepLanguage = e.target.value; },
     }, [["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French"]].map(([v, label]) => h("option", { value: v, selected: v === prepLanguage }, label)));
     return h("div", { class: "card prep" },
-      h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview prep"), h("span", { class: "spacer" }), language, start),
+      h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview prep (shared)"), h("span", { class: "spacer" }), language, start),
+      h("p", { class: "small muted", style: "margin:2px 0 0" }, "Company research, the likely process and the technical exercises, written once for all the interviews. Each interview has its own prep above."),
       info.premium && !running && h("p", { class: "small muted", style: "margin:4px 0 0; text-align:right" }, "Covered by your ChatGPT plan: no API cost."),
       !p && h("p", { class: "muted" }, info.premium
         ? "Research on the company, the likely interview process, technical exercises with solutions and grading rubrics, and the story questions to expect. Takes a few minutes."
@@ -473,6 +486,15 @@ export async function renderCompany(root, id) {
         h("span", { class: "spacer" }), versionPicker(p)),
       section("The company", markdown(r.company_summary), true),
       section("Likely interview process", markdown(r.interview_process)),
+      (r.assumptions || []).length > 0 && section(`Assumptions to check (${r.assumptions.length})`, h("ul", {}, r.assumptions.map((a) => {
+        const c = checked[a.claim.trim().toLowerCase()];
+        return h("li", { dir: "auto" },
+          h("span", { class: c?.verdict === "wrong" ? "strike" : "" }, a.claim), h("span", { class: "small muted" }, ` (${a.basis})`), " ",
+          c?.verdict === "right" && h("span", { class: "chip ok", title: `Checked after: ${c.step}` }, "✓ right"),
+          c?.verdict === "unclear" && h("span", { class: "chip warn", title: `Checked after: ${c.step}` }, "partly"),
+          c?.verdict === "wrong" && h("span", { class: "chip bad", title: `Checked after: ${c.step}` }, "✗ wrong"),
+          c?.correction && h("div", { class: "small" }, h("b", {}, "Actually: "), c.correction));
+      })), (r.assumptions || []).some((a) => checked[a.claim.trim().toLowerCase()]?.verdict === "wrong")),
       section("Focus topics", h("ul", {}, r.focus_topics.map((t) => h("li", { dir: "auto" }, t)))),
       section("Your angle", markdown(r.candidate_angle)),
       technical.length > 0 && h("h3", {}, `Technical exercises (${technical.length})`),
@@ -534,6 +556,7 @@ export async function renderCompany(root, id) {
     mount(root, header(),
       h("div", { class: "stack" },
         process(),
+        interviews,
         prepCard(),
         studyCard(),
         recordings,

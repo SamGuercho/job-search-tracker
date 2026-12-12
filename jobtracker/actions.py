@@ -50,6 +50,7 @@ from .services import (
     cv_score,
     draft_runs,
     headlines,
+    interviews,
     jd_match,
     jobs,
     keyword_stats,
@@ -65,6 +66,7 @@ from .services import (
     profile,
     push,
     recordings,
+    rehearsal,
     rules,
     stories,
     today,
@@ -198,7 +200,7 @@ def _prep_view(p) -> dict | None:
 
 
 @action("prep.get")
-def prep_get(company: str, version: Optional[str] = None):
+def prep_get(company: str, version: Optional[str] = None, step: str = ""):
     """The interview prep pack of an application (company research, likely interview process, focus topics,
     exercises with reference solution and a 10-point grading rubric, questions to ask), or null if none: the
     latest finished one, or `version` (an id from `versions`). `status` is running (being written, takes
@@ -206,15 +208,79 @@ def prep_get(company: str, version: Optional[str] = None):
     "technical" (a reference solution) or "story" (a "tell me about a time…" question: `stories` names the
     user's stories that answer it, `solution` says how to answer, never a model story). To practice with the
     user: give one exercise's prompt at a time, wait for their answer, grade it against the rubric (score /10,
-    points hit and missed), record it with practice.record, then show the solution if they want it."""
-    p = prep.get(company, version)
+    points hit and missed), record it with practice.record, then show the solution if they want it.
+    `step` (a process step id or name): that interview's own prep instead (`step_result`: what the interview
+    checks, the candidate's thread and pitch, why us, likely questions, sensitive points, what to find out,
+    assumptions to check; `my_pitch`: the user's own rehearsed pitch, which wins over the drafted one)."""
+    p = prep.get(company, version, step)
     if p is None:
         return None
-    run = prep.latest_run(company)
+    run = prep.latest_run(company, step)
     return {**_prep_view(p),
             "versions": [{"id": v.id, "finished_at": v.finished_at, "by": v.by}
-                         for v in prep.versions(company) if v.status == "done"],
+                         for v in prep.versions(company, step) if v.status == "done"],
             "run": _prep_view(run) if run and run.id != p.id else None}
+
+
+@action("prep.set_pitch")
+def prep_set_pitch(company: str, step: str, pitch: str):
+    """Save the user's own "tell me about yourself" pitch for one interview (e.g. the final version after a
+    rehearsal, in their words). "" goes back to the drafted pitch."""
+    return _prep_view(prep.set_pitch(company, step, pitch))
+
+
+@action("interview.list")
+def interview_list(company: str):
+    """An application's interviews (process steps), in order: date, state, whether each has its own prep and
+    notes, and how many of its assumptions are still unchecked or were wrong."""
+    c = companies.resolve(company)
+    out = []
+    for n in interviews.interview_steps(c):
+        p = prep.get(c.id, step=n.id)
+        run = prep.latest_run(c.id, n.id)
+        note = interviews.get(c.id, n.id)
+        out.append({"step": n.id, "name": n.name, "type": n.type(), "state": n.state, "date": n.date, "time": n.time,
+                    "prep": p.status if p else None, "running": bool(run and run.status == "running"),
+                    "has_notes": bool(note["notes"] or note["interviewers"]),
+                    "unchecked": sum(1 for x in note["checks"] if x["verdict"] == "unchecked"),
+                    "wrong": sum(1 for x in note["checks"] if x["verdict"] == "wrong")})
+    return out
+
+
+@action("interview.notes.get")
+def interview_notes_get(company: str, step: str):
+    """One interview's notes: who ran it, what happened (`notes`), and `checks`: every assumption its prep (and
+    the shared prep) made, with a verdict (unchecked, right, wrong, unclear), the correction when wrong, and
+    `suggested` when the verdict was proposed by the AI and not confirmed by the user yet."""
+    return interviews.get(company, step)
+
+
+@action("interview.notes.save")
+def interview_notes_save(company: str, step: str, interviewers: Optional[str] = None, notes: Optional[str] = None,
+                         checks: Optional[list[dict]] = None):
+    """Save an interview's notes after it happened. `interviewers`: who ran it. `notes`: how it went, what was
+    asked, what they said about the role, the process and the next steps (replaces the old notes: include them).
+    `checks`: [{claim, verdict, correction}] with verdict right / wrong / unclear / unchecked; a wrong one needs
+    its `correction` (what was actually true). Only the user's facts. Corrections become facts for every later
+    prep and rehearsal of this application."""
+    return interviews.save(company, step, interviewers, notes, checks)
+
+
+@action("interview.notes.suggest")
+def interview_notes_suggest(company: str, step: str):
+    """Let the AI check the interview's assumptions against its notes (and its recording, if uploaded). Its
+    verdicts are saved as suggestions for the user to confirm; the user's own verdicts are kept."""
+    return interviews.suggest(company, step)
+
+
+@action("rehearsal.prompt")
+def rehearsal_prompt(company: str, step: str, channel: Literal["voice", "text"] = "text", language: str = ""):
+    """A mock-interview prompt for one interview (e.g. a phone screen with a recruiter), filled with the job, the
+    CV, the stories, the preps and what earlier interviews showed. Paste it in ChatGPT or Claude (voice or text);
+    the assistant can also run it itself in the chat: play the interviewer, then give the feedback, dig for the
+    missing real facts, propose a redo, and end with the final thread, pitch and why-us (save the pitch with
+    prep.set_pitch once the user agrees)."""
+    return rehearsal.prompt(company, step, channel, language)
 
 
 @action("practice.record")
@@ -480,26 +546,33 @@ def prep_status():
 
 
 @action("prep.start")
-def prep_start(company: str, exercises: int = 5, language: str = ""):
+def prep_start(company: str, exercises: int = 5, language: str = "", step: str = ""):
     """Start writing the interview prep for an application on the server (Codex with a strong model and web
     search; premium accounts only). Runs in the background for several minutes: check prep.get for the result.
     Replaces the previous prep (its file is archived). `language`: the language of the prep's text (e.g. Hebrew
-    for an HR round in Hebrew)."""
-    return _prep_view(prep.start(company, max(1, min(exercises, 10)), language))
+    for an HR round in Hebrew). `step`: prepare that interview only (a phone screen, an HR or a manager
+    interview…): its pitch, likely questions and sensitive points, built on the shared prep."""
+    return _prep_view(prep.start(company, max(1, min(exercises, 10)), language, step=step))
 
 
 @action("prep.brief")
-def prep_brief(company: str, exercises: int = 5, language: str = ""):
+def prep_brief(company: str, exercises: int = 5, language: str = "", step: str = ""):
     """For an AI client writing the prep itself (e.g. Codex or Claude through MCP): the coaching instructions,
     the application and CV context, and the JSON schema to fill. Follow the instructions (research with web
-    search), then call prep.save with the JSON object."""
+    search), then call prep.save with the JSON object. `step`: one interview's prep instead (save it with the
+    same `step`)."""
+    if step:
+        return prep.step_brief(company, step, language)
     return prep.brief(company, max(1, min(exercises, 10)), language)
 
 
 @action("prep.save")
-def prep_save(company: str, result: dict, by: str = "assistant via MCP"):
+def prep_save(company: str, result: dict, by: str = "assistant via MCP", step: str = ""):
     """Save an interview prep written from prep.brief: `result` must match the brief's output_schema. Replaces
-    the previous prep (its file is archived) and writes Interview_Prep.md in the company folder."""
+    the previous prep (its file is archived) and writes Interview_Prep.md in the company folder. `step`: the
+    interview it prepares, when the brief was for one."""
+    if step:
+        return _prep_view(prep.save_step(company, step, result, by))
     return _prep_view(prep.save(company, result, by))
 
 

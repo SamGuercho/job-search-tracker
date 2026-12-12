@@ -761,3 +761,15 @@ button.chip.pick.on { background: var(--accent); color: var(--on-accent); border
 .draft-edit-row { display: flex; gap: 6px; align-items: baseline; }
 .draft-edit { flex: 1; width: 100%; font: inherit; line-height: 1.5; resize: vertical; }
 .drafts-feedback { align-items: center; gap: 4px; margin-top: 2px; }
+
+/* Interviews card: one block per interview; assumption checks */
+.interviews details.interview { border-top: 1px solid var(--border); padding: 8px 0; }
+.interviews details.interview > summary { cursor: pointer; }
+.interviews .thread { background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; }
+.interviews .assumption { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.interviews .assumption.right { border-color: var(--green); }
+.interviews .assumption.wrong { border-color: var(--red); }
+.interviews .assumption.unclear { border-color: var(--amber); }
+.strike { text-decoration: line-through; opacity: .7; }
+.row.wrap { flex-wrap: wrap; }
+.interviews .assumption input { width: 100%; }

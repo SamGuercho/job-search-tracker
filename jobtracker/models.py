@@ -565,6 +565,11 @@ class Exercise(BaseModel):
         return data
 
 
+class Assumption(BaseModel):
+    claim: str           # one checkable statement about the interviews ("The first call is 30 min with a recruiter")
+    basis: str           # where it comes from: a source, what candidates report, or "guess"
+
+
 class PrepResult(BaseModel):
     company_summary: str        # what the company does, products, customers, tech, recent news (markdown)
     interview_process: str      # likely stages and format, and what each one tests (markdown)
@@ -573,6 +578,27 @@ class PrepResult(BaseModel):
     exercises: list[Exercise]
     questions_to_ask: list[str]
     sources: list[str]          # URLs the research used
+    assumptions: list[Assumption] = []  # what the prep assumes about the process, checked after each interview
+
+
+class LikelyQuestion(BaseModel):
+    question: str        # as this interviewer would ask it
+    why: str             # what they check with it
+    how_to_answer: str   # the beats, and which of the candidate's real experiences to use (never invented)
+
+
+class StepPrepResult(BaseModel):
+    """The prep of ONE interview (a process step): a phone screen, an HR interview, a manager interview… The company
+    research and the technical exercises stay in the application's shared prep."""
+    stage_goal: str             # who runs it, the format, what they decide at the end (markdown)
+    thread: str                 # the one-sentence through-line of the candidate's story for this company
+    pitch: str                  # "Tell me about yourself", 60-90 s, present-past-future, CV facts only (markdown)
+    why_us: str                 # how to answer why this company / role / now, from the research and the CV (markdown)
+    likely_questions: list[LikelyQuestion]
+    sensitive_points: list[LikelyQuestion]  # gaps, short stints, career change, salary, notice, visa… and how to answer
+    to_find_out: list[str]      # what the candidate should learn in this interview (and questions to ask)
+    assumptions: list[Assumption]  # what this prep assumes about this interview, to check after it
+    sources: list[str]
 
 
 PrepStatus = Literal["running", "done", "error"]
@@ -588,6 +614,10 @@ class InterviewPrep(BaseModel):
     error: str = ""
     result: PrepResult | None = None
     file: str | None = None     # Interview_Prep.md in the company folder (relative to the output folder)
+    step: str = ""              # "" = the application's shared prep; else the process step (interview) it prepares
+    step_name: str = ""
+    step_result: StepPrepResult | None = None
+    my_pitch: str = ""          # the user's own pitch for this interview, as rehearsed (overrides the drafted one)
 
 
 class PrepBook(BaseModel):
@@ -827,3 +857,33 @@ class Recording(BaseModel):
 
 class RecordingBook(BaseModel):
     recordings: list[Recording] = []
+
+
+# ------------------------------------------------------------ interview notes
+# After each interview: what happened, and whether what the preps assumed was right. A wrong assumption gets a
+# correction, which every later prep treats as a fact.
+
+Verdict = Literal["unchecked", "right", "wrong", "unclear"]
+
+
+class AssumptionCheck(BaseModel):
+    claim: str
+    origin: str = ""            # "company" (the shared prep) or the step id whose prep made it
+    verdict: Verdict = "unchecked"
+    correction: str = ""        # what was actually true (when wrong or only partly right)
+    suggested: bool = False     # the verdict was proposed by the AI from the notes; the user has not confirmed it
+
+
+class InterviewNote(BaseModel):
+    id: str = Field(default_factory=new_id)
+    company_id: str
+    step: str                   # process step id
+    step_name: str = ""
+    updated_at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    interviewers: str = ""      # who ran it (names, roles)
+    notes: str = ""             # how it went, what was asked, what they said about the role and next steps
+    checks: list[AssumptionCheck] = []
+
+
+class InterviewNoteBook(BaseModel):
+    notes: list[InterviewNote] = []

@@ -9,6 +9,14 @@ answer. Two ways to get a model to do it:
   (users.is_premium), one prep at a time, in the background: it takes minutes.
 - any MCP client the user runs (Codex or Claude on their computer): prep.brief, then prep.save.
 
+Two kinds of prep, versioned separately:
+- the application's shared prep (step ""): company research, the likely process, technical exercises and story
+  questions. Written once per application (again when the user asks).
+- one prep per interview (a process step: phone screen, HR, hiring manager…): what this interview checks, the
+  candidate's thread and pitch for this company, likely questions, sensitive points. It builds on the shared prep
+  (no new company research) and on what earlier interviews showed (interview notes: corrected assumptions are
+  facts).
+
 The cheap in-app assistant then uses the saved exercises and rubrics to quiz the user and grade the answers.
 """
 from __future__ import annotations
@@ -21,11 +29,11 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .. import config, users
+from .. import config, guides, users
 from ..logs import log
-from ..models import InterviewPrep, PrepBook, PrepResult
+from ..models import InterviewPrep, PrepBook, PrepResult, StepPrepResult
 from ..storage import UserDocument
-from . import companies, files, master_cv, push, stories, usage
+from . import companies, files, interviews, master_cv, push, stories, usage
 
 store = UserDocument("preps.json", PrepBook)
 PREP_FILENAME = "Interview_Prep.md"
@@ -70,11 +78,50 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    signals, not a story), `common_mistakes`, `topic` (the theme, e.g. "Disagreeing with a manager"),
    `capability` "Behavioral", `difficulty`, and `estimated_min` 0 (story questions are never scheduled).
 6. Suggest smart questions the candidate can ask the interviewers.
+7. List in `assumptions` what this prep assumes about the interviews and that the candidate can check in them
+   (the stages and their order, who runs each one, the format and length, the topics, the language, the
+   tools allowed…): one short, checkable statement each, with its `basis` (a source, what candidates report, or
+   "guess"). 4 to 8 of them, the ones the prep depends on most.
 
+Facts from the candidate's real interviews (below, when there are any) override the research: never repeat an
+assumption they proved wrong. For `candidate_angle`, apply the guide at the end.
 Write all the text in {language}, concise and concrete (keep the JSON field names and the `category`,
 `difficulty`, `capability` and `competency` values in English, and story titles exactly as written). Use
 Markdown inside text fields. Do not run shell commands or edit files: research and answer only. Your final
 message must be the JSON object matching the given schema.
+"""
+
+STEP_INSTRUCTIONS = """You are an expert interview coach. Prepare the candidate below for ONE interview at
+{company}: "{step}" ({kind}). The company research and the technical exercises are already done (the shared
+prep, below): don't research the company again; use web search only for what this interview needs (who usually
+runs this stage at {company} or companies like it, its format, the salary range for this role and city).
+
+1. `stage_goal`: who most likely runs this interview, its format and length, and what they decide at the end
+   (what makes them pass the candidate to the next stage, and what makes them stop).
+2. `thread`: the one-sentence through-line that connects the candidate's real past to this job (see the guide).
+3. `pitch`: the candidate's answer to "Tell me about yourself" for THIS company and THIS interviewer, 60 to 90
+   seconds spoken, present-past-future, in the first person, ending on why this role is the next step. Only
+   facts from the CV, the stories and the notes below; where a strong pitch needs a fact the candidate hasn't
+   given (a number, a reason for a move), write [ask: …] in its place instead of inventing it.
+4. `why_us`: how to answer why this company, why this role, why now: the specific things to name (from the
+   research) and the candidate's experiences or values they connect to.
+5. `likely_questions`: the 6 to 10 questions this interviewer is most likely to ask, most likely first, each with
+   what they check and how to answer it with the candidate's real experience (name the CV achievement or story).
+   Story questions already in the shared prep: don't repeat them.
+6. `sensitive_points`: what in this candidate's profile this interviewer may see as a risk for this role (gaps,
+   short stints, a career change, a missing requirement, seniority, salary expectations, notice period, location
+   or work permit, the language) and how to answer each, briefly and calmly. Only real points from the CV and
+   the job; include salary expectations with a range to research or the range you found (with its source).
+7. `to_find_out`: what the candidate should learn in this interview (the next stages, the team, what success
+   looks like…), written as the questions to ask.
+8. `assumptions`: what this prep assumes about this interview and the candidate can check in it (who runs it,
+   length, format, the topics, the language…): 3 to 6 short checkable statements, each with its `basis`.
+
+Facts from the candidate's real interviews (below, when there are any) override everything else: never repeat
+an assumption they proved wrong. Apply the guide at the end. Write all the text in {language}, concise and
+concrete, Markdown inside text fields (keep the JSON field names in English). Never invent experience, numbers
+or reasons for the candidate. Do not run shell commands or edit files. Your final message must be the JSON
+object matching the given schema.
 """
 
 
@@ -109,6 +156,9 @@ def _context(company) -> str:
     lines = [f"Company: {c.name}", f"Position: {c.position or 'unknown'}", f"Website: {c.website or 'unknown'}",
              f"Job posting: {c.job_url or 'unknown'}", f"Location: {c.location or 'unknown'}",
              f"Seniority: {c.seniority or 'unknown'}", f"Stage reached: {c.process.stage()}"]
+    if c.salary_posted or c.salary_expectation:
+        lines.append(f"Salary posted: {c.salary_posted or 'unknown'}; candidate's expectation: "
+                     f"{c.salary_expectation or 'not set'}")
     if not c.info.is_empty():
         lines.append(f"\nWhat the candidate learned about {c.name} (from its website):\n{c.info.as_text()}")
     if c.notes.strip():
@@ -118,10 +168,14 @@ def _context(company) -> str:
     cv = master_cv.get_master().model_dump(mode="json", exclude_none=True)
     lines.append(f"\nCandidate's CV (JSON):\n{json.dumps(cv, ensure_ascii=False)[:20_000]}")
     from . import practice, recordings  # (they import prep)
-    interviews = recordings.summary_for_prep(c.id)
-    if interviews:
+    recorded = recordings.summary_for_prep(c.id)
+    if recorded:
         lines.append(f"\nWhat happened in the candidate's interviews at {c.name} so far (from recordings; prepare the "
-                     f"NEXT stage, build on what was asked and on what to improve):\n{interviews}")
+                     f"NEXT stage, build on what was asked and on what to improve):\n{recorded}")
+    real = interviews.summary_for_prep(c.id)
+    if real:
+        lines.append(f"\nWhat the candidate's real interviews at {c.name} showed (facts; they override the "
+                     f"research):\n{real}")
     history = practice.summary_for_prep()
     if history:
         lines.append(f"\nCandidate's practice history (all applications):\n{history}")
@@ -143,8 +197,42 @@ def brief(ref: str, exercises: int = 5, language: str = "", story_questions: int
                                        competencies=", ".join(c for c, _ in stories.COMPETENCIES),
                                        capabilities=", ".join(practice.known_capabilities()),
                                        language=language.strip() or _default_language())
-    return {"company_id": company.id, "company": company.name, "instructions": instructions,
+    return {"company_id": company.id, "company": company.name, "step": "", "kind": "company",
+            "instructions": instructions + "\n\n---\n\n" + guides.read("pitch"),
             "context": _context(company), "output_schema": strict_schema()}
+
+
+def _step_context(company, node) -> str:
+    lines = [_context(company), "", f"The interview to prepare: {node.name} ({node.type()})",
+             f"Date: {node.date or 'not set'}{(' ' + node.time) if node.time else ''}, planned length "
+             f"{node.duration_min} min" + (f", at {node.location}" if node.location else "")]
+    if node.notes.strip():
+        lines.append(f"Candidate's notes on this interview: {node.notes.strip()}")
+    shared = get(company.id)
+    if shared and shared.result:
+        r = shared.result
+        lines += ["", "The shared prep (already written):", f"Company: {r.company_summary}",
+                  f"Likely process: {r.interview_process}", f"Candidate's angle: {r.candidate_angle}",
+                  "Story questions already prepared: " + "; ".join(e.prompt for e in r.exercises if e.category == "story")]
+    else:
+        lines.append("\nNo shared prep yet: research the company briefly yourself (website, products, recent news).")
+    return "\n".join(lines)
+
+
+def step_brief(ref: str, step: str, language: str = "") -> dict:
+    """Everything a model needs to write one interview's prep."""
+    company = companies.resolve(ref)
+    node = interviews.step_node(company, step)
+    instructions = STEP_INSTRUCTIONS.format(company=company.name, step=node.name,
+                                            kind=CATEGORY_LABELS.get(node.type(), node.type()),
+                                            language=language.strip() or _default_language())
+    return {"company_id": company.id, "company": company.name, "step": node.id, "step_name": node.name,
+            "kind": "step", "instructions": instructions + "\n\n---\n\n" + guides.read("pitch"),
+            "context": _step_context(company, node), "output_schema": strict_schema(StepPrepResult)}
+
+
+CATEGORY_LABELS = {"hr": "HR / recruiter interview", "technical": "technical interview",
+                   "interview": "interview", "response": "first call", "other": "interview"}
 
 
 # ------------------------------------------------------------------ storage
@@ -152,29 +240,40 @@ def brief(ref: str, exercises: int = 5, language: str = "", story_questions: int
 MAX_VERSIONS = 10  # finished preps kept per application (older ones remain as archived .md files)
 
 
-def versions(ref: str) -> list[InterviewPrep]:
-    """Every version of an application's prep, oldest first (including a running or failed latest run)."""
+def versions(ref: str, step: str = "") -> list[InterviewPrep]:
+    """Every version of an application's shared prep (or of one interview's prep, `step` = its step id), oldest
+    first (including a running or failed latest run)."""
     company = companies.resolve(ref)
+    step = _step_id(company, step)
     out = []
-    for p in (p for p in store.load().preps if p.company_id == company.id):
+    for p in (p for p in store.load().preps if p.company_id == company.id and p.step == step):
         if p.status == "running" and _stale(p):
             p = _store(p.model_copy(update={"status": "error", "error": "Interrupted (the server restarted?). Try again."}))
         out.append(p)
     return sorted(out, key=lambda p: p.requested_at)
 
 
-def get(ref: str, version: str | None = None) -> InterviewPrep | None:
+def _step_id(company, step: str) -> str:
+    if not step:
+        return ""
+    try:
+        return company.process.node(step).id
+    except ValueError:
+        return step  # a deleted step: its preps stay findable by id
+
+
+def get(ref: str, version: str | None = None, step: str = "") -> InterviewPrep | None:
     """The latest finished prep (or the given version id); if none finished yet, the latest run."""
-    all_ = versions(ref)
+    all_ = versions(ref, step)
     if version:
         return next((p for p in all_ if p.id == version), None)
     done = [p for p in all_ if p.status == "done"]
     return done[-1] if done else (all_[-1] if all_ else None)
 
 
-def latest_run(ref: str) -> InterviewPrep | None:
+def latest_run(ref: str, step: str = "") -> InterviewPrep | None:
     """The newest run if it is newer than the shown prep and not finished (running, or failed)."""
-    all_ = versions(ref)
+    all_ = versions(ref, step)
     return all_[-1] if all_ and all_[-1].status != "done" else None
 
 
@@ -186,14 +285,14 @@ def _stale(prep: InterviewPrep) -> bool:
 def _store(prep: InterviewPrep) -> InterviewPrep:
     """Add a version, or replace the one with the same id (a run that finished). A finished run replaces the
     failed runs before it, and only the last MAX_VERSIONS finished preps are kept."""
+    same = lambda p: p.company_id == prep.company_id and p.step == prep.step  # noqa: E731
     with store.transaction() as book:
-        mine = [p for p in book.preps if p.company_id == prep.company_id and p.id != prep.id] + [prep]
+        mine = [p for p in book.preps if same(p) and p.id != prep.id] + [prep]
         if prep.status == "done":
             mine = [p for p in mine if p.status != "error"]
         done = [p for p in mine if p.status == "done"]
         dropped = {p.id for p in done[:-MAX_VERSIONS]} if len(done) > MAX_VERSIONS else set()
-        book.preps = [p for p in book.preps if p.company_id != prep.company_id] + \
-            [p for p in mine if p.id not in dropped]
+        book.preps = [p for p in book.preps if not same(p)] + [p for p in mine if p.id not in dropped]
     return prep
 
 
@@ -211,6 +310,55 @@ def save(ref: str, result: dict | PrepResult, by: str, run_id: str | None = None
     return _store(InterviewPrep(**({"id": run_id} if run_id else {}), company_id=company.id, status="done", by=by,
                                 result=parsed,
                                 finished_at=datetime.now().isoformat(timespec="seconds"), file=files.relative(path)))
+
+
+def save_step(ref: str, step: str, result: dict | StepPrepResult, by: str, run_id: str | None = None) -> InterviewPrep:
+    """Validate one interview's prep and store it as its newest version (Interview_Prep_<step>.md in the company
+    folder). The user's own rehearsed pitch is kept."""
+    company = companies.resolve(ref)
+    node = interviews.step_node(company, step)
+    parsed = result if isinstance(result, StepPrepResult) else StepPrepResult.model_validate(result)
+    if not parsed.pitch.strip():
+        raise ValueError("The interview prep has no pitch")
+    path = files.output_folder(company.name) / f"Interview_Prep_{_slug(node.name)}.md"
+    files.archive_previous(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(step_markdown(company.name, node.name, parsed), encoding="utf-8")
+    before = get(company.id, step=node.id)
+    return _store(InterviewPrep(**({"id": run_id} if run_id else {}), company_id=company.id, step=node.id,
+                                step_name=node.name, status="done", by=by, step_result=parsed,
+                                my_pitch=before.my_pitch if before else "",
+                                finished_at=datetime.now().isoformat(timespec="seconds"), file=files.relative(path)))
+
+
+def set_pitch(ref: str, step: str, pitch: str) -> InterviewPrep:
+    """Save the user's own pitch for an interview (as rehearsed); "" goes back to the drafted one."""
+    company = companies.resolve(ref)
+    node = interviews.step_node(company, step)
+    current = get(company.id, step=node.id)
+    if current is None or current.status != "done":
+        current = _store(InterviewPrep(company_id=company.id, step=node.id, step_name=node.name, status="done",
+                                       by="you", finished_at=datetime.now().isoformat(timespec="seconds")))
+    return _store(current.model_copy(update={"my_pitch": pitch.strip()}))
+
+
+def _slug(name: str) -> str:
+    return "".join(ch if ch.isalnum() else "_" for ch in name).strip("_")[:40] or "interview"
+
+
+def step_markdown(company: str, step: str, r: StepPrepResult) -> str:
+    def questions(items):
+        out = []
+        for q in items:
+            out += ["", f"### {q.question}", f"*What they check:* {q.why}", "", q.how_to_answer]
+        return out
+    return "\n".join([f"# {step} – {company}", "", "## This interview", r.stage_goal, "", "## Your thread", r.thread,
+                      "", "## Tell me about yourself", r.pitch, "", "## Why us, why this role, why now", r.why_us, "",
+                      "## Likely questions", *questions(r.likely_questions), "", "## Sensitive points",
+                      *questions(r.sensitive_points), "", "## To find out", *[f"- {q}" for q in r.to_find_out], "",
+                      "## Assumptions to check after the interview",
+                      *[f"- {a.claim} ({a.basis})" for a in r.assumptions], "",
+                      "## Sources", *[f"- {s}" for s in r.sources], ""])
 
 
 def markdown(name: str, position: str, r: PrepResult) -> str:
@@ -236,8 +384,10 @@ def markdown(name: str, position: str, r: PrepResult) -> str:
                 "**What they listen for (10 points)**", *[f"- {p.point} ({p.points})" for p in e.rubric], "",
                 "**A strong answer:** " + e.strong_answer, "", "**Common mistakes**",
                 *[f"- {m}" for m in e.common_mistakes], "", "</details>"]
-    out += ["", "## Questions to ask them", *[f"- {q}" for q in r.questions_to_ask], "",
-            "## Sources", *[f"- {s}" for s in r.sources], ""]
+    out += ["", "## Questions to ask them", *[f"- {q}" for q in r.questions_to_ask], ""]
+    if r.assumptions:
+        out += ["## Assumptions to check in the interviews", *[f"- {a.claim} ({a.basis})" for a in r.assumptions], ""]
+    out += ["## Sources", *[f"- {s}" for s in r.sources], ""]
     return "\n".join(out)
 
 
@@ -285,20 +435,23 @@ def _default_language() -> str:
     return profile.settings().interview_language or "English"
 
 
-def start(ref: str, exercises: int = 5, language: str = "", story_questions: int = STORY_QUESTIONS) -> InterviewPrep:
-    """Start a prep in the background (premium users only). Poll get() for the result."""
+def start(ref: str, exercises: int = 5, language: str = "", story_questions: int = STORY_QUESTIONS,
+          step: str = "") -> InterviewPrep:
+    """Start a prep in the background (premium users only): the shared one, or one interview's (`step`). Poll get()
+    for the result."""
     if not users.is_premium():
         raise PermissionError("Interview prep is for premium accounts (JOBTRACKER_PREMIUM).")
     status = codex_status()
     if not status["available"]:
         raise PrepUnavailable(status["reason"])
-    current = latest_run(ref)
+    company = companies.resolve(ref)
+    task = step_brief(company.id, step, language) if step else brief(company.id, exercises, language, story_questions)
+    current = latest_run(company.id, task["step"])
     if current and current.status == "running":
         return current
-    company = companies.resolve(ref)
-    task = brief(company.id, exercises, language, story_questions)
     by = f"codex {config.PREP_MODEL} ({config.PREP_EFFORT})"
-    prep = _store(InterviewPrep(company_id=company.id, status="running", by=by))
+    prep = _store(InterviewPrep(company_id=company.id, status="running", by=by, step=task["step"],
+                                step_name=task.get("step_name", "")))
     user = users.current()
     threading.Thread(target=_run, args=(user, company.id, prep.id, task, by), daemon=True,
                      name=f"prep-{company.id}").start()
@@ -311,20 +464,26 @@ def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
             started = time.monotonic()
             result = run_codex(task)
             usage.record_plan(config.PREP_MODEL, time.monotonic() - started)
-            save(company_id, result, by, run_id)
-            told = sum(1 for e in result.exercises if e.category == "story")
-            push.notify("Interview prep ready", f"{task['company']}: research, {len(result.exercises) - told} "
-                        f"exercises and {told} story questions.", f"/#/company/{company_id}", tag=f"prep:{company_id}")
+            if task["step"]:
+                save_step(company_id, task["step"], result, by, run_id)
+                push.notify("Interview prep ready", f"{task['company']}: {task['step_name']}: your pitch, likely "
+                            f"questions and sensitive points.", f"/#/company/{company_id}", tag=f"prep:{company_id}")
+            else:
+                save(company_id, result, by, run_id)
+                told = sum(1 for e in result.exercises if e.category == "story")
+                push.notify("Interview prep ready", f"{task['company']}: research, {len(result.exercises) - told} "
+                            f"exercises and {told} story questions.", f"/#/company/{company_id}", tag=f"prep:{company_id}")
             log.info("Interview prep done for %s", task["company"])
         except Exception as e:  # recorded on the prep, shown in the app
             log.warning("Interview prep failed for %s: %s", task["company"], e)
             push.notify("Interview prep failed", f"{task['company']}: open the application to see why and retry.",
                         f"/#/company/{company_id}", tag=f"prep:{company_id}")
             _store(InterviewPrep(id=run_id, company_id=company_id, status="error", by=by, error=str(e)[:2_000],
+                                 step=task["step"], step_name=task.get("step_name", ""),
                                  finished_at=datetime.now().isoformat(timespec="seconds")))
 
 
-def run_codex(task: dict) -> PrepResult:
+def run_codex(task: dict) -> PrepResult | StepPrepResult:
     """One non-interactive Codex run with web search, forced to answer in the prep schema."""
     with tempfile.TemporaryDirectory(prefix="prep-") as tmp:
         schema, answer = Path(tmp) / "schema.json", Path(tmp) / "answer.json"
@@ -344,4 +503,5 @@ def run_codex(task: dict) -> PrepResult:
             raise PrepUnavailable(f"Codex failed (exit {done.returncode}): {detail}")
         text = answer.read_text(encoding="utf-8").strip()
     start_, end = text.find("{"), text.rfind("}")  # tolerate a stray code fence around the JSON
-    return PrepResult.model_validate_json(text[start_:end + 1] if start_ >= 0 else text)
+    model = StepPrepResult if task.get("kind") == "step" else PrepResult
+    return model.model_validate_json(text[start_:end + 1] if start_ >= 0 else text)

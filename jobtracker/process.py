@@ -21,6 +21,7 @@ CATEGORIES = {"applied": "Applied", "response": "Response", "hr": "HR interview"
               "interview": "Other interview", "reference": "Reference check", "offer": "Offer", "other": "Other"}
 _CATEGORY_RULES = [  # first match wins
     ("offer", r"offer"), ("reference", r"reference"), ("applied", r"appl|sent|submitted"),
+    ("hr", r"phone (screen|interview|call)|recruiter (screen|call|interview)|\bhr\b"),
     ("response", r"response|repl|answer|got back|screen"),
     ("technical", r"technical|tech\b|coding|take.?home|home assignment|assignment|case|test|system design|live code"),
     ("hr", r"\bhr\b|recruit|talent|human resources|phone screen"),
