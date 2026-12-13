@@ -176,7 +176,7 @@ export function processCard(company, { onChange, stepTypes = {}, askHeard = fals
       field("Type (for analytics)", h("select", { name: "category" },
         h("option", { value: "" }, `Automatic (${stepTypes[inferred(n)] || "Other"})`),
         Object.entries(stepTypes).map(([k, label]) => h("option", { value: k, selected: n.category === k || (n.kind === "offer" && k === "offer") }, label)))),
-      field("Notes", h("textarea", { name: "notes", rows: 3, placeholder: "Who you met, questions asked, feedback…" }, n.notes), "wide"),
+      field("Notes", h("textarea", { name: "notes", rows: 3, placeholder: "What they told you to prepare (interview prep uses it), who you'll meet… After: questions asked, feedback" }, n.notes), "wide"),
       h("div", { class: "row wide" },
         h("span", { class: "small muted" }, "State:"),
         STATES.map(([s, label]) => h("button", {

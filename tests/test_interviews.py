@@ -56,6 +56,21 @@ class InterviewTests(unittest.TestCase):
         self.assertIn("Tell me about yourself", b["instructions"])  # the pitch guide is appended
         self.assertIn("pitch", b["output_schema"]["required"])
 
+    def test_what_the_company_said_to_prepare_reaches_both_preps(self):
+        registry.run("process.add_step", {"company": "Nimbus", "name": "Technical interview", "state": "planned",
+                                          "notes": "Recruiter: revise multi-country payroll rules and Excel lookups."})
+        registry.run("process.update_step", {"company": "Nimbus", "step": "Phone screen",
+                                             "fields": {"state": "done", "notes": "Met Dana."}})
+        shared = registry.run("prep.brief", {"company": "Nimbus"})
+        self.assertIn("revise multi-country payroll rules", shared["context"])
+        self.assertIn("Technical interview (to come", shared["context"])
+        self.assertLess(shared["context"].index("Technical interview (to come"),
+                        shared["context"].index("Phone screen (done"))  # the interviews to come first
+        self.assertIn("comes first", shared["instructions"])
+        step = registry.run("prep.brief", {"company": "Nimbus", "step": "Technical interview"})
+        self.assertIn("What the candidate noted about this interview", step["context"])
+        self.assertIn("revise multi-country payroll rules", step["context"])
+
     def test_notes_check_assumptions_and_corrections_feed_later_preps(self):
         prep.save_step("Nimbus", "Phone screen", STEP, "test")
         n = registry.run("interview.notes.get", {"company": "Nimbus", "step": "Phone screen"})

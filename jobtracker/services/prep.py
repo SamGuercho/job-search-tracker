@@ -84,7 +84,9 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    "guess"). 4 to 8 of them, the ones the prep depends on most.
 
 Facts from the candidate's real interviews (below, when there are any) override the research: never repeat an
-assumption they proved wrong. For `candidate_angle`, apply the guide at the end.
+assumption they proved wrong. What the company told the candidate about an interview to come (below, when there
+is any) comes first: the exercises cover those topics first, and the process and assumptions follow it, not the
+research. For `candidate_angle`, apply the guide at the end.
 Write all the text in {language}, concise and concrete (keep the JSON field names and the `category`,
 `difficulty`, `capability` and `competency` values in English, and story titles exactly as written). Use
 Markdown inside text fields. Do not run shell commands or edit files: research and answer only. Your final
@@ -118,7 +120,9 @@ runs this stage at {company} or companies like it, its format, the salary range 
    length, format, the topics, the language…): 3 to 6 short checkable statements, each with its `basis`.
 
 Facts from the candidate's real interviews (below, when there are any) override everything else: never repeat
-an assumption they proved wrong. Apply the guide at the end. Write all the text in {language}, concise and
+an assumption they proved wrong. What the company told the candidate about this interview (its notes, below)
+comes first: the format, likely questions, assumptions and what to find out follow it.
+Apply the guide at the end. Write all the text in {language}, concise and
 concrete, Markdown inside text fields (keep the JSON field names in English). Never invent experience, numbers
 or reasons for the candidate. Do not run shell commands or edit files. Your final message must be the JSON
 object matching the given schema.
@@ -163,6 +167,10 @@ def _context(company) -> str:
         lines.append(f"\nWhat the candidate learned about {c.name} (from its website):\n{c.info.as_text()}")
     if c.notes.strip():
         lines.append(f"\nCandidate's notes on this application (interviews so far, people met…):\n{c.notes.strip()}")
+    steps = _interview_notes(c)
+    if steps:
+        lines.append(f"\nWhat the candidate noted about each interview (for the interviews to come: what {c.name} told "
+                     f"them to prepare; it comes first):\n{steps}")
     if c.job_description.strip():
         lines.append(f"\nJob description:\n{c.job_description.strip()[:15_000]}")
     cv = master_cv.get_master().model_dump(mode="json", exclude_none=True)
@@ -183,6 +191,14 @@ def _context(company) -> str:
     lines.append("\nCandidate's stories (their story bank, for the story questions; titles are exact):\n"
                  + (bank or "- none written yet: every story question gets `stories` [] and points to CV achievements"))
     return "\n".join(lines)
+
+
+def _interview_notes(company) -> str:
+    """The notes written on each interview step, interviews to come first."""
+    steps = [n for n in interviews.interview_steps(company) if n.notes.strip()]
+    steps.sort(key=lambda n: n.state == "done")
+    return "\n".join(f"- {n.name} ({'done' if n.state == 'done' else 'to come'}"
+                     f"{', ' + n.date[:10] if n.date else ''}): {n.notes.strip()[:3_000]}" for n in steps)
 
 
 STORY_QUESTIONS = 4  # story questions per prep, on top of the technical exercises
@@ -207,7 +223,8 @@ def _step_context(company, node) -> str:
              f"Date: {node.date or 'not set'}{(' ' + node.time) if node.time else ''}, planned length "
              f"{node.duration_min} min" + (f", at {node.location}" if node.location else "")]
     if node.notes.strip():
-        lines.append(f"Candidate's notes on this interview: {node.notes.strip()}")
+        lines.append(f"What the candidate noted about this interview (what {company.name} told them to prepare comes "
+                     f"first): {node.notes.strip()}")
     shared = get(company.id)
     if shared and shared.result:
         r = shared.result
