@@ -671,15 +671,22 @@ def push_key():
 
 
 @action("push.subscribe")
-def push_subscribe(subscription: dict, timezone: str = "UTC", device: str = ""):
-    """Register this device for notifications (prep ready, debrief ready, interview and follow-up reminders)."""
-    return push.subscribe(subscription, timezone, device)
+def push_subscribe(subscription: dict, timezone: str = "UTC", device: str = "", replaces: str = ""):
+    """Register this device for notifications (prep ready, debrief ready, interview and follow-up reminders);
+    turns them on for the person. `replaces`: the device's previous endpoint, when its browser changed it."""
+    return push.subscribe(subscription, timezone, device, replaces)
 
 
 @action("push.unsubscribe")
-def push_unsubscribe(endpoint: str):
-    """Stop notifications on one device."""
-    return push.unsubscribe(endpoint)
+def push_unsubscribe(endpoint: str = "", everywhere: bool = False):
+    """Stop notifications on one device, or (`everywhere`) turn them off for the person on every device."""
+    return push.unsubscribe(endpoint, everywhere)
+
+
+@action("push.status")
+def push_status(endpoint: str = ""):
+    """Whether the person has notifications on, how many devices get them, and whether this device does."""
+    return push.status(endpoint)
 
 
 @action("push.devices")

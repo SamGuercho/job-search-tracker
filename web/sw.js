@@ -1,7 +1,7 @@
 // Service worker: makes the app installable and lets it open when the server can't be reached.
 // Network first (an update is always visible when online). The app's code is all saved at install, so every
 // page opens offline; the data shown offline is saved by the page itself (api.js), in another cache.
-const CACHE = "jobtracker-shell-v30";
+const CACHE = "jobtracker-shell-v31";
 const SHELL = ["/", "/css/styles.css", "/js/app.js", "/js/api.js", "/js/ui.js", "/js/viewer.js", "/js/views/analytics.js", "/js/views/chat.js", "/js/views/company.js", "/js/views/costs.js", "/js/views/cv.js", "/js/views/import.js", "/js/views/interviews.js", "/js/views/mail-miss.js", "/js/views/master.js", "/js/views/practice.js", "/js/views/process-graph.js", "/js/views/recordings.js", "/js/views/stories.js", "/js/views/today.js", "/js/views/tracker.js", "/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/logo-64.png", "/icons/badge-96.png"];
 
 self.addEventListener("install", (event) => {
@@ -53,6 +53,26 @@ self.addEventListener("push", (event) => {
     icon: "/icons/icon-192.png",  // the Ezri logo, in colour (beside the text)
     badge: "/icons/badge-96.png",  // status bar and header: Android draws only the alpha, so the ibex as a white silhouette
   }));
+});
+
+// The browser replaced this device's push address (it expired or was revoked): sign up again with the new one,
+// in place of the old, so notifications keep coming without opening the app.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    const act = async (name, payload) => {
+      const res = await fetch(`/api/actions/${name}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      if (!res.ok) throw new Error(`${name} failed (${res.status})`);
+      return (await res.json()).result;
+    };
+    const { public_key: key } = await act("push.key", {});
+    const raw = atob((key + "=".repeat((4 - (key.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+    const sub = event.newSubscription || await self.registration.pushManager.subscribe(
+      { userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
+    await act("push.subscribe", {
+      subscription: sub.toJSON(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      device: "", replaces: event.oldSubscription?.endpoint || "",
+    });
+  })().catch(() => { /* the app signs up again when it next opens */ }));
 });
 
 // Tapping a notification opens the page it is about (in the open app if there is one)

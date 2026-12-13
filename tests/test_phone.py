@@ -132,6 +132,24 @@ class PushTests(unittest.TestCase):
         self.assertEqual([d["endpoint"] for d in registry.run("push.devices", {})], ["https://push.example/1"])  # 410 dropped
         self.assertEqual(push.store.load().subscriptions[0].timezone, "UTC")
 
+    def test_choice_kept_with_the_person(self):
+        self.assertEqual(registry.run("push.status", {})["on"], False)  # never chosen, no device
+        self.subscribe()
+        st = registry.run("push.status", {"endpoint": "https://push.example/1"})
+        self.assertEqual((st["on"], st["this_device"]), (True, True))
+        # the browser lost it, or gave the device a new address: the device signs up again in place of the old one
+        registry.run("push.subscribe", {"subscription": {"endpoint": "https://push.example/2", "keys": {}},
+                                        "replaces": "https://push.example/1"})
+        self.assertEqual([(d["endpoint"], d["device"]) for d in registry.run("push.devices", {})],
+                         [("https://push.example/2", "Android · Chrome (app)")])
+        self.assertFalse(registry.run("push.status", {"endpoint": "https://push.example/1"})["this_device"])
+        # one device stopping doesn't turn the choice off; "Turn off" does, on every device
+        registry.run("push.unsubscribe", {"endpoint": "https://push.example/2"})
+        self.assertTrue(registry.run("push.status", {})["on"])
+        self.subscribe()
+        registry.run("push.unsubscribe", {"everywhere": True})
+        self.assertEqual(registry.run("push.status", {}), {"on": False, "devices": 0, "this_device": False})
+
     def test_reminders_at_local_times_and_only_once(self):
         companies.create_company(name="Nimbus")
         c, n = schedule(time="10:00", location="Floor 3")

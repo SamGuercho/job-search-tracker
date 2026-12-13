@@ -120,6 +120,41 @@ function deviceName() {
   return `${os}${browser ? ` · ${browser}` : ""}${standalone ? " (app)" : ""}`;
 }
 
+// Subscribe this device and tell the server (which keeps the choice "notifications on" with the person's data).
+async function subscribeDevice(reg) {
+  const { public_key: key } = await call("push.key");
+  const sub = (await reg.pushManager.getSubscription())
+    || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  const previous = localStorage.getItem("pushEndpoint");
+  await call("push.subscribe", {
+    subscription: sub.toJSON(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, device: deviceName(),
+    replaces: previous && previous !== sub.endpoint ? previous : "",
+  });
+  localStorage.setItem("pushEndpoint", sub.endpoint);
+  return sub;
+}
+
+// Browsers drop a device's subscription now and then (offline for a while, an update, a new push address). The
+// choice is the person's, kept on the server: while it is on, each device signs itself up again when the app
+// opens or the connection comes back; when it was turned off (on another device), this one stops too.
+let pushSyncing = false;
+async function syncNotifications() {
+  if (!pushSupported || Notification.permission !== "granted" || pushSyncing || !navigator.onLine) return;
+  pushSyncing = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    const { on, this_device: registered } = await call("push.status", { endpoint: sub?.endpoint || "" });
+    if (on && !(sub && registered)) await subscribeDevice(reg);
+    else if (!on && sub) { await sub.unsubscribe(); localStorage.removeItem("pushEndpoint"); }
+  } catch { /* offline, or the browser wants a tap first: the 🔔 panel shows "Turn on" */ } finally {
+    pushSyncing = false;
+  }
+}
+syncNotifications();
+window.addEventListener("online", syncNotifications);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNotifications(); });
+
 async function notificationsPanel() {
   const box = h("div", { class: "stack-tight" });
   const draw = async () => {
@@ -129,14 +164,18 @@ async function notificationsPanel() {
         : "This browser can't receive notifications."));
     }
     const reg = await navigator.serviceWorker.ready;
+    await syncNotifications();  // signs this device up again if the choice is on and the browser dropped it
     const sub = await reg.pushManager.getSubscription();
     if (sub && Notification.permission === "granted") {
       return mount(box,
-        h("p", { class: "small" }, "✓ On for this device: interview reminders (the day before and 1 hour before), prep and debrief alerts, follow-ups due."),
+        h("p", { class: "small" }, "✓ On: interview reminders (the day before and 1 hour before), prep and debrief alerts, follow-ups due. Saved with your account: this device turns them back on by itself if it loses them."),
         h("div", { class: "row" },
           h("button", { onclick: () => attempt(() => call("push.test"), "Test sent") }, "Send a test"),
           h("button", {
-            onclick: async () => { await attempt(() => call("push.unsubscribe", { endpoint: sub.endpoint })); await sub.unsubscribe(); draw(); },
+            onclick: async () => {
+              if (await attempt(() => call("push.unsubscribe", { endpoint: sub.endpoint, everywhere: true }), "Notifications off on all your devices") === undefined) return;
+              await sub.unsubscribe(); localStorage.removeItem("pushEndpoint"); draw();
+            },
           }, "Turn off")));
     }
     mount(box,
@@ -146,11 +185,7 @@ async function notificationsPanel() {
         : h("button", {
           class: "primary", onclick: async () => {
             if ((await Notification.requestPermission()) !== "granted") return toast("Notifications were not allowed", true);
-            const { public_key: key } = await call("push.key");
-            const created = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
-            await attempt(() => call("push.subscribe", {
-              subscription: created.toJSON(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, device: deviceName(),
-            }), "Notifications on");
+            await attempt(() => subscribeDevice(reg), "Notifications on");
             draw();
           },
         }, "Turn on notifications"));
