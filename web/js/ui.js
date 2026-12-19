@@ -367,3 +367,20 @@ export function chatRequest(params) {
   }
   return { text, send: trusted && Boolean(text) };
 }
+
+/** Long text shortened to a few lines with a fade, and "Read more" when there is more (`lines`: lines shown). */
+export function clamp(content, lines = 6) {
+  const box = h("div", { class: "clamp", style: `--lines:${lines}` }, content);
+  const more = h("button", { class: "link small", style: "display:none", onclick: () => {
+    const open = box.classList.toggle("open");
+    more.textContent = open ? "Show less" : "Read more";
+  } }, "Read more");
+  requestAnimationFrame(() => { if (box.scrollHeight > box.clientHeight + 4) more.style.display = ""; else box.classList.add("open"); });
+  return h("div", {}, box, more);
+}
+
+/** Key facts as small tiles: [{label, value}]. */
+export function factTiles(facts) {
+  return facts?.length ? h("div", { class: "facts" }, facts.map((f) => h("div", { class: "fact" },
+    h("div", { class: "fact-label" }, f.label), h("div", { class: "fact-value", dir: "auto" }, f.value)))) : null;
+}

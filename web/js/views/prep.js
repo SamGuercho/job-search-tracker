@@ -2,7 +2,7 @@
 // next interview. On the left, "Company & role" (the shared prep: research, what the job needs, exercises) and each
 // interview (its own prep, flashcards, rehearsal and notes). One section and one tab at a time.
 import { call, fileUrl } from "../api.js";
-import { attempt, chatHref, companyLogo, confirmSheet, formatDate, h, markdown, mount, studyRow } from "../ui.js";
+import { attempt, chatHref, clamp, companyLogo, confirmSheet, factTiles, formatDate, h, markdown, mount, studyRow } from "../ui.js";
 import { domainList } from "./flashcards.js";
 import { interviewPanel } from "./interviews.js";
 
@@ -58,7 +58,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
     const r = next.readiness;
     const d = next.date && days(next.date);
     const when = next.date ? `${formatDate(next.date.slice(0, 10))}${next.time ? ` ${next.time}` : ""}${d >= 0 ? ` · ${d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`}` : ""}` : "no date yet";
-    const go = (t) => `#/company/${id}/prep/${next.step}?tab=${t}${t === "cards" ? "&quiz=1" : ""}`;
+    const go = (t) => `#/company/${id}/prep/${next.step}?tab=${t}`;
     return h("div", { class: "card prep-banner" },
       h("div", { class: "row", style: "flex-wrap:nowrap;align-items:flex-start" },
         h("div", { style: "flex:1;min-width:0" },
@@ -74,7 +74,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
               ? "No flashcards in this prep yet: prepare it again to get a deck and a readiness score."
               : "Not prepared yet: its prep writes the pitch, the likely questions and the flashcards.")),
         h("div", { class: "row", style: "flex:none" },
-          r ? h("a", { class: "btn primary", href: go("cards") }, r.reviewed ? "Continue quiz" : "Quiz me")
+          r ? h("a", { class: "btn primary", href: go("cards") }, "Flashcards")
             : h("a", { class: "btn", href: go("prep") }, "Open"))));
   };
 
@@ -88,7 +88,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
       item("company", "Company & role", sharedState === "running" ? "preparing…" : prep?.status === "done" ? "research, exercises" : "not prepared"),
       h("div", { class: "prep-nav-label small muted" }, "Interviews"),
       list.length ? list.map((s) => item(s.step, s.name,
-        [s.date && formatDate(s.date.slice(0, 10)), s.state === "done" && "done"].filter(Boolean).join(" · ") || (s.prep === "done" ? "prepared" : "not prepared"),
+        [info.interview_formats?.[s.format], s.date && formatDate(s.date.slice(0, 10)), s.state === "done" && "done"].filter(Boolean).join(" · "),
         h("span", { "data-ready": s.step }, s.readiness && h("span", { class: `chip ${LEVEL_CLS[s.readiness.level] || ""}` }, `${s.readiness.score}%`))))
         : h("p", { class: "small muted", style: "padding:0 10px" }, "No interview yet: add a step in the process on the application page."));
   };
@@ -137,9 +137,12 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
   const block = (title, content) => h("section", { class: "prep-block" }, h("h3", {}, title), h("div", { class: "md" }, content));
 
   const overview = (r) => [
-    block("The company", markdown(r.company_summary)),
-    block("Likely interview process", markdown(r.interview_process)),
-    block("Your angle", markdown(r.candidate_angle))];
+    r.one_liner && h("p", { class: "one-liner", dir: "auto" }, r.one_liner),
+    factTiles(r.glance),
+    block("The company", clamp(markdown(r.company_summary), r.glance?.length ? 4 : 7)),
+    h("div", { class: "prep-cols" },
+      block("Likely interview process", clamp(markdown(r.interview_process), 6)),
+      block("Your angle", clamp(markdown(r.candidate_angle), 6)))];
 
   const needs = (r) => [
     (r.domains || []).length

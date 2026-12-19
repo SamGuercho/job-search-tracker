@@ -840,3 +840,30 @@ button.link:hover { text-decoration: underline; }
   .prep-nav-item .small { display: none; }
   .prep-nav-name { white-space: nowrap; }
 }
+
+/* At a glance: a headline, key facts as tiles, long text shortened */
+.one-liner { font-size: 17px; line-height: 1.45; font-weight: 500; margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.fact { background: var(--surface-2); border-radius: var(--radius); padding: 8px 10px; }
+.fact-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.fact-value { font-weight: 600; margin-top: 2px; }
+.clamp { max-height: calc(var(--lines) * 1.5em); overflow: hidden; position: relative; }
+.clamp::after { content: ""; position: absolute; inset: auto 0 0 0; height: 2.5em; background: linear-gradient(transparent, var(--surface)); }
+.clamp.open { max-height: none; }
+.clamp.open::after { display: none; }
+.clamp > :first-child { margin-top: 0; }
+.prep-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
+.prep-cols .prep-block + .prep-block { margin-top: 0; }
+
+/* An interview's prep: every part at the same level */
+.thread-big { margin: 0; padding: 10px 14px; border-inline-start: 3px solid var(--accent); background: var(--accent-soft); border-radius: 6px; font-size: 15px; font-weight: 600; }
+.pitch { padding: 12px 14px; background: var(--surface-2); border-radius: var(--radius); font-size: 15px; line-height: 1.6; }
+.pitch p { margin: 0 0 8px; }
+.pitch p:last-child { margin: 0; }
+.qa-list { display: grid; gap: 6px; }
+.qa { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
+.qa > summary { cursor: pointer; font-weight: 600; }
+.qa[open] > summary { margin-bottom: 6px; }
+.qa.risk { border-inline-start: 3px solid var(--amber); }
+.find-out { margin: 0; padding-inline-start: 20px; }
+.find-out li + li { margin-top: 4px; }

@@ -36,7 +36,7 @@ from .models import (
     WeeklyGoals,
     WorkModel,
 )
-from .process import CATEGORIES, Node, NodeState
+from .process import CATEGORIES, FORMATS, Node, NodeState
 from .registry import action
 from .services import (
     analytics,
@@ -108,6 +108,7 @@ def _patch(p: BaseModel) -> dict:
 def app_info():
     """Static lists the UI needs: application statuses, step states, CV templates."""
     return {"statuses": STATUSES, "step_states": ["todo", "planned", "done"], "step_types": CATEGORIES,
+            "interview_formats": FORMATS,
             "work_models": WORK_MODELS, "source_types": SOURCE_TYPES,
             "templates": [{"name": t.name, "label": t.label} for t in TEMPLATES.values()],
             "llm_available": llm.available(), "user": users.current() or users.owner(),
@@ -243,7 +244,8 @@ def interview_list(company: str):
         p = prep.get(c.id, step=n.id)
         run = prep.latest_run(c.id, n.id)
         note = interviews.get(c.id, n.id)
-        out.append({"step": n.id, "name": n.name, "type": n.type(), "state": n.state, "date": n.date, "time": n.time,
+        out.append({"step": n.id, "name": n.name, "type": n.type(), "format": n.format(),
+                    "format_set": bool(n.interview_format), "state": n.state, "date": n.date, "time": n.time,
                     "prep": p.status if p else None, "running": bool(run and run.status == "running"),
                     "has_notes": bool(note["notes"] or note["interviewers"]),
                     "unchecked": sum(1 for x in note["checks"] if x["verdict"] == "unchecked"),
@@ -874,7 +876,8 @@ def process_add_branch(company: str, from_step: str, name: str, join: Optional[s
 @action("process.update_step")
 def process_update_step(company: str, step: str, fields: StepPatch):
     """Change a step: name, state (todo/planned/done), date, time ("14:30"), duration_min, location (address or
-    video link), notes, kind (step/offer)."""
+    video link), notes, kind (step/offer), interview_format (how the interview is run: screen, high_level,
+    live_coding, system_design, take_home, case_study, general; "" = guessed; its prep follows it)."""
     c, _ = companies.update_step(company, step, **_patch(fields))
     return _step_changed(c)
 

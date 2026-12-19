@@ -88,11 +88,21 @@ the feedback in speech (verdict and the top three fixes), then offer to write it
 Start now: say "Ready when you are" in character, and begin when the candidate answers.
 """
 
-PERSONAS = {
-    "hr": "a recruiter / HR interviewer making sure the candidate is the right fit before passing them on",
-    "technical": "a technical interviewer (the technical questions are prepared elsewhere: focus on the candidate's "
-                 "story, their projects, and how they work)",
-    "interview": "the interviewer for this stage (infer who from its name: hiring manager, team lead, founder…)",
+PERSONAS = {  # interview format (process.FORMATS) -> who the candidate faces
+    "screen": "a recruiter / HR interviewer making sure the candidate is the right fit before passing them on",
+    "high_level": "a technical interviewer in a high-level conversation, no coding: ask about the field's concepts "
+                  "and trade-offs and the candidate's projects, and follow up until the depth of their knowledge "
+                  "shows",
+    "live_coding": "a live coding interviewer: give one of the prepared problems (below), let the candidate clarify, "
+                   "ask them to think aloud and state the complexity, give a hint only when they are stuck, then "
+                   "ask for edge cases and tests",
+    "system_design": "a system design interviewer: give one of the prepared design prompts (below), answer the "
+                     "clarifying questions, push on scale, failures and trade-offs, and keep track of the time",
+    "take_home": "the engineer who reviewed the candidate's take-home: ask them to present it, then question their "
+                 "choices, the trade-offs, the validation and what they would do with more time",
+    "case_study": "a case interviewer: give one of the prepared cases (below), share numbers only when asked, and "
+                  "push for a structure, estimates and a clear recommendation",
+    "general": "the interviewer for this stage (infer who from its name: hiring manager, team lead, founder…)",
 }
 
 
@@ -129,6 +139,9 @@ def _prep_text(company_id: str, step_id: str) -> str:
                 f"Drafted pitch: {sp.my_pitch or r.pitch}", f"Why us: {r.why_us}",
                 "Likely questions: " + "; ".join(q.question for q in r.likely_questions),
                 "Sensitive points to probe: " + "; ".join(q.question for q in r.sensitive_points)]
+        if r.exercises:
+            out += ["Prepared exercises for this round (give one at a time; never show the solution):\n" +
+                    "\n".join(f"- {e.title}: {e.prompt}" for e in r.exercises)]
     elif sp and sp.my_pitch:
         out.append(f"The candidate's pitch so far: {sp.my_pitch}")
     return "\n\n".join(out) or "No prep yet: infer from the job and the CV."
@@ -138,7 +151,6 @@ def prompt(company: str, step: str, channel: str = "voice", language: str = "") 
     """The rehearsal prompt for one interview, filled in."""
     c = companies.resolve(company)
     node = interviews.step_node(c, step)
-    kind = node.type() if node.type() in PERSONAS else ("hr" if node.type() == "response" else "interview")
     job = (c.job_description or "").strip()[:12_000] or f"{c.position} at {c.name} (no job description saved)"
     pay = "; ".join(x for x in [f"salary posted: {c.salary_posted}" if c.salary_posted else "",
                                 f"the candidate's expectation: {c.salary_expectation}" if c.salary_expectation else ""] if x)
@@ -147,7 +159,7 @@ def prompt(company: str, step: str, channel: str = "voice", language: str = "") 
     from .prep import _default_language
     text = TEMPLATE.format(
         company=c.name, role=f"{c.position or 'unknown'}" + (f" ({c.seniority})" if c.seniority else ""),
-        step=node.name, persona=PERSONAS[kind], minutes=node.duration_min or 30,
+        step=node.name, persona=PERSONAS[node.format()], minutes=node.duration_min or 30,
         language=language.strip() or _default_language(), channel=channel, guide=guides.read("pitch"),
         job=job, cv=cv_text() or "(no CV saved)", stories=stories.summary_for_prep() or "(none written yet)",
         prep=_prep_text(c.id, node.id), real=interviews.summary_for_prep(c.id) or "(none yet)")

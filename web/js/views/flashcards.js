@@ -30,7 +30,6 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
   let deck = null;
   let topic = "all";
   let onlyToReview = false;
-  let browsing = false;  // the card grid is shown on demand: the quiz is the main way in
   let quiz = null;   // {queue: [n…], i, answer, revealed, review}
   const flipped = new Set();
 
@@ -66,7 +65,8 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
           h("div", { class: "row small" }, h("span", { class: `chip ${cls}` }, label),
             h("span", { class: "muted" }, `${r.reviewed} / ${r.total} answered`)),
           bar(r.score)),
-        !quiz && h("button", { class: "small primary", onclick: startQuiz }, r.reviewed ? "Continue quiz" : "Quiz me")),
+        !quiz && h("button", { class: "small", title: "One card at a time, the weakest first; type your answer and let the AI check it",
+          onclick: startQuiz }, topic === "all" ? "Quiz me" : `Quiz me on ${topic}`)),
       h("div", { class: "small muted" }, split, weak));
   };
 
@@ -158,17 +158,23 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
       return mount(root, h("p", { class: "small muted" },
         "No flashcards yet: prepare this interview again to get its deck (the questions to check yourself on, with the expected answers)."));
     }
+    // categories (the domains, then the company, role and behavioral themes), each with how many cards are known
     const topics = [...new Set(deck.cards.map((c) => c.topic))];
-    const tab = (id, label) => h("button", { class: `small chip${topic === id ? " on" : ""}`, onclick: () => { topic = id; draw(); } }, label);
+    const known = (cards) => cards.filter((c) => c.review?.verdict === "knew").length;
+    const tab = (id, label, cards) => h("button", { class: `small chip${topic === id ? " on" : ""}`, onclick: () => { topic = id; draw(); } },
+      label, h("span", { class: "muted" }, ` ${known(cards)}/${cards.length}`));
     const link = (label, onclick) => h("button", { class: "link small", onclick }, label);
     mount(root,
       scoreBlock(),
       !quiz && deck.domains?.length > 0 && h("details", {},
         h("summary", { class: "small" }, `What this job needs (${deck.domains.length} domains)`),
         domainList(deck.domains, deck.readiness.by_topic)),
-      quiz ? quizBlock() : h("div", { class: "row small" },
-        link(browsing ? "Hide the cards" : `Browse the ${deck.cards.length} cards`, () => { browsing = !browsing; draw(); }),
-        browsing && [
+      quiz ? quizBlock() : [
+        topics.length > 1 && h("div", { class: "row wrap fc-tabs" },
+          tab("all", "All", deck.cards),
+          topics.map((t) => tab(t, t, deck.cards.filter((c) => c.topic === t)))),
+        h("div", { class: "row small" },
+          h("span", { class: "muted" }, "Tap a card to see the answer, then mark it."),
           h("label", { class: "fc-filter muted" }, h("input", { type: "checkbox", checked: onlyToReview,
             onchange: (e) => { onlyToReview = e.target.checked; draw(); } }), "only to review"),
           h("span", { class: "spacer" }),
@@ -181,12 +187,9 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
             if (!(await confirmSheet("Every answer of this deck is forgotten and the readiness goes back to 0%.", { title: "Start over?", ok: "Reset" }))) return;
             const d = await attempt(() => call("flashcards.reset", { company: companyId, step }));
             if (d) set(d);
-          })]),
-      !quiz && browsing && [
-        topics.length > 1 && h("div", { class: "row wrap" },
-          tab("all", `All (${deck.cards.length})`),
-          topics.map((t) => tab(t, `${t} (${deck.cards.filter((c) => c.topic === t).length})`))),
-        h("div", { class: "fc-grid" }, shown().map(cardEl))]);
+          })),
+        shown().length ? h("div", { class: "fc-grid" }, shown().map(cardEl))
+          : h("p", { class: "small muted" }, "Every card here is known: untick “only to review” to see them all.")]);
   };
 
   draw();

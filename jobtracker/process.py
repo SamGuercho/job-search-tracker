@@ -19,6 +19,18 @@ NodeKind = Literal["step", "offer", "closed"]
 Category = Literal["", "applied", "response", "hr", "technical", "interview", "reference", "offer", "other"]
 CATEGORIES = {"applied": "Applied", "response": "Response", "hr": "HR interview", "technical": "Technical interview",
               "interview": "Other interview", "reference": "Reference check", "offer": "Offer", "other": "Other"}
+# How an interview is run: its prep, flashcards and rehearsal follow it. "" = guessed from the step (see format()).
+FORMATS = {"screen": "Recruiter / HR screen", "high_level": "High-level technical", "live_coding": "Live coding",
+           "system_design": "System design / whiteboard", "take_home": "Take-home", "case_study": "Case study",
+           "general": "Other interview (manager, team, final…)"}
+InterviewFormat = Literal["", "screen", "high_level", "live_coding", "system_design", "take_home", "case_study",
+                          "general"]
+_FORMAT_RULES = [  # first match wins, in the step's name, then (for technical steps) in its notes
+    ("take_home", r"take.?home|home.?(assignment|task|test|exercise)|assignment"),
+    ("live_coding", r"live.?cod|coding|leetcode|hackerrank|codility|codesignal|pair.?program|algorithm"),
+    ("system_design", r"system.?design|design (interview|round)|architecture|whiteboard|on.?the.?board"),
+    ("case_study", r"\bcase\b"),
+]
 _CATEGORY_RULES = [  # first match wins
     ("offer", r"offer"), ("reference", r"reference"), ("applied", r"appl|sent|submitted"),
     ("hr", r"phone (screen|interview|call)|recruiter (screen|call|interview)|\bhr\b"),
@@ -45,7 +57,23 @@ class Node(BaseModel):
     duration_min: int = 60
     location: str = ""           # address, or a video call link
     notes: str = ""
+    interview_format: InterviewFormat = ""  # how the interview is run ("" = guessed: see format())
 
+
+    def format(self) -> str:
+        """How this interview is run (FORMATS), as set by the user or guessed from its name, type and notes."""
+        if self.interview_format:
+            return self.interview_format
+        for fmt, pattern in _FORMAT_RULES:
+            if re.search(pattern, self.name, re.IGNORECASE):
+                return fmt
+        kind = self.type()
+        if kind == "technical":
+            for fmt, pattern in _FORMAT_RULES:
+                if re.search(pattern, self.notes, re.IGNORECASE):
+                    return fmt
+            return "high_level"
+        return "screen" if kind in ("hr", "response") else "general"
 
     def type(self) -> str:
         """The step's category, inferred from its name when not set."""

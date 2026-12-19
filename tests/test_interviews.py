@@ -51,7 +51,7 @@ class InterviewTests(unittest.TestCase):
         b = registry.run("prep.brief", {"company": "Nimbus", "step": "Phone screen"})
         self.assertEqual(b["kind"], "step")
         self.assertIn("Nimbus builds analytics.", b["context"])
-        self.assertIn("The interview to prepare: Phone screen (hr)", b["context"])
+        self.assertIn("The interview to prepare: Phone screen (Recruiter / HR screen)", b["context"])
         self.assertIn("candidate's expectation: 20k", b["context"])
         self.assertIn("Tell me about yourself", b["instructions"])  # the pitch guide is appended
         self.assertIn("pitch", b["output_schema"]["required"])

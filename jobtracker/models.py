@@ -570,6 +570,12 @@ class Assumption(BaseModel):
     basis: str           # where it comes from: a source, what candidates report, or "guess"
 
 
+class Fact(BaseModel):
+    """A key fact shown at a glance: a short label and a short value ("Customers" → "Airlines: Delta, Azul…")."""
+    label: str
+    value: str
+
+
 class Domain(BaseModel):
     """A field of knowledge the job needs ("Time series forecasting", "SQL"), with the syllabus someone qualified in
     it knows whatever the company: the map the exercises and flashcards are written from, most important first."""
@@ -580,6 +586,8 @@ class Domain(BaseModel):
 
 
 class PrepResult(BaseModel):
+    one_liner: str = ""         # what the company does, in one sentence ("" = older preps)
+    glance: list[Fact] = []     # the key facts about the company, read first ([] = older preps)
     company_summary: str        # what the company does, products, customers, tech, recent news (markdown)
     interview_process: str      # likely stages and format, and what each one tests (markdown)
     focus_topics: list[str]     # what to revise, most likely first
@@ -618,6 +626,7 @@ class Flashcard(BaseModel):
 class StepPrepResult(BaseModel):
     """The prep of ONE interview (a process step): a phone screen, an HR interview, a manager interview… The company
     research and the technical exercises stay in the application's shared prep."""
+    glance: list[Fact] = []     # this interview at a glance: who, format, length, language, what they decide
     stage_goal: str             # who runs it, the format, what they decide at the end (markdown)
     thread: str                 # the one-sentence through-line of the candidate's story for this company
     pitch: str                  # "Tell me about yourself", 60-90 s, present-past-future, CV facts only (markdown)
@@ -628,6 +637,8 @@ class StepPrepResult(BaseModel):
     assumptions: list[Assumption]  # what this prep assumes about this interview, to check after it
     sources: list[str]
     domains: list[Domain] = []        # what the job needs (from the shared prep's map), written before the deck
+    approach: str = ""                # how to run this format (method, time plan, what they grade) (markdown)
+    exercises: list[Exercise] = []    # practice for this format: coding problems, design prompts, cases… ([] = none)
     flashcards: list[Flashcard] = []  # self-check deck for this interview ([] = older preps)
 
 
