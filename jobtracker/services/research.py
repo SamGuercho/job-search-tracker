@@ -205,7 +205,9 @@ def start(company: str, topic: str, context: str = "", step: str = "", language:
 
 def _run(user: str, job_id: str, task: dict) -> None:
     label = f"the {task['company']} research on {task['topic']}"
-    with users.acting_as(user), usage.feature("research.start"), background.codex.turn(job_id, label, user):
+    with users.acting_as(user), usage.feature("research.start"), background.codex.turn(job_id, label, user), \
+            telemetry.run("research", label, background=True, company=task["company"], topic=task["topic"]):
+        telemetry.set_turn(title=f"Research: {task['topic']}"[:120])
         job = _update(job_id, status="running", started_at=datetime.now().isoformat(timespec="seconds"),
                       progress={"stage": "starting", "searches": 0, "steps": []})
         progress = background.Progress(save=lambda p: _update(job_id, progress=p.view()))
@@ -220,8 +222,10 @@ def _run(user: str, job_id: str, task: dict) -> None:
             push.notify("Research ready", f"{task['company']}: {job.topic}: {len(job.cards)} cards to approve.",
                         f"/#/company/{job.company_id}/prep/research?job={job.id}", tag=f"research:{job.id}")
             log.info("Domain research done for %s: %s", task["company"], job.topic)
+            telemetry.set_turn("completed")
         except Exception as e:  # recorded on the job, shown in the app
             log.warning("Domain research failed for %s: %s", task["company"], e)
+            telemetry.set_turn("error", error=str(e)[:500])
             job = _update(job_id, status="error", error=str(e)[:2_000], progress=progress.view(),
                           finished_at=datetime.now().isoformat(timespec="seconds"))
             text = f"Research on **{job.topic}** for {task['company']} failed: {job.error[:300]}"

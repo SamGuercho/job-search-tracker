@@ -168,3 +168,114 @@ class EvalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SUITE_PROFILE = {
+    "id": "baker",
+    "person": {"first_name": "Lena", "last_name": "Roth", "target_roles": ["Head Baker"], "locations": ["Lyon"]},
+    "headlines": [{"title": "Baker", "summary": "Baker with 8 years in artisan bakeries.", "make_default": True}],
+    "experiences": [{"company": "Maison Pain", "role": "Baker", "start": "2018", "bullets": [
+        {"text": "Ran the night shift of a 3-person bakery producing 900 loaves a day", "keywords": ["production"],
+         "variants": [{"text": "Led a night team producing 900 loaves a day", "keywords": ["team lead"]}]}]}],
+    "applications": [
+        {"name": "Crumb & Co", "position": "Head Baker", "job_description": "Lead our bakery team.",
+         "applied": "{{today-9}}", "last_update": "{{today-9}}",
+         "steps": [{"name": "Trial shift", "after": "Applied", "state": "planned", "date": "{{today+2}}"}]},
+        {"name": "Le Fournil", "position": "Pastry Cook", "applied": "{{today-40}}", "closed": "No answer"}],
+    "stories": [{"title": "Oven breakdown", "action": "I moved the bake to the backup oven.",
+                 "competencies": ["Problem solving"], "bullets": [[0, 0]]}],
+    "practice": [{"company": "Crumb & Co", "exercise": "Costing a loaf", "score": 5, "capability": "Costing"}],
+}
+
+
+class SuiteTests(unittest.TestCase):
+    """The assistant suite: profiles built through the actions, scenarios played through send() and resolve()."""
+
+    def setUp(self):
+        reset()
+        os.environ["OPENAI_API_KEY"] = "test"
+        self._openai, openai.OpenAI = openai.OpenAI, FakeOpenAI
+        self._db, self._on = config.TELEMETRY_DB, config.TELEMETRY
+        config.TELEMETRY_DB, config.TELEMETRY = DB_DIR / f"{self.id().rsplit('.', 1)[-1]}.db", True
+        config.TELEMETRY_DB.unlink(missing_ok=True)
+        FakeOpenAI.sent = []
+
+    def tearDown(self):
+        store.flush()
+        openai.OpenAI = self._openai
+        config.TELEMETRY_DB, config.TELEMETRY = self._db, self._on
+        os.environ["OPENAI_API_KEY"] = ""
+
+    def test_dates_are_relative_to_the_run(self):
+        from datetime import date
+
+        from jobtracker.evals import profiles
+        out = profiles.resolve_dates({"a": ["{{today-9}}", "on {{today+2}} at 10:00"], "b": 3}, date(2026, 1, 10))
+        self.assertEqual({"a": ["2026-01-01", "on 2026-01-12 at 10:00"], "b": 3}, out)
+
+    def test_a_profile_is_built_through_the_actions(self):
+        from jobtracker.evals import checks, profiles
+        ids = profiles.build(SUITE_PROFILE)
+        snap = profiles.snapshot()
+        names = {c["name"]: c["status"] for c in snap["companies"]["companies"]}
+        self.assertEqual({"Crumb & Co": "Applied", "Le Fournil": "Rejected"}, names)  # never the demo seed
+        bullet = snap["master_cv"]["experiences"][0]["bullets"][0]
+        self.assertEqual(1, len(bullet["variants"]))
+        self.assertEqual([ids["bullets"][0][0]], snap["stories"]["stories"][0]["achievements"])
+        ok = checks.evaluate([
+            {"type": "state", "expr": "step(app('Crumb'), 'Trial')['state'] == 'planned'"},
+            {"type": "state", "expr": "any(b['text'].startswith('Ran') for b in bullets)"},
+            {"type": "state", "expr": "app('Nope')"}], {"state": snap})
+        self.assertEqual([True, True, False], [c["ok"] for c in ok])
+        self.assertIn("LookupError", ok[2]["detail"])
+
+    def test_a_scenario_plays_messages_and_approvals_and_checks_each_turn(self):
+        from jobtracker.evals import suite
+        FakeOpenAI.script = [
+            ([call("process-set_state", {"company": "Crumb & Co", "step": "Trial shift", "state": "done"}, "c1")], ""),
+            ([], "Done: the trial shift is marked done."),
+            ([call("company-set_cv_title", {"company": "Crumb & Co", "title": "Head Baker"}, "c2")], ""),
+            ([], "The new title waits for your approval."),
+            ([], "Changed."),
+        ]
+        scenario = {"id": "s1", "flow": "process", "profile": "baker", "title": "t", "turns": [
+            {"user": "I did the trial shift today.", "checks": [
+                {"type": "called", "action": "process.set_state", "args": {"step": "Trial"}},
+                {"type": "state", "expr": "step(app('Crumb'), 'Trial')['state'] == 'done'"}],
+             "rubric": ["Is it short?"]},
+            {"user": "Title my CV Head Baker.", "checks": [
+                {"type": "called", "action": "company.set_cv_title"},
+                {"type": "state", "expr": "app('Crumb')['cv_title'] == ''"}]},
+            {"approve": "company.set_cv_title", "checks": [{"type": "status", "value": "completed"}]},
+            {"approve": "company.set_cv_title", "checks": []}],
+            "final": {"checks": [{"type": "state", "expr": "app('Crumb')['cv_title'] == 'Head Baker'"}],
+                      "rubric": ["Whole thing ok?"]}}
+        out = suite.work(scenario, SUITE_PROFILE)
+        self.assertEqual("", out["error"])
+        turns = out["turns"]
+        self.assertEqual(4, len(turns))
+        self.assertEqual([True, True], [c["ok"] for c in turns[0]["checks"]])
+        self.assertEqual("Done: the trial shift is marked done.", turns[0]["reply"])
+        self.assertEqual([True, True], [c["ok"] for c in turns[1]["checks"]])  # pending: not changed yet
+        self.assertEqual("Changed.", turns[2]["reply"])
+        self.assertTrue(turns[2]["checks"][0]["ok"])
+        self.assertIn("nothing pending", turns[3]["error"])  # the second approval has nothing left to approve
+        self.assertTrue(out["final"]["checks"][0]["ok"])
+        self.assertEqual(3, out["totals"]["tool_calls"])
+        self.assertEqual("fail", suite.verdict(out))  # the impossible 4th turn fails the scenario
+        out["turns"].pop()
+        self.assertEqual("pending", suite.verdict(out))  # checks pass, rubric not graded
+        for x in suite._all_rubric(out):
+            x["verdict"] = "yes"
+        self.assertEqual("pass", suite.verdict(out))
+
+    def test_external_tools_answer_what_the_scenario_recorded(self):
+        from jobtracker.evals import suite
+        FakeOpenAI.script = [([call("research-start", {"company": "Crumb & Co", "topic": "sourdough"}, "c1")], ""),
+                             ([], "Started.")]
+        scenario = {"id": "s2", "profile": "baker", "turns": [{"user": "Research sourdough.", "checks": [
+            {"type": "tool_result_contains", "action": "research.start", "text": "queued"}]}],
+            "recorded": [{"action": "research.start", "result": {"id": "r1", "status": "queued"}}]}
+        out = suite.work(scenario, SUITE_PROFILE)
+        self.assertTrue(out["turns"][0]["checks"][0]["ok"], out["turns"][0]["checks"])
+        self.assertIs(registry.ACTIONS["research.start"].fn, actions.research_start)  # restored after the run

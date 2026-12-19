@@ -15,6 +15,14 @@
     {"type": "reply_not_contains", "text": "I can't"}
     {"type": "reply_matches", "pattern": "regex"}
     {"type": "max_reply_chars", "value": 1200}
+    {"type": "called_any", "actions": ["cv.generate", "workflow.new_application"]}   at least one of them
+    {"type": "max_questions", "value": 1}                      question marks in the final reply (one question at a time)
+    {"type": "state", "expr": "app('Acme')['status'] == 'Applied'", "note": "marked applied"}
+                                                               a Python expression over the tracker data after the
+                                                               turn (suite.py: profiles.snapshot()): companies,
+                                                               master_cv, stories, practice, learning, preps… plus
+                                                               app(name) and step(app, name); pending approvals are
+                                                               not applied
 """
 from __future__ import annotations
 
@@ -29,6 +37,30 @@ def _matches(args: dict, wanted: dict) -> bool:
         if str(value).lower() not in (text or "").lower():
             return False
     return True
+
+
+SAFE_BUILTINS = {"any": any, "all": all, "len": len, "sum": sum, "min": min, "max": max, "sorted": sorted,
+                 "str": str, "int": int, "set": set, "list": list, "bool": bool}
+
+
+def _state_names(state: dict) -> dict:
+    """What a `state` expression sees: each tracker file by name, and helpers to find an application and a step.
+    (The expressions come from the suite's own scenario files, written by us: they are not user input.)"""
+    companies = (state.get("companies") or {}).get("companies", [])
+
+    def app(name: str) -> dict:
+        hits = [c for c in companies if name.lower() in c["name"].lower()]
+        if len(hits) != 1:
+            raise LookupError(f"{len(hits)} applications match {name!r}")
+        return hits[0]
+
+    def step(application: dict, name: str) -> dict | None:
+        nodes = (application.get("process") or {}).get("nodes", [])
+        return next((n for n in nodes if name.lower() in n["name"].lower()), None)
+
+    return {**state, "apps": companies, "app": app, "step": step,
+            "bullets": [b for e in (state.get("master_cv") or {}).get("experiences", []) for b in e.get("bullets", [])]
+            + [b for p in (state.get("master_cv") or {}).get("projects", []) for b in p.get("bullets", [])]}
 
 
 def run_check(check: dict, result: dict) -> tuple[bool, str]:
@@ -71,6 +103,17 @@ def run_check(check: dict, result: dict) -> tuple[bool, str]:
         return found, "matches" if found else "no match"
     if kind == "max_reply_chars":
         return len(reply) <= check["value"], f"{len(reply)} chars"
+    if kind == "called_any":
+        hits = sorted({c["action"] for c in calls if c["action"] in check["actions"]})
+        return bool(hits), f"called {', '.join(hits)}" if hits else "none of them called"
+    if kind == "max_questions":
+        n = reply.count("?")
+        return n <= check["value"], f"{n} question marks"
+    if kind == "state":
+        if "state" not in result:
+            return False, "no tracker data to check (only suite runs have it)"
+        ok = bool(eval(check["expr"], {"__builtins__": SAFE_BUILTINS, **_state_names(result["state"])}))  # noqa: S307
+        return ok, check.get("note") or ("true" if ok else "false")
     return False, f"unknown check type {kind!r}"
 
 

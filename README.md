@@ -391,6 +391,18 @@ The **monitor** is a separate small app that reads them (owner only), installabl
   `python -m jobtracker eval --help` lists the commands. Cases are stored on the server (telemetry database, never in
   git: they hold real conversations); runs replay them with the real model in a throwaway data folder (never your
   data), and write their results to `evals/local/` (git-ignored). Set `JOBTRACKER_MONITOR_URL` to the server's monitor.
+- **Every AI call is traced**, not only the chat's: a call made from a page's button, a background job (email
+  check, recording debrief, Codex prep and research runs, transcription), the CLI or MCP becomes a run of its own in
+  the monitor (`<feature>:<id>`), with its input, output, cost and how it ended. Background jobs are never flagged
+  as too slow.
+- **The assistant suite** (`python -m jobtracker eval suite --help`): ~45 multi-turn scenarios across every flow
+  (new application, CV tailoring, master CV, process news, referrals, practice, stories, study sessions, debriefs,
+  research, guardrails), played through the chat's own code (each message, each approval) on synthetic people of
+  other professions whose data is built through the actions at run time (dates relative to the run day). Job texts
+  are real postings from public job boards. Each turn has code checks (tools called, data after the turn) and
+  yes/no questions an AI judge answers (`eval suite grade`). `eval suite compare` puts two runs side by side (a
+  prompt change, another model: `--model`, `--provider claude`). The scenarios and runs are datasets: they stay in
+  `evals/local/suite/` (git-ignored).
 Parallel work is never added up as wall time: "tools · wall" counts overlapping tools once, "tools · work" adds
 their durations. Telemetry never slows or breaks the chat; `JOBTRACKER_TELEMETRY=0` turns it off.
 
@@ -564,7 +576,8 @@ jobtracker/
 web/                      vanilla JavaScript UI, no build step (js/views/<page>.js)
 extension/                Chrome / Edge extension (side panel, vanilla JS): calls the same actions (browser.*)
 monitor/                  the monitor app (FastAPI + vanilla JS): dashboard, turn traces and review queue over telemetry.db
-jobtracker/evals/         eval cases from flagged turns: drafting, replaying, checks (`python -m jobtracker eval`)
+jobtracker/evals/         eval cases from flagged turns, the assistant suite (suite.py, profiles.py), matching and
+                          drafting evals (`python -m jobtracker eval`)
 skills/job-search/        SKILL.md: instructions for AI agents (e.g. Claude Code)
 tests/                    unit tests (no network; OpenAI is stubbed)
 ```

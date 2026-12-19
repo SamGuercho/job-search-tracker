@@ -56,6 +56,11 @@ def sum_cost(entries: list[UsageEntry]) -> float:
     return round(sum(e.cost_usd or 0 for e in entries), 6)
 
 
+def current_feature() -> str:
+    """The feature the AI calls being made are billed to ("" when none is set)."""
+    return _feature.get()
+
+
 @contextmanager
 def feature(name: str):
     """Attribute the AI calls made inside to `name`, unless an outer feature is already set (a chat that runs

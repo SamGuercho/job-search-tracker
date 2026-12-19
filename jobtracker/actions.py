@@ -1635,7 +1635,9 @@ def workflow_new_application(name: str, job_description: str = "", position: str
                              job_url: str = "", source_type: SourceType = "", source_detail: str = "",
                              salary_expectation: str = "", salary_posted: str = "",
                              generate_cv: bool = True):
-    """One-shot for agents: create (or reuse, by name) the company, store the job description,
+    """One-shot for agents: create the application (or reuse it when it is the same job: same company and the same
+    position or posting link; another job at a company already tracked is a new application), store the job
+    description,
     match it against the master CV (cv.keywords.match_job, merged with `keywords`), and generate the tailored CV.
     Returns the company, `covered` requirements, `reword` (gaps fixable with a variant: the CV says it with other
     words, an ATS misses them; propose a wording with the job's word, cv.variant.draft on one of its bullets),
@@ -1652,7 +1654,9 @@ def workflow_new_application(name: str, job_description: str = "", position: str
                    job_description=job_description, keywords=merged, work_model=work_model, address=address,
                    job_url=job_url, source_type=source_type, source_detail=source_detail,
                    salary_expectation=salary_expectation, salary_posted=salary_posted)
-    company = companies.find_by_name(name)
+    company = companies.find_same_job(name, position, job_url)
+    others = [c for c in companies.list_companies() if c.name.strip().lower() == name.strip().lower()
+              and (company is None or c.id != company.id)]
     if company:
         given = {k: v for k, v in details.items() if v not in ("", [], None)}
         company = companies.update_company(company.id, **given)
@@ -1661,6 +1665,9 @@ def workflow_new_application(name: str, job_description: str = "", position: str
     if match:
         cv_score.remember(company.id, job_description, match)
     result = {"company": company.view(), "keywords": merged}
+    if others:  # the user should know this job sits next to them, not in place of them
+        result["other_applications_here"] = [{"id": c.id, "position": c.position, "status": c.status}
+                                             for c in others]
     if match:
         result["covered"] = [{"requirement": m.jd_term, "cv_terms": m.keywords} for m in match["matches"]
                              if not m.reword]

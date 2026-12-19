@@ -30,7 +30,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .. import config, guides, users
+from .. import config, guides, telemetry, users
 from ..logs import log
 from ..models import InterviewPrep, PrepBook, PrepResult, StepPrepResult
 from ..process import FORMATS
@@ -673,7 +673,9 @@ def start(ref: str, exercises: int = 5, language: str = "", story_questions: int
 
 def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
     label = f"the {task['company']} prep" + (f" ({task['step_name']})" if task.get("step_name") else "")
-    with users.acting_as(user), usage.feature("prep.start"), background.codex.turn(run_id, label, user):
+    with users.acting_as(user), usage.feature("prep.start"), background.codex.turn(run_id, label, user), \
+            telemetry.run("prep", label, background=True, company=task["company"], step=task.get("step_name", "")):
+        telemetry.set_turn(title=f"Prep: {task['company']}" + (f" · {task['step_name']}" if task.get("step_name") else ""))
         try:
             started = time.monotonic()
             result = run_codex(task)
@@ -690,8 +692,10 @@ def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
                             f"exercises and {told} story questions.", f"/#/company/{company_id}/prep",
                             tag=f"prep:{company_id}")
             log.info("Interview prep done for %s", task["company"])
+            telemetry.set_turn("completed")
         except Exception as e:  # recorded on the prep, shown in the app
             log.warning("Interview prep failed for %s: %s", task["company"], e)
+            telemetry.set_turn("error", error=str(e)[:500])
             push.notify("Interview prep failed", f"{task['company']}: open the application to see why and retry.",
                         f"/#/company/{company_id}/prep", tag=f"prep:{company_id}")
             _store(InterviewPrep(id=run_id, company_id=company_id, status="error", by=by, error=str(e)[:2_000],
@@ -701,7 +705,34 @@ def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
 
 def run_codex(task: dict, on_event=None):
     """One non-interactive Codex run with web search, forced to answer in the task's schema (`task["model"]`, else
-    the prep's). `on_event` gets each of Codex's JSON events as they come (its progress)."""
+    the prep's). `on_event` gets each of Codex's JSON events as they come (its progress).
+
+    Recorded as an `llm_call` span (provider "codex") of the current telemetry turn: its prompt, the web searches it
+    made, its answer or why it failed."""
+    model = task.get("model") or (StepPrepResult if task.get("kind") == "step" else PrepResult)
+    seen = {"events": 0, "searches": 0}
+
+    def count(event: dict) -> None:
+        seen["events"] += 1
+        item = event.get("item") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "web_search":
+            seen["searches"] += 1
+        if on_event:
+            on_event(event)
+
+    with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider="codex", model=config.PREP_MODEL,
+                        effort=config.PREP_EFFORT, purpose=model.__name__.strip("_")) as span:
+        telemetry.emit("llm.input", instructions=task["instructions"], text=task["context"])
+        try:
+            out = _codex(task, model, count)
+        finally:
+            span.set(cost_usd=0.0, covered_by_plan=True, **seen)
+        telemetry.emit("llm.output", output=out.model_dump(mode="json"))
+        span.status = "completed"
+    return out
+
+
+def _codex(task: dict, model, on_event):
     with tempfile.TemporaryDirectory(prefix="prep-") as tmp:
         schema, answer, errors = Path(tmp) / "schema.json", Path(tmp) / "answer.json", Path(tmp) / "stderr.txt"
         schema.write_text(json.dumps(task["output_schema"]), encoding="utf-8")
@@ -729,7 +760,6 @@ def run_codex(task: dict, on_event=None):
             raise PrepUnavailable(f"Codex failed (exit {proc.returncode}): {detail}")
         text = answer.read_text(encoding="utf-8").strip()
     start_, end = text.find("{"), text.rfind("}")  # tolerate a stray code fence around the JSON
-    model = task.get("model") or (StepPrepResult if task.get("kind") == "step" else PrepResult)
     return model.model_validate_json(text[start_:end + 1] if start_ >= 0 else text)
 
 

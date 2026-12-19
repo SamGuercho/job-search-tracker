@@ -7,6 +7,7 @@ not stored (single tokens).
 """
 from __future__ import annotations
 
+import functools
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -167,6 +168,21 @@ def run(kind: str, text: str = "", **payload) -> Iterator[str]:
     conversation_id = f"{kind}:{new_id()}"
     with turn(conversation_id, 0, kind, text=text, **payload):
         yield turn_id(conversation_id, 0)
+
+
+def recorded(kind: str, title: str = ""):
+    """Decorator: the AI calls a function makes outside a turn form one run `<kind>:<id>` (a review and its retry, a
+    background job's calls), instead of one run per call. Inside a turn it adds nothing."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def inner(*args, **kwargs):
+            with run(kind, title or kind) as run_id:
+                out = fn(*args, **kwargs)
+                if run_id:
+                    set_turn("completed", title=title or kind)
+                return out
+        return inner
+    return wrap
 
 
 def current_span() -> str:

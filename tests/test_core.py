@@ -160,6 +160,41 @@ class ActionTests(unittest.TestCase):
         self.assertIn("gaps", r)
         self.assertEqual(len(registry.run("company.list", {"query": "Agent"})), 1)
 
+    def test_another_job_at_a_tracked_company_is_a_new_application(self):
+        first = registry.run("company.create", {"name": "Crumb", "position": "Head Baker",
+                                                "job_description": "Lead the bakery team."})
+        registry.run("process.set_state", {"company": first["id"], "step": "Applied", "state": "done"})
+        r = registry.run("workflow.new_application", {"name": "Crumb", "position": "Pastry Cook",
+                                                       "job_description": "Laminated doughs.", "generate_cv": False})
+        self.assertNotEqual(first["id"], r["company"]["id"])
+        self.assertEqual([{"id": first["id"], "position": "Head Baker", "status": "Applied"}],
+                         r["other_applications_here"])
+        kept = registry.run("company.get", {"id": first["id"]})
+        self.assertEqual(("Head Baker", "Lead the bakery team.", "Applied"),
+                         (kept["position"], kept["job_description"], kept["status"]))
+
+    def test_the_same_job_again_updates_its_application(self):
+        first = registry.run("company.create", {"name": "Crumb", "position": "Head Baker"})
+        same = registry.run("workflow.new_application", {"name": "crumb", "position": "Head baker",
+                                                          "job_description": "Lead the team.", "generate_cv": False})
+        self.assertEqual(first["id"], same["company"]["id"])
+        self.assertNotIn("other_applications_here", same)
+        by_link = registry.run("company.create", {"name": "Oven", "position": "Baker", "job_url": "https://x.io/j/1"})
+        again = registry.run("workflow.new_application", {"name": "Oven", "position": "Senior Baker",
+                                                           "job_url": "https://x.io/j/1/", "generate_cv": False})
+        self.assertEqual(by_link["id"], again["company"]["id"])  # same posting link, the title reworded
+        blank = registry.run("company.create", {"name": "Loaf"})
+        filled = registry.run("workflow.new_application", {"name": "Loaf", "position": "Baker", "generate_cv": False})
+        self.assertEqual(blank["id"], filled["company"]["id"])  # an application with no job yet gets this one
+
+    def test_an_exact_name_resolves_even_inside_a_longer_one(self):
+        from jobtracker.services import companies
+        a = registry.run("company.create", {"name": "Astra", "position": "Engineer"})
+        b = registry.run("company.create", {"name": "Astra Structures", "position": "Engineer"})
+        self.assertEqual(b["id"], companies.resolve("Astra Structures").id)
+        self.assertEqual(a["id"], companies.resolve("astra").id)
+        self.assertEqual(b["id"], companies.resolve("Astra Structures engineer").id)  # the most specific name
+
     def test_every_action_has_schema_and_description(self):
         for a in registry.manifest():
             self.assertTrue(a["description"], a["name"])

@@ -128,12 +128,28 @@ def pop_notice() -> str | None:
 
 
 def structured(instructions: str, text: str, schema: type[S]) -> S:
-    """Inside a telemetry turn (a chat turn, or a run such as drafting CV wordings), the call is recorded with its
-    instructions, input and parsed output, so the monitor shows what the model got and answered."""
+    """Every call is recorded with its instructions, input and parsed output, so the monitor shows what the model got
+    and answered: in the current telemetry turn (a chat turn, or a run such as drafting CV wordings), else as a
+    one-call run of its own `<feature>:<id>` (a page's button, a background job, the CLI, MCP)."""
     if not available():
         raise LLMUnavailable(NO_KEY)
-    if not telemetry.current_turn_id():
-        return _structured(instructions, text, schema)
+    if telemetry.current_turn_id():
+        return _recorded(instructions, text, schema)
+    purpose = schema.__name__.strip("_")
+    feature = usage.current_feature()
+    with telemetry.run(_run_kind(feature or purpose), purpose, feature=feature, purpose=purpose):
+        out = _recorded(instructions, text, schema)
+        telemetry.set_turn("completed", title=f"{feature or 'AI'}: {purpose}"[:120])
+    return out
+
+
+def _run_kind(name: str) -> str:
+    """A run's conversation id is `<kind>:<id>` (turn ids add `:<index>`): no colon in the kind."""
+    return name.replace(":", "_") or "ai"
+
+
+def _recorded(instructions: str, text: str, schema: type[S]) -> S:
+    """One structured call as an `llm_call` span of the current turn."""
     provider = "openai" if openai_available() else "claude"
     with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider=provider,
                         model=config.OPENAI_MODEL if provider == "openai" else claude.model(),

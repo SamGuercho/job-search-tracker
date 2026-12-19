@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from .. import guides
+from .. import guides, telemetry
 from ..textstyle import plain_dashes
 from . import companies, llm, master_cv
 
@@ -79,6 +79,7 @@ def _cv_text() -> str:
     return "\n".join(lines)
 
 
+@telemetry.recorded("summary.review", "Summary review")
 def review_summary(company_ref: str, summary: str | None = None, facts: str = "") -> dict:
     """Review `summary` (default: the application's current one) against its job description."""
     c = companies.resolve(company_ref)

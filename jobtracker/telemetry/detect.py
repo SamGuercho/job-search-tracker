@@ -6,7 +6,7 @@ The owner confirms (→ open) or dismisses each suggestion in the monitor's Revi
   - the same tool with the same arguments more than once in a turn → redundant_call (on the repeats)
   - the turn stopped early: max steps, cut off, refused, error → incomplete_task
   - the user rejected an action the assistant proposed → wrong_intent, on the turn that proposed it
-  - a turn above the cost or time threshold → too_costly / too_slow
+  - a turn above the cost or time threshold → too_costly / too_slow (time: not for background jobs, slow by design)
 """
 from __future__ import annotations
 
@@ -60,7 +60,7 @@ def suggest(events: list[dict]) -> list[dict]:
         cost, wall = summary.get("cost_usd") or 0, summary.get("wall_ms") or 0
         if config.FLAG_COST_USD and cost > config.FLAG_COST_USD:
             add("too_costly", f"${cost:.3f} for this turn (threshold ${config.FLAG_COST_USD:.2f})")
-        if config.FLAG_SLOW_S and wall > config.FLAG_SLOW_S * 1000:
+        if config.FLAG_SLOW_S and wall > config.FLAG_SLOW_S * 1000 and not turn.start.get("background"):
             add("too_slow", f"{wall / 1000:.0f} s for this turn (threshold {config.FLAG_SLOW_S:.0f} s)")
 
     for e in events:

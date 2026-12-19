@@ -334,3 +334,76 @@ class MetricsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EveryAICallIsRecordedTests(unittest.TestCase):
+    """AI calls outside a chat (a page's button, a background job) are recorded as runs of their own."""
+
+    def setUp(self):
+        reset()
+        from pydantic import BaseModel
+
+        from jobtracker import telemetry
+        from jobtracker.services import llm, usage
+
+        class _Answer(BaseModel):
+            text: str
+
+        self.Answer, self.llm, self.usage, self.telemetry = _Answer, llm, usage, telemetry
+        os.environ["OPENAI_API_KEY"] = "test"
+        self._structured, llm._structured = llm._structured, lambda i, t, schema: schema(text="ok")
+        self._db, self._on = config.TELEMETRY_DB, config.TELEMETRY
+        config.TELEMETRY_DB, config.TELEMETRY = DB_DIR / f"{self.id().rsplit('.', 1)[-1]}.db", True
+        config.TELEMETRY_DB.unlink(missing_ok=True)
+
+    def tearDown(self):
+        store.flush()
+        self.llm._structured = self._structured
+        config.TELEMETRY_DB, config.TELEMETRY = self._db, self._on
+        os.environ["OPENAI_API_KEY"] = ""
+
+    def events(self):
+        self.assertTrue(store.flush())
+        with closing(store.connect(config.TELEMETRY_DB)) as conn:
+            return [store.row_to_event(r) for r in conn.execute("SELECT * FROM events ORDER BY seq")]
+
+    def test_a_call_outside_a_turn_is_a_run_named_after_its_feature(self):
+        with self.usage.feature("mail.check"):
+            self.llm.structured("Classify.", "an email", self.Answer)
+        events = self.events()
+        calls = [e for e in events if e["type"] == "llm_call.started"]
+        self.assertEqual(1, len(calls))
+        self.assertTrue(calls[0]["conversation_id"].startswith("mail.check:"))
+        self.assertEqual("Answer", calls[0]["payload"]["purpose"])
+        self.assertIn("llm.input", [e["type"] for e in events])
+        self.assertIn("llm.output", [e["type"] for e in events])
+        ended = next(e for e in events if e["type"] == "turn.ended")
+        self.assertEqual("completed", ended["status"])
+
+    def test_recorded_groups_a_review_and_its_retry_in_one_run(self):
+        @self.telemetry.recorded("summary.review", "Summary review")
+        def review():
+            self.llm.structured("Review.", "first", self.Answer)
+            return self.llm.structured("Review.", "retry", self.Answer)
+
+        review()
+        events = self.events()
+        self.assertEqual(1, len({e["conversation_id"] for e in events}))
+        self.assertEqual(2, sum(e["type"] == "llm_call.started" for e in events))
+
+    def test_inside_a_turn_the_call_joins_that_turn(self):
+        with self.telemetry.turn("chat1", 0, "user_message"):
+            self.llm.structured("Classify.", "x", self.Answer)
+        self.assertEqual({"chat1"}, {e["conversation_id"] for e in self.events()})
+
+    def test_slow_background_jobs_are_not_flagged_too_slow(self):
+        from jobtracker.telemetry import detect
+        now = time.time_ns()
+        base = {"turn_id": "prep:x:0", "conversation_id": "prep:x", "turn_index": 0, "span_id": "t",
+                "parent_span_id": "", "llm_call_id": "", "status": "", "duration_ms": None}
+        events = [{**base, "type": "turn.started", "ts_ns": now, "payload": {"trigger": "prep", "background": True}},
+                  {**base, "type": "turn.ended", "ts_ns": now + 600 * 10**9, "duration_ms": 600_000,
+                   "status": "completed", "payload": {}}]
+        self.assertNotIn("too_slow", [f["category"] for f in detect.suggest(events)])
+        events[0]["payload"]["background"] = False
+        self.assertIn("too_slow", [f["category"] for f in detect.suggest(events)])

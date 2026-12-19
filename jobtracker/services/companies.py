@@ -43,6 +43,27 @@ def find_by_name(name: str) -> Company | None:
     return next((c for c in store.load().companies if c.name.strip().lower() == name), None)
 
 
+def _norm(text: str) -> str:
+    return " ".join(re.split(r"\W+", (text or "").lower())).strip()
+
+
+def find_same_job(name: str, position: str = "", job_url: str = "") -> Company | None:
+    """The application this job already is, if any: same company, and the same posting link or the same position,
+    or an application of that company with no job yet (no position, no job description). Another job at the same
+    company is a new application, never this one overwritten."""
+    same_company = [c for c in store.load().companies if c.name.strip().lower() == name.strip().lower()]
+    if job_url:
+        url = job_url.strip().rstrip("/")
+        for c in same_company:
+            if c.job_url and c.job_url.strip().rstrip("/") == url:
+                return c
+    if position:
+        for c in same_company:
+            if _norm(c.position) == _norm(position):
+                return c
+    return next((c for c in same_company if not c.position.strip() and not c.job_description.strip()), None)
+
+
 # ---------------------------------------------------------------- companies
 
 def _clean_job_description(fields: dict, url: str = "") -> None:
@@ -187,11 +208,17 @@ def resolve(ref: str) -> Company:
     for c in book.companies:
         if c.id == ref:
             return c
+    exact = [c for c in book.companies if c.name.strip().lower() == ref.strip().lower()]
+    if len(exact) == 1:  # "Acme Labs" is that application, even with an "Acme" one next to it
+        return exact[0]
     found = find_applications(ref)
     if not found:
         raise NotFound(f"No application matches {ref!r}")
     words = [w for w in re.split(r"\W+", ref.lower()) if w]
-    top = [c for c in found if c.name.lower() in ref.lower()] or \
+    named = [c for c in found if c.name.lower() in ref.lower()]
+    longest = max((len(c.name) for c in named), default=0)
+    named = [c for c in named if len(c.name) == longest]  # the most specific company name the query contains
+    top = named or \
           [c for c in found if all(any(h.startswith(w) for h in re.split(r"\W+", f"{c.name} {c.position}".lower()))
                                    for w in words)]
     if len(top) == 1:

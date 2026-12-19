@@ -49,6 +49,9 @@ def main(argv: list[str]) -> int:
     if argv[:2] == ["eval", "matching"]:
         from .evals.matching import main as run_matching
         return run_matching(argv[2:])
+    if argv[:2] == ["eval", "suite"]:
+        from .evals.suite import main as run_suite
+        return run_suite(argv[2:])
     if argv[:2] == ["eval", "drafting"]:
         from .evals.drafting import main as run_drafting
         return run_drafting(argv[2:])

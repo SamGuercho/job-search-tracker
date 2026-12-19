@@ -23,7 +23,7 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from .. import config, prices, users
+from .. import config, prices, telemetry, users
 from ..logs import log
 from ..models import Debrief, PracticeAttempt, Recording, RecordingBook, TranscriptSegment
 from ..storage import UserDocument
@@ -197,11 +197,16 @@ def _background(rec: Recording, job, feature: str) -> None:
     user = users.current()
 
     def run():
-        with users.acting_as(user), usage.feature(feature):
+        with users.acting_as(user), usage.feature(feature), \
+                telemetry.run(feature, rec.step_name or rec.file, background=True, recording=rec.id) as run_id:
+            if run_id:
+                telemetry.set_turn(title=f"{'Transcription' if job is _transcribe else 'Debrief'}: "
+                                         f"{rec.step_name or 'interview'}"[:120])
             try:
                 job(rec.id)
             except Exception as e:  # shown on the recording
                 log.warning("Recording %s failed: %s", rec.id, e)
+                telemetry.set_turn("error", error=str(e)[:500])
                 _update(rec.id, status="error", error=str(e)[:2_000])
     threading.Thread(target=run, daemon=True, name=f"recording-{rec.id}").start()
 
@@ -227,21 +232,29 @@ def _transcribe(recording_id: str) -> None:
         audio = _compress(users.output_dir() / rec.file, Path(tmp), rec.duration_s)
         client = llm.client()
         segments, model, diarized = [], config.TRANSCRIBE_MODEL, True
-        try:
-            with audio.open("rb") as f:
-                result = client.audio.transcriptions.create(model=model, file=f, response_format="diarized_json",
-                                                            chunking_strategy="auto")
-            segments = [TranscriptSegment(speaker=str(getattr(s, "speaker", "") or ""), start=getattr(s, "start", 0) or 0,
-                                          end=getattr(s, "end", 0) or 0, text=(s.text or "").strip())
-                        for s in (getattr(result, "segments", None) or []) if (s.text or "").strip()]
-        except (openai.NotFoundError, openai.BadRequestError, openai.PermissionDeniedError) as e:
-            log.warning("Transcription with %s failed (%s): falling back to %s", model, e, config.TRANSCRIBE_FALLBACK_MODEL)
-            model, diarized = config.TRANSCRIBE_FALLBACK_MODEL, False
-            with audio.open("rb") as f:
-                result = client.audio.transcriptions.create(model=model, file=f)
-            segments = [TranscriptSegment(text=(result.text or "").strip())]
-        usage.record_audio(model, rec.duration_s)
-        cost = {"transcription": usage.sum_cost(spent)}
+        with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider="openai", model=model,
+                            purpose="Transcription", audio_s=round(rec.duration_s, 1)) as span:
+            try:
+                with audio.open("rb") as f:
+                    result = client.audio.transcriptions.create(model=model, file=f, response_format="diarized_json",
+                                                                chunking_strategy="auto")
+                segments = [TranscriptSegment(speaker=str(getattr(s, "speaker", "") or ""),
+                                              start=getattr(s, "start", 0) or 0, end=getattr(s, "end", 0) or 0,
+                                              text=(s.text or "").strip())
+                            for s in (getattr(result, "segments", None) or []) if (s.text or "").strip()]
+            except (openai.NotFoundError, openai.BadRequestError, openai.PermissionDeniedError) as e:
+                log.warning("Transcription with %s failed (%s): falling back to %s", model, e,
+                            config.TRANSCRIBE_FALLBACK_MODEL)
+                model, diarized = config.TRANSCRIBE_FALLBACK_MODEL, False
+                with audio.open("rb") as f:
+                    result = client.audio.transcriptions.create(model=model, file=f)
+                segments = [TranscriptSegment(text=(result.text or "").strip())]
+            usage.record_audio(model, rec.duration_s)
+            cost = {"transcription": usage.sum_cost(spent)}
+            span.status = "completed"
+            span.set(model=model, cost_usd=cost["transcription"], segments=len(segments),
+                     speakers=len({s.speaker for s in segments if s.speaker}),
+                     chars=sum(len(s.text) for s in segments))
     speakers = sorted({s.speaker for s in segments if s.speaker})
     diarized = diarized and len(speakers) >= 2
     if not any(s.text for s in segments):
