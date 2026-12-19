@@ -98,7 +98,8 @@ def summary(company_id: str, step_id: str) -> dict | None:
     if not cards:
         return None
     r = readiness(cards, _latest(company_id, step_id))
-    return {k: r[k] for k in ("score", "level", "total", "reviewed")}
+    return {**{k: r[k] for k in ("score", "level", "total", "reviewed", "review_first")},
+            "qualified": r["qualified"] and r["qualified"]["score"], "fit": r["fit"] and r["fit"]["score"]}
 
 
 def _save(review: FlashcardReview) -> None:

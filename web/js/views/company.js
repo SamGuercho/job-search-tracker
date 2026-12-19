@@ -1,26 +1,18 @@
 // Company page: details, follow-up counter, process graph, generated CVs.
 import { call, fileUrl, upload } from "../api.js";
-import { attempt, chatHref, chips, companyLogo, confirmSheet, daysBadge, field, formatDate, h, joinList, mapsUrl, markdown, matchPanel, modal, mount, readForm, sendPdfButton, studyRow, toast } from "../ui.js";
+import { attempt, chatHref, chips, companyLogo, confirmSheet, daysBadge, field, formatDate, h, joinList, mapsUrl, matchPanel, modal, mount, readForm, sendPdfButton, toast } from "../ui.js";
 import { processCard } from "./process-graph.js";
-import { domainList } from "./flashcards.js";
-import { interviewsCard } from "./interviews.js";
 import { recordingsCard } from "./recordings.js";
 
 export async function renderCompany(root, id) {
   const [company, info, master] = await Promise.all([call("company.get", { id }), call("app.info"), call("cv.master.get")]);
-  let prep = await call("prep.get", { company: id });
+  const prep = await call("prep.get", { company: id });
+  let interviews = await call("interview.list", { company: id }).catch(() => []);
   let top = await call("cv.headline.for_application", { company: id });  // title & summary this CV will show
-  let practiceLog = await call("practice.history", { company: id });  // newest first
-  let prepLanguage = (await call("profile.get").catch(() => null))?.interview_language || "English";
   const recordings = recordingsCard(company, info);
-  const interviews = interviewsCard(company, info, { language: () => prepLanguage });
-  let checked = await sharedChecks();  // the shared prep's assumptions, as checked in the interview notes
   let review = null;   // last AI review of the summary, kept across re-renders
   let network = await call("linkedin.contacts", { company: id }).catch(() => null);  // LinkedIn contacts there
-  let courses = await call("learning.courses", { company: id }).catch(() => []);   // study sessions for this prep
-  const bank = (await call("story.list").catch(() => null))?.stories ?? null;  // the user's stories (null: not loaded)
   const mailConnected = Boolean((await call("mail.status").catch(() => null))?.connected);  // asks how news came
-  let proposal = null;  // slots proposed, not accepted yet
 
   const save = async (fields, msg = "Saved") => {
     const updated = await attempt(() => call("company.update", { id, fields }), msg);
@@ -93,16 +85,9 @@ export async function renderCompany(root, id) {
 
   // --------------------------------------------------------- process graph
   // The graph keeps its own state (selection, forms); it re-renders the page after each change.
-  const process = () => processCard(company, { stepTypes: info.step_types, askHeard: mailConnected, onChange: async () => { await reload(); interviews.refresh(); render(); } });
+  const process = () => processCard(company, { stepTypes: info.step_types, askHeard: mailConnected, onChange: async () => { await reload(); interviews = await call("interview.list", { company: id }).catch(() => interviews); render(); } });
 
-  // Every checked assumption of the application, by claim (latest wins)
-  async function sharedChecks() {
-    const steps = await call("interview.list", { company: id }).catch(() => []);
-    const all = await Promise.all(steps.map((s) => call("interview.notes.get", { company: id, step: s.step }).catch(() => null)));
-    const out = {};
-    for (const n of all.filter(Boolean)) for (const c of n.checks) if (c.verdict !== "unchecked") out[c.claim.trim().toLowerCase()] = { ...c, step: n.step_name };
-    return out;
-  }
+
 
   // ---------------------------------------------------------------- details
   const select = (name, options, value) => h("select", { name },
@@ -362,195 +347,29 @@ export async function renderCompany(root, id) {
       : h("p", { class: "muted" }, "No CV generated yet."));
 
   // --------------------------------------------------------- interview prep
-  // Written by a strong model (Codex on the server for premium accounts, or any AI assistant through MCP).
-  const prepCard = () => {
-    const p = prep;
-    const run = p?.run || (p && p.status !== "done" ? p : null);  // a newer run still running, or failed
-    const running = run?.status === "running";
-    const start = info.premium && h("button", {
-      class: p?.status === "done" ? "" : "primary", disabled: running, onclick: async () => {
-        if (p?.status === "done" && !(await confirmSheet("A new version is written; the current one stays available in the version list.",
-          { title: "Prepare again?", ok: "Prepare" }))) return;
-        const started = await attempt(() => call("prep.start", { company: id, language: prepLanguage }), "Preparation started: it takes a few minutes");
-        if (started) { prep = await call("prep.get", { company: id }); render(); poll(); }  // keeps the current prep visible
-      },
-    }, running ? "Preparing…" : p?.status === "done" ? "Prepare again" : "✨ Prepare interview");
-    const language = info.premium && !running && h("select", {
-      title: "Language of the prep (e.g. Hebrew for an HR round in Hebrew)", onchange: (e) => { prepLanguage = e.target.value; },
-    }, [["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French"]].map(([v, label]) => h("option", { value: v, selected: v === prepLanguage }, label)));
-    return h("div", { class: "card prep" },
-      h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview prep (shared)"), h("span", { class: "spacer" }), language, start),
-      h("p", { class: "small muted", style: "margin:2px 0 0" }, "Company research, the likely process and the technical exercises, written once for all the interviews. Each interview has its own prep above."),
-      info.premium && !running && h("p", { class: "small muted", style: "margin:4px 0 0; text-align:right" }, "Covered by your ChatGPT plan: no API cost."),
-      !p && h("p", { class: "muted" }, info.premium
-        ? "Research on the company, the likely interview process, technical exercises with solutions and grading rubrics, and the story questions to expect. Takes a few minutes."
-        : "No prep yet. Ask an AI assistant connected to the tracker (MCP) to write one with prep.brief and prep.save."),
-      running && h("p", {}, `⏳ Being prepared by ${run.by} since ${run.requested_at.slice(11, 16)}. This takes a few minutes: you can leave this page.`),
-      run?.status === "error" && h("div", { class: "result warn card" }, "The last preparation failed: ", run.error),
-      p?.status === "done" && prepBody(p));
-  };
-
-  // --------------------------------------------------------- study plan
-  // The prep's exercises as courses: a learn session then spaced checks, in your free study time (Profile).
-  const studyCard = () => {
-    if (prep?.status !== "done") return null;
-    const refresh = async () => { courses = await call("learning.courses", { company: id }).catch(() => courses); render(); };
-    const move = async (s) => { if (await attempt(() => call("learning.move", { session: s.id }), "Moved to the next free slot")) refresh(); };
-    const schedule = async (e) => {
-      e.target.disabled = true;
-      const r = await attempt(() => call("learning.propose", { company: id }));
-      e.target.disabled = false;
-      if (r) { proposal = r; proposal.picked = new Set(r.courses.map((c) => c.id)); render(); }
-    };
-    const accept = async () => {
-      const ids = [...proposal.picked];
-      if (!ids.length) { await attempt(() => call("learning.decline", { company: id })); proposal = null; return refresh(); }
-      if (await attempt(() => call("learning.accept", { company: id, courses: ids }), "Booked: it's on Today and in your calendar feed")) { proposal = null; refresh(); }
-    };
-    const cancel = async () => { await attempt(() => call("learning.decline", { company: id })); proposal = null; render(); };
-    const active = courses.filter((c) => c.state === "scheduled" || c.state === "done");
-    const due = proposal?.due || active[0]?.due;
-
-    const proposed = proposal && h("div", { class: "stack-tight" },
-      h("div", { class: "small" }, proposal.courses.length
-        ? `${proposal.courses.length} topics, ${proposal.minutes} min in all${proposal.due ? `, before your ${proposal.due_step || "interview"} on ${formatDate(proposal.due.slice(0, 10))}` : ""}. Untick what you don't want.`
-        : "Nothing new to schedule."),
-      proposal.note && h("div", { class: "small", style: "color:var(--amber)" }, proposal.note),
-      proposal.courses.map((c) => h("div", { class: "course" },
-        h("label", { class: "course-head" },
-          h("input", { type: "checkbox", checked: proposal.picked.has(c.id), onchange: (e) => { e.target.checked ? proposal.picked.add(c.id) : proposal.picked.delete(c.id); } }),
-          h("b", { dir: "auto" }, c.topic), h("span", { class: "small muted" }, `${c.estimated_min} min to learn · ${c.exercise}`)),
-        c.sessions.map((s) => studyRow(s, { showCompany: false, showTopic: false })))),
-      proposal.skipped.length > 0 && h("div", { class: "small muted" }, "Not proposed: ", proposal.skipped.map((x) => `${x.exercise} (${x.why})`).join(", ")),
-      h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { onclick: cancel }, "Cancel"),
-        proposal.courses.length > 0 && h("button", { class: "primary", onclick: accept }, "Accept these slots")));
-
-    const booked = active.length > 0 && h("div", { class: "stack-tight" }, active.map((c) => h("div", { class: "course" },
-      h("div", { class: "course-head" }, h("b", { dir: "auto" }, c.topic),
-        c.outcome === "learned" && h("span", { class: "chip ok" }, "learned ✓"),
-        c.outcome === "needs_work" && h("span", { class: "chip bad" }, "learn it again"),
-        c.reason !== "prep" && h("span", { class: "chip" }, c.reason),
-        h("span", { class: "spacer" }),
-        c.state === "scheduled" && h("button", { class: "ghost small", title: "Stop this course and free its slots", onclick: async () => {
-          if (await attempt(() => call("learning.decline", { courses: [c.id] }), "Course stopped")) refresh();
-        } }, "Stop")),
-      c.sessions.map((s) => studyRow(s, { onMove: move, showCompany: false, showTopic: false })))));
-
+  // The prep lives on its own page (#/company/<id>/prep); here, how ready the user is, interview by interview.
+  const prepSummary = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const next = interviews.find((s) => s.state === "planned" && (!s.date || s.date.slice(0, 10) >= today)) || interviews.find((s) => s.state !== "done");
+    const shared = (prep?.run || prep)?.status === "running" ? "preparing…" : prep?.status === "done" ? "ready" : "not prepared yet";
+    const cls = { ready: "ok", close: "warn", not_yet: "bad" };
+    const row = (s) => h("a", { class: "prep-row", href: `#/company/${id}/prep/${s.step}` },
+      h("span", { dir: "auto" }, s.step === next?.step ? h("b", {}, s.name) : s.name),
+      h("span", { class: "small muted" }, s.date ? formatDate(s.date.slice(0, 10)) : ""),
+      h("span", { class: "spacer" }),
+      s.state === "done" ? h("span", { class: "chip" }, "done")
+        : s.running ? h("span", { class: "chip" }, "preparing…")
+          : s.readiness ? h("span", { class: `chip ${cls[s.readiness.level] || ""}`, title: `${s.readiness.reviewed} / ${s.readiness.total} cards answered` }, `ready ${s.readiness.score}%`)
+            : s.prep === "done" ? h("span", { class: "chip ok" }, "prepared") : h("span", { class: "chip unknown" }, "not prepared"));
     return h("div", { class: "card stack-tight" },
-      h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Study plan"), h("span", { class: "spacer" }),
-        !proposal && h("button", { class: active.length ? "" : "primary", onclick: schedule }, active.length ? "Schedule the rest" : "📅 Schedule my prep")),
-      !proposal && !active.length && h("p", { class: "small muted" },
-        "Each technical exercise becomes a topic to learn (story questions are prepared in Stories): a learn session (its estimated time), then check 1 a day or two later and check 2 three to four days after it, in your free study time",
-        due ? " before the interview." : ".", " ", h("a", { href: "#/profile" }, "Your hours ›")),
-      proposed, booked);
+      h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview prep"), h("span", { class: "spacer" }),
+        h("a", { class: "btn primary", href: `#/company/${id}/prep` }, "Open prep →")),
+      h("a", { class: "prep-row", href: `#/company/${id}/prep/company` }, h("span", {}, "Company & role"),
+        h("span", { class: "small muted" }, "research, what the job needs, exercises"), h("span", { class: "spacer" }),
+        h("span", { class: `chip${shared === "ready" ? " ok" : shared === "not prepared yet" ? " unknown" : ""}` }, shared)),
+      interviews.length ? interviews.map(row)
+        : h("p", { class: "small muted", style: "margin:0" }, "No interview in the process yet: add a step (e.g. “Phone screen”, “Technical interview”) above."));
   };
-
-  // Practice scores per exercise title (from the log, newest first)
-  const scores = () => {
-    const out = {};
-    for (const a of practiceLog) (out[a.exercise] ??= []).push(a.score);
-    return out;
-  };
-  const scoreBadge = (list) => list && h("span", { class: `score ${list[0] >= 7 ? "good" : "low"}`, title: `Scores, newest first: ${list.join(", ")}` },
-    `${list[0]}/10${list.length > 1 ? ` · ${list.length} tries` : ""}`);
-
-  const versionPicker = (p) => p.versions.length > 1 && h("label", { class: "small muted row" }, "Version ",
-    h("select", {
-      onchange: async (e) => { prep = await call("prep.get", { company: id, version: e.target.value }); render(); },
-    }, [...p.versions].reverse().map((v, i) => h("option", { value: v.id, selected: v.id === p.id },
-      `${(v.finished_at || "").replace("T", " ").slice(0, 16)}${i === 0 ? " (latest)" : ""}`))));
-
-  const section = (title, content, open = false) => h("details", { open }, h("summary", {}, title), h("div", { class: "md" }, content));
-
-  const prepBody = (p) => {
-    const r = p.result;
-    const byTitle = scores();
-    const numbered = r.exercises.map((e, i) => ({ e, n: i + 1 }));
-    const technical = numbered.filter(({ e }) => e.category !== "story");
-    const told = numbered.filter(({ e }) => e.category === "story");
-    // The stories for a story question: those the prep named (if they still exist), else the user's stories tagged
-    // with its competency (written after the prep)
-    const storiesFor = (e) => {
-      if (!bank) return { titles: e.stories || [], guessed: false };
-      const named = (e.stories || []).filter((t) => bank.some((b) => b.title.toLowerCase() === t.toLowerCase()));
-      if (named.length) return { titles: named, guessed: false };
-      const want = (e.competency || "").toLowerCase();
-      return { titles: want ? bank.filter((b) => b.competencies.some((c) => c.toLowerCase() === want)).map((b) => b.title) : [], guessed: true };
-    };
-    const latest = !p.versions.length || p.id === p.versions[p.versions.length - 1].id;
-    const practice = (i, e) => h("a", {
-      class: "btn", href: chatHref(`Let's practice exercise ${i} ("${e.title}") of my ${company.name} interview prep. Give me the exercise, then grade my answer with the rubric.`),
-    }, "Practice with the assistant");
-    return h("div", { class: "stack-tight" },
-      h("div", { class: "row small muted" }, `By ${p.by} · ${(p.finished_at || "").replace("T", " ").slice(0, 16)}`,
-        latest && p.file && [" · ", h("a", { href: fileUrl(p.file), target: "_blank" }, "📄 Interview_Prep.md")],
-        h("span", { class: "spacer" }), versionPicker(p)),
-      section("The company", markdown(r.company_summary), true),
-      section("Likely interview process", markdown(r.interview_process)),
-      (r.assumptions || []).length > 0 && section(`Assumptions to check (${r.assumptions.length})`, h("ul", {}, r.assumptions.map((a) => {
-        const c = checked[a.claim.trim().toLowerCase()];
-        return h("li", { dir: "auto" },
-          h("span", { class: c?.verdict === "wrong" ? "strike" : "" }, a.claim), h("span", { class: "small muted" }, ` (${a.basis})`), " ",
-          c?.verdict === "right" && h("span", { class: "chip ok", title: `Checked after: ${c.step}` }, "✓ right"),
-          c?.verdict === "unclear" && h("span", { class: "chip warn", title: `Checked after: ${c.step}` }, "partly"),
-          c?.verdict === "wrong" && h("span", { class: "chip bad", title: `Checked after: ${c.step}` }, "✗ wrong"),
-          c?.correction && h("div", { class: "small" }, h("b", {}, "Actually: "), c.correction));
-      })), (r.assumptions || []).some((a) => checked[a.claim.trim().toLowerCase()]?.verdict === "wrong")),
-      (r.domains || []).length > 0 && section(`What the job needs (${r.domains.length} domains)`, domainList(r.domains)),
-      section("Focus topics", h("ul", {}, r.focus_topics.map((t) => h("li", { dir: "auto" }, t)))),
-      section("Your angle", markdown(r.candidate_angle)),
-      technical.length > 0 && h("h3", {}, `Technical exercises (${technical.length})`),
-      technical.map(({ e, n }) => h("details", { class: "exercise" },
-        h("summary", {}, h("b", {}, `${n}. ${e.title}`), h("span", { class: "small muted" }, ` · ${e.kind} · ${e.difficulty} `),
-          scoreBadge(byTitle[e.title])),
-        h("div", { class: "md" },
-          h("p", { class: "small muted" }, h("i", {}, "Why they'd ask it: "), e.why),
-          markdown(e.prompt),
-          h("div", { class: "row" }, practice(n, e)),
-          h("details", {}, h("summary", { class: "small" }, "Solution, rubric and strong answer"),
-            markdown(e.solution),
-            h("p", { class: "md-h" }, "Rubric (10 points)"),
-            h("ul", {}, e.rubric.map((pt) => h("li", { dir: "auto" }, `${pt.point} (${pt.points})`))),
-            h("p", { class: "md-h" }, "Strong answer"), markdown(e.strong_answer),
-            h("p", { class: "md-h" }, "Common mistakes"), h("ul", {}, e.common_mistakes.map((m) => h("li", { dir: "auto" }, m))))))),
-      told.length > 0 && [h("h3", { style: "margin-top:14px" }, `Story questions (${told.length})`),
-        h("p", { class: "small muted" }, "“Tell me about a time…”: answered with one of your true stories, not a solution to learn. ", h("a", { href: "#/stories" }, "Your stories ›"))],
-      told.map(({ e, n }) => h("details", { class: "exercise" },
-        h("summary", {}, h("b", {}, `${n}. ${e.title}`), h("span", { class: "small muted" }, ` · ${e.competency || e.kind} `),
-          storiesFor(e).titles.length ? h("span", { class: "chip ok" }, "story ready") : h("span", { class: "chip unknown" }, "no story yet"),
-          scoreBadge(byTitle[e.title])),
-        h("div", { class: "md" },
-          h("p", { class: "small muted" }, h("i", {}, "Why they'd ask it: "), e.why),
-          markdown(e.prompt),
-          h("p", {}, h("b", {}, "Your story: "), storiesFor(e).titles.length
-            ? [storiesFor(e).titles.map((t, i) => [i ? ", " : "", h("a", { href: "#/stories" }, t)]),
-              storiesFor(e).guessed && h("span", { class: "small muted" }, ` (tagged “${e.competency}”)`)]
-            : ["none fits yet. ", h("a", { href: chatHref(`Help me write a story for this ${company.name} interview question: "${e.prompt}". Ask me one question at a time, then save it in my story bank.`) }, "Write it with the assistant →")]),
-          h("div", { class: "row" }, h("a", {
-            class: "btn", href: chatHref(`Ask me story question ${n} ("${e.title}") of my ${company.name} interview prep, as the interviewer would. I'll answer with my story; then grade how I told it with the rubric and record it.`),
-          }, "Practice with the assistant")),
-          h("details", {}, h("summary", { class: "small" }, "How to answer and what they listen for"),
-            markdown(e.solution),
-            h("p", { class: "md-h" }, "What they listen for (10 points)"),
-            h("ul", {}, e.rubric.map((pt) => h("li", { dir: "auto" }, `${pt.point} (${pt.points})`))),
-            h("p", { class: "md-h" }, "A strong answer"), markdown(e.strong_answer),
-            h("p", { class: "md-h" }, "Common mistakes"), h("ul", {}, e.common_mistakes.map((m) => h("li", { dir: "auto" }, m))))))),
-      practiceLog.length > 0 && section(`Your practice (${practiceLog.length})`, h("ul", {}, practiceLog.slice(0, 15).map((a) => h("li", {},
-        h("b", {}, `${a.score}/10`), ` · ${a.exercise} · ${a.at.slice(0, 10)}`,
-        a.missed.length > 0 && h("span", { class: "small muted" }, ` · missed: ${a.missed.join("; ")}`))))),
-      section("Questions to ask them", h("ul", {}, r.questions_to_ask.map((q) => h("li", { dir: "auto" }, q)))),
-      section("Sources", h("ul", {}, r.sources.map((s) => h("li", { dir: "auto" }, /^https?:\/\//.test(s) ? h("a", { href: s, target: "_blank" }, s) : s)))));
-  };
-
-  // While a prep is being written, check every 15 s (stops when you leave the page).
-  const here = location.hash;
-  const poll = () => setTimeout(async () => {
-    const isRunning = () => (prep?.run || prep)?.status === "running";
-    if (location.hash !== here || !isRunning()) return;
-    prep = await call("prep.get", { company: id }).catch(() => prep);
-    render();
-    if (isRunning()) poll();
-  }, 15000);
 
   const reload = async () => Object.assign(company, await call("company.get", { id }));
 
@@ -558,14 +377,11 @@ export async function renderCompany(root, id) {
     mount(root, header(),
       h("div", { class: "stack" },
         process(),
-        interviews,
-        prepCard(),
-        studyCard(),
+        prepSummary(),
         recordings,
         h("div", { class: "grid cols-main" },
           h("div", { class: "stack" }, summaryCard(), details()),
           h("div", { class: "stack" }, followUp(), networkCard(), aboutCard(), matchCard(), jobDescription(), documents(), map()))));
   }
   render();
-  if ((prep?.run || prep)?.status === "running") poll();
 }

@@ -62,11 +62,11 @@ export async function renderToday(root) {
       h("div", { class: "row today-actions" },
         i.prep.ready
           ? h("a", { class: "btn small primary", href: practiseHref(i) }, "Practise")
-          : h("a", { class: "btn small", href: `#/company/${i.company_id}` }, info.premium && i.prep.status !== "running" ? "Prepare" : "Open"),
-        i.prep.ready && h("a", { class: "btn small", href: `#/company/${i.company_id}` }, "Review prep"),
+          : h("a", { class: "btn small", href: `#/company/${i.company_id}/prep/${i.step_id}` }, info.premium && i.prep.status !== "running" ? "Prepare" : "Open"),
+        i.prep.ready && h("a", { class: "btn small", href: `#/company/${i.company_id}/prep/${i.step_id}` }, "Review prep"),
         h("button", { class: "small", onclick: () => addToCalendar(i.company_id, i.step_id) }, "📅"))));
 
-  const trainFirst = (f) => f && h("a", { class: `card train-first ${f.readiness.level}`, href: f.prep.ready ? practiseHref(f) : `#/company/${f.company_id}` },
+  const trainFirst = (f) => f && h("a", { class: `card train-first ${f.readiness.level}`, href: f.prep.ready ? practiseHref(f) : `#/company/${f.company_id}/prep` },
     h("div", { class: "today-main" },
       h("div", { class: "small muted" }, "Train first"),
       h("b", { dir: "auto" }, `${f.company}: ${f.step} ${inDays(f.days)}`),

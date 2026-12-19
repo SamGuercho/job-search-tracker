@@ -25,7 +25,7 @@ export function domainList(domains, scores = null) {
   }));
 }
 
-export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
+export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz = false } = {}) {
   const root = h("div", { class: "flashcards stack-tight" });
   let deck = null;
   let topic = "all";
@@ -35,7 +35,12 @@ export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
   const flipped = new Set();
 
   const set = (d) => { deck = d; onScore(d.readiness); draw(); };
-  const load = async () => { const d = await attempt(() => call("flashcards.get", { company: companyId, step })); if (d) set(d); };
+  const load = async () => {
+    const d = await attempt(() => call("flashcards.get", { company: companyId, step }));
+    if (!d) return;
+    set(d);
+    if (autoQuiz && d.cards.length) { autoQuiz = false; startQuiz(); }  // opened from "Quiz me"
+  };
   const mark = async (n, verdict) => {
     const d = await attempt(() => call("flashcards.mark", { company: companyId, step, card: String(n), verdict }));
     if (d) set(d);

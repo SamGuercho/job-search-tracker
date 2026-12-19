@@ -235,7 +235,8 @@ def prep_set_pitch(company: str, step: str, pitch: str):
 def interview_list(company: str):
     """An application's interviews (process steps), in order: date, state, whether each has its own prep and
     notes, how many of its assumptions are still unchecked or were wrong, and `readiness` (the flashcard score: score
-    0-100, level ready / close / not_yet, cards reviewed of total; null without a deck)."""
+    0-100, level ready / close / not_yet, cards reviewed of total, qualified and fit scores, review_first topics;
+    null without a deck)."""
     c = companies.resolve(company)
     out = []
     for n in interviews.interview_steps(c):

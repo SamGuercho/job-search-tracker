@@ -1,6 +1,7 @@
-// Hash router: #/  ·  #/company/<id>  ·  #/cv[?company=<id>]  ·  #/cv/master  ·  #/today  ·  #/chat[/<id>][?q=…]  ·  #/analytics  ·  #/practice  ·  #/stories  ·  #/costs
+// Hash router: #/  ·  #/company/<id>[/prep[/<section>]]  ·  #/cv[?company=<id>]  ·  #/cv/master  ·  #/today  ·  #/chat[/<id>][?q=…]  ·  #/analytics  ·  #/practice  ·  #/stories  ·  #/costs
 import { renderTracker } from "./views/tracker.js";
 import { renderCompany } from "./views/company.js";
+import { renderPrep } from "./views/prep.js";
 import { renderCvBuilder } from "./views/cv.js";
 import { renderMasterCv } from "./views/master.js";
 import { renderChat } from "./views/chat.js";
@@ -20,6 +21,7 @@ const routes = [
   { pattern: /^\/today$/, nav: "today", view: () => renderToday },
   { pattern: /^\/clip$/, nav: "tracker", view: () => (root, params) => renderClip(root, params) },
   { pattern: /^\/company\/([\w-]+)$/, nav: "tracker", view: () => renderCompany },
+  { pattern: /^\/company\/([\w-]+)\/prep(?:\/([\w-]+))?$/, nav: "tracker", view: () => renderPrep },
   { pattern: /^\/cv$/, nav: "cv", view: () => renderCvBuilder },
   { pattern: /^\/cv\/master$/, nav: "master", view: () => renderMasterCv },
   { pattern: /^\/chat(?:\/([\w-]+))?$/, nav: "chat", view: () => renderChat },

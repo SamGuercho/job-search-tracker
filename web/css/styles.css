@@ -815,3 +815,28 @@ button.link:hover { text-decoration: underline; }
 .fc-domain { display: grid; gap: 3px; }
 .fc-syllabus { display: flex; flex-wrap: wrap; gap: 4px; }
 .fc-syllabus span { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); }
+
+/* Interview prep page: banner, side nav (chips on phones), one section at a time */
+.prep-banner { padding: 14px 16px; }
+.prep-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; align-items: start; }
+.prep-nav { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 72px; }
+.prep-nav-label { padding: 10px 10px 2px; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; }
+.prep-nav-item { display: block; padding: 8px 10px; border-radius: 8px; color: var(--text); }
+.prep-nav-item:hover { background: var(--surface-2); text-decoration: none; }
+.prep-nav-item.on { background: var(--accent-soft); color: var(--accent); }
+.prep-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.prep-main { min-width: 0; }
+.prep-block + .prep-block { margin-top: 18px; }
+.prep-block > h3 { margin-bottom: 6px; }
+.prep-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); color: var(--text); }
+.prep-row:hover { border-color: var(--accent); text-decoration: none; }
+@media (max-width: 760px) {
+  .prep-layout { grid-template-columns: minmax(0, 1fr); }
+  .prep-banner > .row { flex-wrap: wrap !important; }
+  .prep-nav-item .chip { display: none; }
+  .prep-nav { flex-direction: row; overflow-x: auto; position: static; gap: 6px; scrollbar-width: none; }
+  .prep-nav-label { display: none; }
+  .prep-nav-item { flex: none; border: 1px solid var(--border); padding: 6px 10px; }
+  .prep-nav-item .small { display: none; }
+  .prep-nav-name { white-space: nowrap; }
+}

@@ -556,17 +556,17 @@ def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
             if task["step"]:
                 save_step(company_id, task["step"], result, by, run_id)
                 push.notify("Interview prep ready", f"{task['company']}: {task['step_name']}: your pitch, likely "
-                            f"questions and sensitive points.", f"/#/company/{company_id}", tag=f"prep:{company_id}")
+                            f"questions and sensitive points.", f"/#/company/{company_id}/prep/{task['step']}", tag=f"prep:{company_id}")
             else:
                 save(company_id, result, by, run_id)
                 told = sum(1 for e in result.exercises if e.category == "story")
                 push.notify("Interview prep ready", f"{task['company']}: research, {len(result.exercises) - told} "
-                            f"exercises and {told} story questions.", f"/#/company/{company_id}", tag=f"prep:{company_id}")
+                            f"exercises and {told} story questions.", f"/#/company/{company_id}/prep", tag=f"prep:{company_id}")
             log.info("Interview prep done for %s", task["company"])
         except Exception as e:  # recorded on the prep, shown in the app
             log.warning("Interview prep failed for %s: %s", task["company"], e)
             push.notify("Interview prep failed", f"{task['company']}: open the application to see why and retry.",
-                        f"/#/company/{company_id}", tag=f"prep:{company_id}")
+                        f"/#/company/{company_id}/prep", tag=f"prep:{company_id}")
             _store(InterviewPrep(id=run_id, company_id=company_id, status="error", by=by, error=str(e)[:2_000],
                                  step=task["step"], step_name=task.get("step_name", ""),
                                  finished_at=datetime.now().isoformat(timespec="seconds")))

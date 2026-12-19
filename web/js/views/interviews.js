@@ -1,39 +1,38 @@
-// Interviews card (application page): one block per interview (process step), each with its own prep, a rehearsal
-// (a prompt to paste in ChatGPT / Claude voice, or the in-app assistant), and, after it, the notes and the check of
-// what the preps assumed. A wrong assumption gets its correction, used by every later prep.
+// One interview (a process step) on the prep page, in tabs: its own prep (pitch, likely questions…), the flashcards
+// to check yourself, a rehearsal (a prompt to paste in ChatGPT / Claude voice, or the in-app assistant), and, after
+// it, the notes and the check of what the preps assumed. A wrong assumption gets its correction, used by every later
+// prep.
 import { call, fileUrl } from "../api.js";
-import { attempt, chatHref, confirmSheet, formatDate, h, markdown, mount, toast } from "../ui.js";
+import { attempt, chatHref, confirmSheet, h, markdown, mount, toast } from "../ui.js";
 import { flashcardsBlock } from "./flashcards.js";
 
 const VERDICTS = [["right", "✓ Right"], ["wrong", "✗ Wrong"], ["unclear", "? Partly"]];
+export const INTERVIEW_TABS = [["prep", "Prep"], ["cards", "Flashcards"], ["rehearse", "Rehearse"], ["after", "After the interview"]];
 
-export function interviewsCard(company, info, { language = () => "English" } = {}) {
-  const root = h("div", { class: "card interviews stack-tight" });
+/** `step`: the interview's step id. `tab`: the tab to open first (default: Prep, or After once it is done);
+ *  `onTab(key)` is told when the user switches; `onChange()` when its prep, notes or readiness changed. */
+export function interviewPanel(company, info, step, { language = () => "English", tab = null, quiz = false, onTab = () => {}, onChange = () => {} } = {}) {
+  const root = h("div", { class: "interview-panel stack-tight" });
   const id = company.id;
-  const here = location.hash;
-  let list = [];
+  const path = location.hash.split("?")[0];
+  let list = [];      // [this interview] (interview.list's entry)
   const preps = {};   // step id -> prep.get(step) result
   const notes = {};   // step id -> interview.notes.get result
-  const open = new Set();
-  const tabs = {};    // step id -> the tab shown: prep, cards, rehearse, after
+  const tabs = tab ? { [step]: tab } : {};
   const decks = {};   // step id -> {key, el}: the flashcard block, kept across redraws (its flips, tab, quiz)
   let loaded = false;
 
   const load = async () => {
-    list = await call("interview.list", { company: id }).catch(() => list);
+    list = (await call("interview.list", { company: id }).catch(() => list)).filter((s) => s.step === step);
     await Promise.all(list.map(async (s) => {
       [preps[s.step], notes[s.step]] = await Promise.all([
         call("prep.get", { company: id, step: s.step }).catch(() => preps[s.step] ?? null),
         call("interview.notes.get", { company: id, step: s.step }).catch(() => notes[s.step] ?? null)]);
     }));
-    if (!loaded) {  // open the next interview (or the last one done) the first time
-      const today = new Date().toISOString().slice(0, 10);
-      const next = list.find((s) => s.state === "planned" && (!s.date || s.date >= today)) || [...list].reverse().find((s) => s.state === "done");
-      if (next) open.add(next.step);
-      loaded = true;
-    }
+    if (loaded) onChange();
+    loaded = true;
     draw();
-    if (list.some((s) => s.running)) setTimeout(() => { if (location.hash === here) load(); }, 15000);
+    if (list.some((s) => s.running)) setTimeout(() => { if (location.hash.split("?")[0] === path) load(); }, 15000);
   };
 
   // ------------------------------------------------------------------ prep
@@ -105,9 +104,11 @@ export function interviewsCard(company, info, { language = () => "English" } = {
     }
     const key = `${p.id}`;
     if (decks[s.step]?.key !== key) {
-      const el = flashcardsBlock(id, s.step, { onScore: (r) => {
+      const el = flashcardsBlock(id, s.step, { autoQuiz: quiz, onScore: (r) => {
         s.readiness = { score: r.score, level: r.level, total: r.total, reviewed: r.reviewed };
         document.querySelectorAll(`[data-ready="${s.step}"]`).forEach((x) => mount(x, chip(s.readiness)));
+        if (list[0] === s) draw();  // the tab's score
+        onChange(s.readiness);
       } });
       decks[s.step] = { key, el };
     }
@@ -188,38 +189,27 @@ export function interviewsCard(company, info, { language = () => "English" } = {
   };
 
   // ----------------------------------------------------------------- draw
-  const stepBlock = (s) => {
+  const draw = () => {
+    const s = list[0];
+    if (!loaded) return mount(root, h("p", { class: "muted" }, "Loading…"));
+    if (!s) return mount(root, h("p", { class: "muted" }, "This interview is no longer in the process."));
     const p = preps[s.step];
-    const tab = tabs[s.step] || (s.state === "done" ? "after" : "prep");
-    const body = { prep: prepBlock, cards: flashBlock, rehearse: rehearseBlock, after: notesBlock }[tab](s);
-    const tabBtn = (key, label, extra) => h("button", { class: `iv-tab${tab === key ? " on" : ""}`,
-      onclick: () => { tabs[s.step] = key; draw(); } }, label, extra);
-    const readyChip = () => h("span", { "data-ready": s.step }, s.readiness && chip(s.readiness));
-    return h("details", { class: "interview", open: open.has(s.step), ontoggle: (e) => { e.target.open ? open.add(s.step) : open.delete(s.step); } },
-      h("summary", {},
-        h("b", { dir: "auto" }, s.name),
-        s.date && h("span", { class: "small muted" }, ` · ${formatDate(s.date.slice(0, 10))}${s.time ? ` ${s.time}` : ""}`), " ",
-        s.state === "done" && h("span", { class: "chip" }, "done"), " ",
-        s.running && h("span", { class: "chip" }, "preparing…"), " ",
-        readyChip(), " ",
-        s.state === "done" && s.unchecked > 0 && h("span", { class: "chip warn" }, `${s.unchecked} to check`)),
-      h("div", { class: "iv-tabs" },
-        tabBtn("prep", "Prep", p?.status === "done" ? null : s.running ? " ⏳" : null),
-        tabBtn("cards", "Flashcards", s.readiness && h("span", { class: "small muted" }, ` ${s.readiness.score}%`)),
-        tabBtn("rehearse", "Rehearse"),
-        tabBtn("after", "After the interview", s.wrong > 0 && h("span", { class: "small muted" }, ` · ${s.wrong} corrected`))),
-      h("div", { class: "stack-tight", style: "padding:10px 0 4px" }, body));
+    const current = tabs[s.step] || (s.state === "done" ? "after" : "prep");
+    const body = { prep: prepBlock, cards: flashBlock, rehearse: rehearseBlock, after: notesBlock }[current](s);
+    const extra = {
+      prep: p?.status === "done" ? null : s.running ? " ⏳" : null,
+      cards: s.readiness && h("span", { class: "small muted" }, ` ${s.readiness.score}%`),
+      after: s.wrong > 0 && h("span", { class: "small muted" }, ` · ${s.wrong} corrected`),
+    };
+    mount(root,
+      h("div", { class: "iv-tabs" }, INTERVIEW_TABS.map(([key, label]) => h("button", {
+        class: `iv-tab${current === key ? " on" : ""}`, onclick: () => { tabs[s.step] = key; onTab(key); draw(); },
+      }, label, extra[key]))),
+      h("div", { class: "stack-tight", style: "padding:12px 0 4px" }, body));
   };
-
-  const draw = () => mount(root,
-    h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interviews")),
-    h("p", { class: "small muted" }, "Each interview has its own prep, flashcards, rehearsal and notes. The company research is shared: Interview prep below."),
-    list.length
-      ? list.map(stepBlock)
-      : h("p", { class: "muted" }, "No interview in the process yet: add a step (e.g. “Phone screen”, “HR interview”) in the process above."));
 
   draw();
   load();
-  root.refresh = load;  // after a process change (a step added, renamed, scheduled)
+  root.refresh = load;
   return root;
 }
