@@ -84,10 +84,12 @@ def deck(company: str, step: str) -> dict:
     cards, latest = _cards(c.id, node.id), _latest(c.id, node.id)
     p = prep.get(c.id, step=node.id)
     domains = p.step_result.domains if p and p.status == "done" and p.step_result else []
+    def review(card):
+        r = latest.get(_key(card.question))
+        return r.model_dump(mode="json") if r else None
     return {"company_id": c.id, "step": node.id, "step_name": node.name,
             "domains": [d.model_dump(mode="json") for d in domains],
-            "cards": [{"n": i, **card.model_dump(mode="json"),
-                       "review": latest[_key(card.question)].model_dump(mode="json") if _key(card.question) in latest else None}
+            "cards": [{"n": i, **card.model_dump(mode="json"), "review": review(card)}
                       for i, card in enumerate(cards, 1)],
             "readiness": readiness(cards, latest)}
 

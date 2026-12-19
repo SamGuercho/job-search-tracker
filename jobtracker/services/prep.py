@@ -51,8 +51,9 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    to revise, most likely first.
 3. `domains`: before any exercise, map what the job needs. Break the job description, its requirements, what the
    company told the candidate and the research down into 3 to 7 fields of knowledge, most important first (e.g.
-   for a payroll specialist: payroll legislation, then payroll software, then spreadsheets). Each: `name`, `priority` (must: the job can't be done without it; important; nice), `why` (the
-   line of the job description, the notes or the research it comes from), and `syllabus`: the 5 to 12 subtopics
+   for a payroll specialist: payroll legislation, then payroll software, then spreadsheets). Each: `name`,
+   `priority` (must: the job can't be done without it; important; nice), `why` (the line of the job
+   description, the notes or the research it comes from), and `syllabus`: the 5 to 12 subtopics
    someone qualified in this field is expected to know, whatever the company (the field's own syllabus: for
    payroll legislation e.g. gross to net, social contributions, overtime rules, leave accruals, year-end
    reporting…; not this company's needs). Think about the whole field first:
@@ -61,17 +62,17 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    Never invent experience for the candidate.
 5. Write {count} technical exercises (`category` "technical") the candidate is likely to face in the technical
    interviews, from easy to hard, matching the job's actual requirements (e.g. coding, SQL, system design, case
-   study, depending on the role). Cover the must-have domains first (at least one exercise each, the first
-   domain most), and mix the field's fundamentals with this company's specific challenges. A technical exercise has a correct answer. For each: why this company would
-   ask it, the prompt as an interviewer would say it, a complete reference solution, a grading rubric whose
-   points add up to 10, what a strong answer looks like, common mistakes, and `estimated_min`: the minutes a
-   focused study session needs to learn the notion from this candidate's level and do the exercise (15 to 90;
-   the app schedules the session in their free time). `competency` "" and `stories` [] for technical exercises.
-   The rubric must let another, simpler model grade the candidate's answer fairly and consistently.
-   If a practice history is given below: never repeat an exercise already practised; put more weight on the
-   weak topics and the points the candidate missed (with new exercises, not the same ones); match the
-   difficulty to their scores (harder where they score well). Focus most on the capabilities furthest from
-   their target.
+   study, depending on the role). Cover the must-have domains first (at least one exercise each, the first domain
+   most), and mix the field's fundamentals with this company's specific challenges. A technical exercise has a
+   correct answer. For each: why this company would ask it, the prompt as an interviewer would say it, a complete
+   reference solution, a grading rubric whose points add up to 10, what a strong answer looks like, common
+   mistakes, and `estimated_min`: the minutes a focused study session needs to learn the notion from this
+   candidate's level and do the exercise (15 to 90; the app schedules the session in their free time).
+   `competency` "" and `stories` [] for technical exercises. The rubric must let another, simpler model grade the
+   candidate's answer fairly and consistently. If a practice history is given below: never repeat an exercise
+   already practised; put more weight on the weak topics and the points the candidate missed (with new exercises,
+   not the same ones); match the difficulty to their scores (harder where they score well). Focus most on the
+   capabilities furthest from their target.
    Give each exercise a `capability`: the broad skill it trains, reusing exactly one of these names when one
    fits: {capabilities}. Only if none fits, use a short new name (1 to 3 words).
 6. Write {stories} story questions (`category` "story", `kind` "behavioral"): the "tell me about a time…"
@@ -444,7 +445,8 @@ def flashcards_md(cards) -> list[str]:
     for topic in dict.fromkeys(c.topic for c in cards):
         out += ["", f"### {topic}"]
         for c in (c for c in cards if c.topic == topic):
-            out += ["", f"**{c.question}**" + (" *(foundation)*" if c.layer == "foundation" else ""), "", "<details><summary>Answer</summary>", "", c.answer, "",
+            mark = " *(foundation)*" if c.layer == "foundation" else ""
+            out += ["", f"**{c.question}**{mark}", "", "<details><summary>Answer</summary>", "", c.answer, "",
                     *[f"- {k}" for k in c.key_points], "", f"*Basis: {c.basis}*", "", "</details>"]
     return out + [""]
 
@@ -556,12 +558,14 @@ def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
             if task["step"]:
                 save_step(company_id, task["step"], result, by, run_id)
                 push.notify("Interview prep ready", f"{task['company']}: {task['step_name']}: your pitch, likely "
-                            f"questions and sensitive points.", f"/#/company/{company_id}/prep/{task['step']}", tag=f"prep:{company_id}")
+                            f"questions and sensitive points.", f"/#/company/{company_id}/prep/{task['step']}",
+                            tag=f"prep:{company_id}")
             else:
                 save(company_id, result, by, run_id)
                 told = sum(1 for e in result.exercises if e.category == "story")
                 push.notify("Interview prep ready", f"{task['company']}: research, {len(result.exercises) - told} "
-                            f"exercises and {told} story questions.", f"/#/company/{company_id}/prep", tag=f"prep:{company_id}")
+                            f"exercises and {told} story questions.", f"/#/company/{company_id}/prep",
+                            tag=f"prep:{company_id}")
             log.info("Interview prep done for %s", task["company"])
         except Exception as e:  # recorded on the prep, shown in the app
             log.warning("Interview prep failed for %s: %s", task["company"], e)
