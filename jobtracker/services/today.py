@@ -54,7 +54,7 @@ def summary(days_ahead: int = 14) -> dict:
         exercises = done[-1].result.exercises if done else []
         interviews.append({
             "company_id": c.id, "company": c.name, "position": c.position, "step_id": n.id, "step": n.name,
-            "logo_file": c.logo_file, "logo_checked_at": c.logo_checked_at,
+            "format": n.format(), "logo_file": c.logo_file, "logo_checked_at": c.logo_checked_at,
             "date": n.date[:10], "time": n.time, "duration_min": n.duration_min, "location": n.location,
             "days": (date.fromisoformat(n.date[:10]) - today).days, "prep": _prep_state(c.id),
             "practice_answers": len(scores), "practice_average": round(sum(scores) / len(scores), 1) if scores else None,

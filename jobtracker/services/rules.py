@@ -183,7 +183,7 @@ def train_first(interviews: list[dict]) -> dict | None:
     if not todo:
         return None
     best = max(todo, key=lambda i: ((100 - i["readiness"]["score"]) / (max(i["days"], 0) + 1), -i["days"]))
-    return {k: best[k] for k in ("company_id", "company", "step", "days", "readiness", "prep")}
+    return {k: best.get(k) for k in ("company_id", "company", "step", "step_id", "format", "days", "readiness", "prep")}
 
 
 # ----------------------------------------------------------------------- debrief

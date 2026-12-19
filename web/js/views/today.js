@@ -48,7 +48,10 @@ export async function renderToday(root) {
       h("span", { class: "small" }, h("b", {}, `Ready ${r.score}%`), ` · ${detail}`
         + (r.average !== null ? ` · ${r.average}/10` : "") + (r.weak.length ? ` · work on ${r.weak.join(", ")}` : "")));
   };
-  const practiseHref = (i) => chat(`Quiz me for my ${i.step} at ${i.company}: one exercise at a time from my prep, graded with the rubric. Start with the ones I haven't practised.`);
+  // Practise opens the interview's prep page where its practice is: the exercises for the rounds that test the work
+  // (coding, design, take-home, case), the flashcards for the others
+  const DEEP = ["live_coding", "system_design", "take_home", "case_study"];
+  const practiseHref = (i) => `#/company/${i.company_id}/prep/${i.step_id}?tab=${DEEP.includes(i.format) ? "prep" : "cards"}`;
 
   const interview = (i) => h("div", { class: "today-item" },
     dayChip(i),
@@ -256,7 +259,7 @@ export async function renderToday(root) {
     h("div", { class: "today-main" }, h("b", {}, r.what), h("div", { class: "small muted", dir: "auto" },
       [r.company, r.step, r.detail].filter(Boolean).join(" · "))), h("span", { class: "chev" }, "›"));
 
-  const review = (e) => h("a", { class: "today-row", href: chat(`Let's practice "${e.exercise}" again (${e.company} interview prep). Give me the exercise, then grade my answer with the rubric.`) },
+  const review = (e) => h("a", { class: "today-row", href: `#/company/${e.company_id}/prep/company?tab=exercises` },
     h("span", { class: `score ${e.last_score >= 7 ? "good" : "low"}` }, `${e.last_score}/10`),
     h("div", { class: "today-main" }, h("b", { dir: "auto" }, e.exercise), h("div", { class: "small muted" }, `${e.company} · ${e.capability || e.topic || e.kind}`)),
     h("span", { class: "chev" }, "›"));
