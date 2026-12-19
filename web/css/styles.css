@@ -867,3 +867,12 @@ button.link:hover { text-decoration: underline; }
 .qa.risk { border-inline-start: 3px solid var(--amber); }
 .find-out { margin: 0; padding-inline-start: 20px; }
 .find-out li + li { margin-top: 4px; }
+.fc-thumbs { display: inline-flex; gap: 2px; }
+.fc-thumbs button { padding: 2px 6px; background: transparent; border: 1px solid transparent; opacity: .55; }
+.fc-thumbs button:hover, .fc-thumbs button.on { opacity: 1; border-color: var(--border); background: var(--surface); }
+.fc-flagged .fc-front { opacity: .6; border-style: dashed; }
+.check-row { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; cursor: pointer; }
+.check-row input[type="checkbox"] { width: auto; margin: 3px 0 0; flex: none; }
+.asked-cards { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
+.asked-cards > summary { cursor: pointer; }
+.saved-cards .fc-front .small.muted { line-height: 1.3; }

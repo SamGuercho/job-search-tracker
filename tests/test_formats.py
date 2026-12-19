@@ -35,7 +35,7 @@ class FormatTests(unittest.TestCase):
         listed = next(s for s in registry.run("interview.list", {"company": "Nimbus"}) if s["name"] == "Technical interview")
         self.assertEqual(listed["format"], "high_level")
         high = registry.run("prep.brief", {"company": "Nimbus", "step": "Technical interview"})["instructions"]
-        self.assertIn("35 to 50", high)
+        self.assertIn("50 to 70", high)
         self.assertIn("60 to 90 seconds", high)
 
         registry.run("process.update_step", {"company": "Nimbus", "step": "Technical interview",

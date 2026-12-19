@@ -57,11 +57,12 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    company told the candidate and the research down into 3 to 7 fields of knowledge, most important first (e.g.
    for a payroll specialist: payroll legislation, then payroll software, then spreadsheets). Each: `name`,
    `priority` (must: the job can't be done without it; important; nice), `why` (the line of the job
-   description, the notes or the research it comes from), and `syllabus`: the 5 to 12 subtopics
-   someone qualified in this field is expected to know, whatever the company (the field's own syllabus: for
-   payroll legislation e.g. gross to net, social contributions, overtime rules, leave accruals, year-end
-   reporting…; not this company's needs). Think about the whole field first:
-   the candidate must be qualified for the role before fitting this company.
+   description, the notes or the research it comes from), and `syllabus`: the 8 to 15 concepts someone
+   qualified in this field is expected to know, whatever the company (the field's own syllabus, not this
+   company's needs). One concept per item, named in 1 to 4 words, never several joined with "and" or commas:
+   for payroll legislation e.g. "gross to net", "employer contributions", "employee contributions", "overtime
+   rules", "leave accrual", "year-end reporting", not "contributions, overtime and leave". Think about the whole
+   field first: the candidate must be qualified for the role before fitting this company.
 4. Map the candidate's real experience (their CV below) to the role: strengths to push, gaps to prepare.
    Never invent experience for the candidate.
 5. Write {count} technical exercises (`category` "technical") the candidate is likely to face in the technical
@@ -137,11 +138,12 @@ This interview's format: {guide}
 8. `assumptions`: what this prep assumes about this interview and the candidate can check in it (who runs it,
    length, format, the topics, the language…): 3 to 6 short checkable statements, each with its `basis`.
 9. `domains`: the map of what the job needs, written before the exercises and flashcards. If the shared prep
-   below has one, copy it (same names and syllabus) and adjust the priorities to what this interview checks;
-   otherwise build it: 3 to 7 fields of knowledge from the job description, its requirements, what the company
-   told the candidate and the notes, most important first, each with `priority` (must, important, nice), `why`
-   (the line it comes from) and `syllabus` (the 5 to 12 subtopics someone qualified in the field knows, whatever
-   the company).
+   below has one, copy it (same names) and adjust the priorities to what this interview checks; otherwise build
+   it: 3 to 7 fields of knowledge from the job description, its requirements, what the company told the
+   candidate and the notes, most important first, each with `priority` (must, important, nice), `why` (the line
+   it comes from) and `syllabus`: the 8 to 15 concepts someone qualified in the field knows, whatever the
+   company, ONE concept per item in 1 to 4 words (split any item that joins several with "and" or commas: e.g.
+   "contributions, overtime and leave" becomes "employer contributions", "overtime rules", "leave accrual").
 10. `approach`: {approach}
 11. `exercises`: {exercises} Each exercise: `category` "technical", `kind`, `difficulty`, `capability` (the
    broad skill), `topic`, `why` (why this company would give it, from the research), `prompt` (as the interviewer
@@ -151,18 +153,23 @@ This interview's format: {guide}
 12. `flashcards`: {cards} flashcards the candidate uses to check themselves before this interview, built as a
    funnel: first "am I qualified for the role?", then "do I fit this company?". {mix}
    - For each domain, most important first: `layer` "foundation" cards on the field's general knowledge,
-     whatever the company, covering its syllabus (each subtopic of a must-have domain at least once: what it is,
-     why it matters, the common mistakes); then `layer` "applied" cards on the same domain in this company's
-     situation (its data, scale, product and likely challenges, from the research; say when it is a guess).
+     whatever the company. One card checks ONE concept of the syllabus. Every concept of a must-have domain gets
+     a card that checks the notion itself, asked plainly: "What is …?", "… vs …: what is the difference?" (when
+     two concepts are often confused, contrast them in one card), "Why does … matter?". Then, for the key
+     concepts, a card on how it is done or detected ("How do you detect …?", "Which metric for …?"). Most
+     foundation cards are these plain notion cards, not scenarios. Then `layer` "applied" cards on the same
+     domain in this company's situation (its data, scale, product and likely challenges, from the research; say
+     when it is a guess): these can be short scenarios.
      Share the cards out by priority: must-have domains get most of them, nice-to-have ones only a few.
      `area` "technical" and `topic` the domain's exact name for these cards.
    - Then `layer` "applied" cards on the company (area "company": what it does, its product, customers,
      numbers, business model and vocabulary), the role (area "role": the team, what the job really is) and
      behavioral ones (area "behavioral": which of the candidate's real experiences to use, never an invented
      story), each with a short `topic` (e.g. "Company & product"), in the share given above.
-   Each card: `question` (short, as asked), `answer` (the expected answer in 2 to 4 sentences, precise and
-   correct), `key_points` (2 to 4 points a good answer must contain, so a simpler model can check a typed
-   answer), `basis` (where the answer comes from: a source URL, "job description", "interview notes",
+   Vary the questions: not all "How do you…" or "What do you check…". Each card: `question` (short, as asked,
+   about one thing), `answer` (the expected answer in 1 to 3 plain sentences, precise and correct, a definition
+   before any list; spell out jargon), `key_points` (2 to 4 points a good answer must contain, so a simpler
+   model can check a typed answer), `basis` (where the answer comes from: a source URL, "job description", "interview notes",
    "shared prep", "general knowledge", or "guess" for what you infer).
 
 Facts from the candidate's real interviews (below, when there are any) override everything else: never repeat
@@ -285,6 +292,14 @@ def _step_context(company, node) -> str:
                   "Story questions already prepared: " + "; ".join(e.prompt for e in r.exercises if e.category == "story")]
     else:
         lines.append("\nNo shared prep yet: research the company briefly yourself (website, products, recent news).")
+    from . import saved_cards  # saved_cards reads the preps
+    kept = saved_cards.for_prep()
+    if kept:
+        lines += ["", "The candidate's saved flashcards from earlier interview preps (learnt: they answered it right; "
+                  "weak: not yet; asked in a real interview: an interviewer asked it). Don't ask a learnt card again as "
+                  "it is (a harder or applied card on the same concept is fine). Bring back the weak ones and those "
+                  "asked in a real interview when they fit this interview's domains, reworded to this company when it "
+                  "helps:", kept]
     return "\n".join(lines)
 
 
@@ -332,7 +347,7 @@ FORMAT_PLANS = {  # interview format (process.FORMATS) -> what its prep is made 
                  "it matters, an example from the candidate's past, the trade-off), how to talk about a past "
                  "project in depth, and what to do on a question they can't answer.",
         exercises="none: write `[]` (the flashcards are the practice here).",
-        cards="35 to 50", mix="About three quarters on the domains (more foundation than applied cards: this "
+        cards="50 to 70", mix="About three quarters on the domains (more foundation than applied cards: this "
               "interview checks that the candidate knows the field), the rest on the company, the role and 2 or "
               "3 behavioral."),
     "live_coding": dict(_DEEP,

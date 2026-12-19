@@ -27,13 +27,13 @@ from . import (
 )
 
 # the in-app assistant's own conversations; the browser extension's own; the user's own 👍/👎 on drafts
-HIDDEN = ("chat.", "browser.", "cv.drafts.feedback")
+HIDDEN = ("chat.", "browser.", "cv.drafts.feedback", "flashcards.rate")
 READ_ONLY = {
     "app.info", "trends.history", "company.list", "company.get", "application.find", "process.get", "cv.master.get",
     "cv.keywords.list", "cv.keywords.match_job", "cv.keywords.suggest", "cv.keywords.detect",
     "cv.keywords.missing", "cv.keywords.extract", "cv.preview", "cv.summary.review", "cv.variant.draft",
     "cv.import.parse", "analytics.summary", "job.fetch_url", "prep.get", "prep.status", "prep.brief",
-    "interview.list", "interview.notes.get", "rehearsal.prompt", "flashcards.get",
+    "interview.list", "interview.notes.get", "rehearsal.prompt", "flashcards.get", "cards.saved",
     "practice.profile", "practice.history", "practice.capabilities", "story.list", "story.get", "mail.status",
     "mail.inbox",
     "recording.list", "recording.get", "recording.transcript", "usage.report", "usage.averages",

@@ -1,6 +1,6 @@
 ---
 name: fix-flagged
-description: Work through the assistant's review queue (turns flagged in the monitor, thumbs down from the chat and on CV wording drafts) - find the gaps in prompts, tools and skills, freeze eval cases, fix, re-run once, and mark the flags fixed. Use when the user types /fix-flagged or asks to fix the flagged turns.
+description: Work through the assistant's review queue (turns flagged in the monitor, thumbs down from the chat, on CV wording drafts and on interview flashcards) - find the gaps in prompts, tools and skills, freeze eval cases, fix, re-run once, and mark the flags fixed. Use when the user types /fix-flagged or asks to fix the flagged turns.
 ---
 
 # Fix the flagged turns
@@ -38,6 +38,20 @@ Their cases go to the drafting eval, not the chat runner: `eval draft --flag <id
 the draft wasn't true); check `expect`, then `eval drafting --only <ids>` (⏸ cost, `--yes`) before and after the
 fix, and compare found-a-draft / natural / truthful. Compose runs have no harness yet: fix from the trace and say so.
 Follow the same steps and ⏸ stops otherwise (gap analysis, baseline, fix, after run, resolve).
+
+### Flashcards (👎 on an interview flashcard)
+
+A turn id starting with `flashcard:` is a **flagged flashcard** (`jobtracker/services/flashcards.py`, `rate`): the
+user's 👎 on one card of an interview's deck (reasons: not relevant, wrong answer, badly asked, wrong level, a
+duplicate). Its trace has one `flashcard.card` event: the card (question, answer, key points, basis, layer, area,
+topic), its domain and syllabus, the interview's format, the deck size, and the prep that wrote it (id, by, when).
+The deck is written by Codex from the interview prep prompt. Where that behavior comes from:
+- `STEP_INSTRUCTIONS` (item `flashcards`, and `domains` for the syllabus) and `FORMAT_PLANS` (how many cards and
+  their mix, per interview format) in `jobtracker/services/prep.py`; the shared map in `INSTRUCTIONS` (step 3);
+- what the model was given: `prep.brief` with the step (`curl -s -X POST <app>/api/actions/prep.brief`), and the
+  whole deck: `flashcards.get` (look for the pattern across cards, not only the flagged one).
+There is no eval harness for decks yet: group the flags by cause, fix the prompt from the traces, and say so. A
+wrong answer marked `basis` "guess" is the research's limit, not the prompt's: say which it is.
 
 ## 1. Read the queue and find the gaps
 

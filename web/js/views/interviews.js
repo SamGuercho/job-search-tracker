@@ -106,6 +106,31 @@ export function interviewPanel(company, info, step, { language = () => "English"
         h("p", { class: "md-h" }, "Strong answer"), markdown(e.strong_answer),
         e.common_mistakes.length > 0 && [h("p", { class: "md-h" }, "Common mistakes"), h("ul", {}, e.common_mistakes.map((m) => h("li", { dir: "auto" }, m)))])));
 
+  // After the interview: which cards of the deck they actually asked (saved for later; the best measure of the deck)
+  const askedBlock = (s) => {
+    if (!s.readiness) return null;
+    const box = h("details", { class: "asked-cards" }, h("summary", {}, "Which of your flashcards did they ask? ", h("span", { class: "small muted" }, "loading…")));
+    const fill = (d) => {
+      const asked = d.cards.filter((c) => c.asked).length;
+      box.replaceChildren(
+        h("summary", {}, h("b", {}, "Which of your flashcards did they ask?"),
+          h("span", { class: "small muted" }, asked ? ` ${asked} of ${d.cards.length}` : " tick them: they're saved for later")),
+        h("div", { class: "stack-tight", style: "padding-top:6px" },
+          [...new Set(d.cards.map((c) => c.topic))].map((t) => h("div", {},
+            h("div", { class: "small muted", style: "margin:4px 0" }, t),
+            d.cards.filter((c) => c.topic === t).map((c) => h("label", { class: "check-row", dir: "auto" },
+              h("input", { type: "checkbox", checked: c.asked, onchange: async (e) => {
+                const ok = await attempt(() => call("flashcards.asked", { company: id, step: s.step, card: String(c.n), asked: e.target.checked }));
+                if (!ok) { e.target.checked = !e.target.checked; return; }
+                c.asked = e.target.checked;
+                fill(d);
+                box.open = true;
+              } }), c.question))))));
+    };
+    call("flashcards.get", { company: id, step: s.step }).then(fill).catch(() => box.remove());
+    return box;
+  };
+
   // How the interview is run: guessed from its name and notes, changeable; its prep follows it.
   const formatRow = (s) => {
     const formats = info.interview_formats || {};
@@ -232,6 +257,7 @@ export function interviewPanel(company, info, step, { language = () => "English"
     const wrong = checks.filter((c) => c.verdict === "wrong").length;
     return h("div", { class: "stack-tight" },
       who, text,
+      askedBlock(s),
       checks.length > 0 && [
         h("div", { class: "row" }, h("b", {}, "Were the prep's assumptions right?"),
           wrong > 0 && h("span", { class: "chip bad" }, `${wrong} corrected`)),

@@ -4,7 +4,8 @@ interview: the company and its product, the role, the technical notions the job 
 For each card the user either marks themself (knew it, partly, missed), or types an answer and lets the cheap model
 check it against the expected answer and its key points. The latest answer per card counts. The readiness score of
 the interview is the share of the deck known: knew = 1, partly = 0.5, missed or not answered yet = 0, so it only
-rises by going through the deck. It is split like the deck itself, a funnel: `qualified` is the score on the
+rises by going through the deck. A card the user flagged 👎 (irrelevant, wrong answer…) leaves the score, and goes
+to the review queue as a flag. It is split like the deck itself, a funnel: `qualified` is the score on the
 foundation cards (the field's general knowledge: am I qualified for the role?), `fit` on the applied ones (the field
 in this company's situation, the company, the role: do I fit it?).
 """
@@ -14,7 +15,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from ..models import Flashcard, FlashcardBook, FlashcardReview
+from .. import telemetry
+from ..models import Flashcard, FlashcardBook, FlashcardRating, FlashcardReview
 from ..storage import UserDocument
 from . import companies, interviews, llm, prep
 
@@ -40,6 +42,15 @@ def _latest(company_id: str, step_id: str) -> dict[str, FlashcardReview]:
         if r.company_id == company_id and r.step == step_id:
             out[_key(r.question)] = r   # oldest first: the latest wins
     return out
+
+
+def _ratings(company_id: str, step_id: str) -> dict[str, FlashcardRating]:
+    return {_key(r.question): r for r in store.load().ratings if r.company_id == company_id and r.step == step_id}
+
+
+def _kept(cards: list[Flashcard], ratings: dict[str, FlashcardRating]) -> list[Flashcard]:
+    """The cards that count: all but those the user flagged 👎."""
+    return [c for c in cards if getattr(ratings.get(_key(c.question)), "rating", "") != "down"]
 
 
 def _card(cards: list[Flashcard], ref: str | int) -> Flashcard:
@@ -81,22 +92,28 @@ def deck(company: str, step: str) -> dict:
     readiness score."""
     c = companies.resolve(company)
     node = interviews.step_node(c, step)
-    cards, latest = _cards(c.id, node.id), _latest(c.id, node.id)
+    cards, latest, ratings = _cards(c.id, node.id), _latest(c.id, node.id), _ratings(c.id, node.id)
     p = prep.get(c.id, step=node.id)
     domains = p.step_result.domains if p and p.status == "done" and p.step_result else []
     def review(card):
         r = latest.get(_key(card.question))
         return r.model_dump(mode="json") if r else None
+    from . import saved_cards  # it reads the decks
+    asked = {_key(x.question) for x in saved_cards.store.load().cards if x.asked}
+    def rating(card):
+        r = ratings.get(_key(card.question))
+        return {"rating": r.rating, "reasons": r.reasons, "comment": r.comment} if r else None
     return {"company_id": c.id, "step": node.id, "step_name": node.name,
             "domains": [d.model_dump(mode="json") for d in domains],
-            "cards": [{"n": i, **card.model_dump(mode="json"), "review": review(card)}
+            "cards": [{"n": i, **card.model_dump(mode="json"), "review": review(card), "rating": rating(card),
+                       "asked": _key(card.question) in asked}
                       for i, card in enumerate(cards, 1)],
-            "readiness": readiness(cards, latest)}
+            "readiness": readiness(_kept(cards, ratings), latest)}
 
 
 def summary(company_id: str, step_id: str) -> dict | None:
     """The readiness score alone (None when the interview has no deck yet)."""
-    cards = _cards(company_id, step_id)
+    cards = _kept(_cards(company_id, step_id), _ratings(company_id, step_id))
     if not cards:
         return None
     r = readiness(cards, _latest(company_id, step_id))
@@ -107,6 +124,13 @@ def summary(company_id: str, step_id: str) -> dict | None:
 def _save(review: FlashcardReview) -> None:
     with store.transaction() as book:
         book.reviews.append(review)
+    _keep(review.company_id, review.step)
+
+
+def _keep(company_id: str, step_id: str) -> None:
+    """Save the cards worth keeping (saved_cards.py) after an answer or a rating."""
+    from . import saved_cards
+    saved_cards.sync(company_id, step_id)
 
 
 def mark(company: str, step: str, card: str | int, verdict: str) -> dict:
@@ -161,3 +185,51 @@ def reset(company: str, step: str) -> dict:
     with store.transaction() as book:
         book.reviews = [r for r in book.reviews if not (r.company_id == c.id and r.step == node.id)]
     return deck(c.id, node.id)
+
+
+def rate(company: str, step: str, card: str | int, rating: str | None, reasons: list[str] | None = None,
+         comment: str = "") -> dict:
+    """The user's 👍/👎 on a card itself (rating None removes it). The card is recorded once as a run in telemetry
+    (`flashcard:<id>`, with the card, its domain and the prep that wrote it), and the rating is given on that run:
+    a 👎 becomes one flag per reason in the review queue, like a chat reply's."""
+    c = companies.resolve(company)
+    node = interviews.step_node(c, step)
+    cards = _cards(c.id, node.id)
+    found = _card(cards, card)
+    key = _key(found.question)
+    reasons = [r for r in reasons or [] if r in telemetry.flags.CARD_REASONS] if rating == "down" else []
+    comment = comment.strip()[:2000] if rating == "down" else ""
+    with store.transaction() as book:
+        old = next((r for r in book.ratings if r.company_id == c.id and r.step == node.id and _key(r.question) == key),
+                   None)
+        book.ratings = [r for r in book.ratings if r is not old]
+        turn_id = old.turn_id if old else ""
+        if rating:
+            book.ratings.append(FlashcardRating(company_id=c.id, step=node.id, question=found.question, rating=rating,
+                                                reasons=reasons, comment=comment, turn_id=turn_id))
+    if rating and not turn_id:
+        turn_id = _record(c, node, found, cards.index(found) + 1)
+        with store.transaction() as book:
+            for r in book.ratings:
+                if r.company_id == c.id and r.step == node.id and _key(r.question) == key:
+                    r.turn_id = turn_id
+    _keep(c.id, node.id)
+    if turn_id:
+        telemetry.emit("feedback.given", conversation_id=turn_id.rpartition(":")[0], turn_id=turn_id,
+                       rating=rating or "", reasons=reasons, comment=comment)
+    return deck(c.id, node.id)
+
+
+def _record(company, node, card: Flashcard, n: int) -> str:
+    """The card as a one-turn run in telemetry, so the monitor shows what was flagged and where it came from."""
+    p = prep.get(company.id, step=node.id)
+    r = p.step_result if p and p.step_result else None
+    domain = next((d for d in (r.domains if r else []) if d.name == card.topic), None)
+    with telemetry.run("flashcard", card.question, company=company.name, step=node.name) as turn_id:
+        if turn_id:
+            telemetry.emit("flashcard.card", n=n, card=card.model_dump(mode="json"),
+                           domain=domain.model_dump(mode="json") if domain else None,
+                           interview_format=node.format(), deck_size=len(r.flashcards) if r else 0,
+                           prep={"id": p.id, "by": p.by, "finished_at": p.finished_at} if p else None)
+            telemetry.set_turn("completed", title=f"Flashcard: {card.question}"[:120])
+    return turn_id

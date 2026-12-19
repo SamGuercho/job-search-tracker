@@ -30,7 +30,7 @@ class FlashcardTests(unittest.TestCase):
 
     def test_brief_asks_for_a_technical_deck(self):
         b = registry.run("prep.brief", {"company": "Nimbus", "step": "Technical interview"})
-        self.assertIn("35 to 50", b["instructions"])
+        self.assertIn("50 to 70", b["instructions"])
         self.assertIn("more foundation than applied", b["instructions"])
         self.assertIn("flashcards", b["output_schema"]["required"])
         self.assertIn("am I qualified for the role?", b["instructions"])
@@ -80,3 +80,48 @@ class FlashcardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CardRatingTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        companies.create_company(name="Nimbus", position="ML Engineer")
+        registry.run("process.add_step", {"company": "Nimbus", "name": "Technical interview", "state": "planned"})
+        prep.save("Nimbus", SHARED, "test")
+        prep.save_step("Nimbus", "Technical interview", dict(STEP, flashcards=CARDS), "test")
+        self.sent = []
+        self._emit = flashcards.telemetry.emit
+        flashcards.telemetry.emit = lambda t, **kw: self.sent.append((t, kw))
+
+    def tearDown(self):
+        flashcards.telemetry.emit = self._emit
+
+    def rate(self, card, rating, **kw):
+        return registry.run("flashcards.rate", {"company": "Nimbus", "step": "Technical interview", "card": card,
+                                                "rating": rating, **kw})
+
+    def test_a_thumbs_down_leaves_the_score_and_reaches_the_queue(self):
+        for n in (1, 2, 3):
+            registry.run("flashcards.mark", {"company": "Nimbus", "step": "Technical interview", "card": str(n),
+                                             "verdict": "knew"})
+        self.assertEqual(registry.run("flashcards.get", {"company": "Nimbus", "step": "Technical interview"})
+                         ["readiness"]["score"], 75)
+        d = self.rate("4", "down", reasons=["card_wrong_answer", "not_a_reason"], comment="It's B2B")
+        self.assertEqual(d["readiness"]["score"], 100)          # 3 of the 3 cards that count
+        self.assertEqual(d["readiness"]["total"], 3)
+        self.assertEqual(d["cards"][3]["rating"], {"rating": "down", "reasons": ["card_wrong_answer"],
+                                                   "comment": "It's B2B"})
+        given = [kw for t, kw in self.sent if t == "feedback.given"]
+        self.assertEqual(given[-1]["rating"], "down")
+        self.assertEqual(given[-1]["reasons"], ["card_wrong_answer"])
+        turn = given[-1]["turn_id"]
+        # changing it keeps the same recorded card; removing it brings the card back
+        self.rate("4", None)
+        self.assertEqual([kw for t, kw in self.sent if t == "feedback.given"][-1]["turn_id"], turn)
+        self.assertEqual(registry.run("flashcards.get", {"company": "Nimbus", "step": "Technical interview"})
+                         ["readiness"]["total"], 4)
+
+    def test_a_thumbs_up_keeps_the_card(self):
+        d = self.rate("1", "up", reasons=["card_irrelevant"])
+        self.assertEqual(d["cards"][0]["rating"]["reasons"], [])
+        self.assertEqual(d["readiness"]["total"], 4)

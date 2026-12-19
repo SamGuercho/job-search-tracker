@@ -1,6 +1,7 @@
 // Practice: the training profile built from graded answers (what to review, scores by topic, history).
 import { call } from "../api.js";
 import { attempt, chatHref, confirmSheet, h, mount, promptSheet } from "../ui.js";
+import { savedCardsBlock } from "./flashcards.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 // Minimal SVG element builder (h() makes HTML elements): attributes, on* listeners, nested children.
@@ -109,7 +110,8 @@ export async function renderPractice(root) {
       h("div", { class: "page-head" }, h("div", {}, h("h1", {}, "Practice"))),
       h("div", { class: "card empty" },
         h("h2", {}, "No practice yet"),
-        h("p", { class: "muted" }, "Open an application's Interview prep and tap “Practice with the assistant”. Each graded answer is recorded here: your scores by topic, and what to review.")));
+        h("p", { class: "muted" }, "Open an application's Interview prep and tap “Practice with the assistant”. Each graded answer is recorded here: your scores by topic, and what to review.")),
+      savedCardsBlock());
   }
 
   mount(root,
@@ -121,6 +123,7 @@ export async function renderPractice(root) {
       tile("Exercises practised", t.exercises),
       tile("Average score", t.average !== null ? `${t.average}/10` : "—"),
       tile("To review", p.to_review.length, "last score below 7")),
+    savedCardsBlock(),
     capabilities(),
     h("div", { class: "grid cols-2" },
       h("div", { class: "card" },

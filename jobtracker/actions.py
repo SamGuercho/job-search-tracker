@@ -69,6 +69,7 @@ from .services import (
     recordings,
     rehearsal,
     rules,
+    saved_cards,
     stories,
     today,
     usage,
@@ -304,6 +305,44 @@ def flashcards_check(company: str, step: str, card: str, answer: str):
     """Let the AI check the user's typed answer to a flashcard against its expected answer and key points: verdict
     knew / partly / missed, short feedback, the key points missed. Saved as the card's latest answer."""
     return flashcards.check(company, step, card, answer)
+
+
+@action("flashcards.rate")
+def flashcards_rate(company: str, step: str, card: str, rating: Optional[Literal["up", "down"]] = None,
+                    reasons: list[str] = [], comment: str = ""):
+    """The user's thumbs up/down on a flashcard itself (card: its number or question); rating null removes it. A
+    thumbs down (reasons: card_irrelevant, card_wrong_answer, card_badly_asked, card_wrong_level, card_duplicate)
+    takes the card out of the readiness score and goes to the review queue. Hidden from the assistant and MCP."""
+    return flashcards.rate(company, step, card, rating, reasons, comment)
+
+
+@action("cards.saved")
+def cards_saved():
+    """The user's saved flashcards: the good cards kept from all their interview decks (👍, answered more than once,
+    or asked in a real interview), due ones first. Each: id, question, answer, key_points, topic, company, state
+    (learnt / weak), asked, due. To quiz the user on them: ask one due card at a time, wait for their answer, compare
+    it with the answer and key points, then cards.saved.mark it."""
+    return saved_cards.library()
+
+
+@action("cards.saved.mark")
+def cards_saved_mark(id: str, verdict: Literal["knew", "partly", "missed"]):
+    """The user's answer to a saved card (by its id): knew, partly or missed. Sets when it comes back."""
+    return saved_cards.mark(id, verdict)
+
+
+@action("cards.saved.update")
+def cards_saved_update(id: str, asked: Optional[bool] = None, removed: Optional[bool] = None):
+    """Mark a saved card as asked in a real interview (asked), or take it out of the library (removed: true) or
+    bring it back (removed: false)."""
+    return saved_cards.update(id, asked, removed)
+
+
+@action("flashcards.asked")
+def flashcards_asked(company: str, step: str, card: str, asked: bool = True):
+    """After an interview: a card of its deck (number or question) was asked in it (asked: false undoes it). The
+    card is saved. Returns the deck's questions marked asked."""
+    return saved_cards.set_asked(company, step, card, asked)
 
 
 @action("flashcards.reset")

@@ -28,7 +28,7 @@ class McpTests(unittest.TestCase):
     def test_every_action_is_a_tool_except_chat_browser_and_ratings(self):
         tools = with_client(lambda c: c.list_tools()).tools
         names = {t.name for t in tools}
-        expected = {a.replace(".", "_") for a in registry.ACTIONS if not a.startswith(("chat.", "browser.", "cv.drafts.feedback"))}
+        expected = {a.replace(".", "_") for a in registry.ACTIONS if not a.startswith(("chat.", "browser.", "cv.drafts.feedback", "flashcards.rate"))}
         self.assertEqual(names, expected)
 
     def test_hints_follow_the_registry(self):

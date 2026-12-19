@@ -46,7 +46,14 @@ USER_REASONS: dict[str, tuple[str, str]] = {
     "too_different": ("Changed too much", "ignored_instruction"),
     "missed_word": ("Didn't use the job's word", "incomplete_task"),
     "nothing_found": ("Found nothing, but it fits", "incomplete_task"),
+    # on interview flashcards (services/flashcards.py)
+    "card_irrelevant": ("Not relevant to this interview", "out_of_domain"),
+    "card_wrong_answer": ("The answer is wrong", "unfaithful"),
+    "card_badly_asked": ("Badly asked or unclear", "wrong_style"),
+    "card_wrong_level": ("Too basic or too advanced", "wrong_level"),
+    "card_duplicate": ("Same as another card", "other"),
 }
+CARD_REASONS = [k for k in USER_REASONS if k.startswith("card_")]
 
 SOURCES = ("user", "owner", "detector")
 STATUSES = ("suggested", "open", "in_case", "fixed", "archived", "dismissed")

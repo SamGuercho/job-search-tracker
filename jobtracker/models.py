@@ -946,5 +946,54 @@ class FlashcardReview(BaseModel):
     at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
 
 
+class FlashcardRating(BaseModel):
+    """The user's 👍/👎 on a card itself (not their answer to it). A 👎 takes the card out of the readiness score and
+    becomes a flag in the review queue (the card is recorded as a run in telemetry: `turn_id`)."""
+    company_id: str
+    step: str
+    question: str
+    rating: Literal["up", "down"]
+    reasons: list[str] = []     # telemetry.flags.USER_REASONS ids (card_irrelevant, card_wrong_answer…)
+    comment: str = ""
+    turn_id: str = ""
+    at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+
+
+class SavedCardReview(BaseModel):
+    verdict: FlashcardVerdict
+    at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+
+
+class SavedCard(BaseModel):
+    """A flashcard worth keeping beyond its deck (a new prep replaces the deck): a copy of the card, where it came from,
+    why it was kept, and its own review schedule. Kept when the user gave it a 👍, answered it more than once (and
+    never flagged it), or said it was asked in a real interview."""
+    id: str = Field(default_factory=new_id)
+    area: FlashcardArea = "technical"
+    layer: Literal["foundation", "applied"] = "applied"
+    topic: str = ""
+    question: str
+    answer: str
+    key_points: list[str] = []
+    basis: str = ""
+    company_id: str = ""        # where it came from
+    company: str = ""
+    step: str = ""
+    step_name: str = ""
+    why: Literal["liked", "retried", "asked"] = "retried"
+    asked: bool = False         # asked in a real interview
+    removed: bool = False       # the user took it out: never saved again automatically
+    verdict: FlashcardVerdict | None = None   # the latest answer (in the deck, then in the library)
+    reviews: list[SavedCardReview] = []      # answers in the library, oldest first
+    interval: int = 0           # days until the next review after a "knew" (doubles each time)
+    due: str = ""               # next review (YYYY-MM-DD)
+    saved_at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+
+
+class SavedCardBook(BaseModel):
+    cards: list[SavedCard] = []
+
+
 class FlashcardBook(BaseModel):
     reviews: list[FlashcardReview] = []   # every answer, oldest first; the latest per card counts
+    ratings: list[FlashcardRating] = []   # one per card at most: the user's 👍/👎 on the card itself

@@ -2,11 +2,14 @@
 // yourself (knew it / partly / missed), or quiz yourself one card at a time, type your answer and let the AI check
 // it. The readiness score is the share of the deck known: unanswered cards count as not known.
 import { call } from "../api.js";
-import { attempt, confirmSheet, h, markdown, mount, toast } from "../ui.js";
+import { attempt, confirmSheet, formatDate, h, markdown, modal, mount, toast } from "../ui.js";
 
 const AREAS = { company: "Company & product", role: "Role & team", technical: "Technical", behavioral: "Behavioral" };
 const LEVELS = { ready: ["Ready", "ok"], close: ["Getting there", "warn"], not_yet: ["Not ready yet", "bad"] };
 const MARKS = [["knew", "✓ Knew"], ["partly", "~ Partly"], ["missed", "✗ Missed"]];
+// Thumbs-down reasons on a card itself (ids: jobtracker/telemetry/flags.py USER_REASONS)
+const CARD_REASONS = [["card_irrelevant", "Not relevant to this interview"], ["card_wrong_answer", "The answer is wrong"],
+  ["card_badly_asked", "Badly asked or unclear"], ["card_wrong_level", "Too basic or too advanced"], ["card_duplicate", "Same as another card"]];
 const VERDICT_CHIP = { knew: ["✓ knew", "ok"], partly: ["~ partly", "warn"], missed: ["✗ missed", "bad"] };
 
 const PRIORITY = { must: ["must-have", "on"], important: ["important", ""], nice: ["nice to have", "unknown"] };
@@ -45,6 +48,42 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     if (d) set(d);
     return d;
   };
+  // 👍 / 👎 on the card itself: a 👎 takes it out of the score and sends it to the review queue
+  const rate = async (n, rating, reasons = [], comment = "") => {
+    const d = await attempt(() => call("flashcards.rate", { company: companyId, step, card: String(n), rating, reasons, comment }),
+      rating === "down" ? "Flagged: it no longer counts, and it goes to the review queue" : null);
+    if (d) set(d);
+  };
+  const thumbsDown = (c) => {
+    const picked = new Set(c.rating?.rating === "down" ? c.rating.reasons : []);
+    const note = h("textarea", { rows: 3, placeholder: "What's wrong, or what should it say? (optional)", "aria-label": "What's wrong?" });
+    note.value = c.rating?.rating === "down" ? c.rating.comment : "";
+    const close = modal("What's wrong with this card?", h("form", { class: "sheet-body", onsubmit: (e) => {
+      e.preventDefault(); close(); rate(c.n, "down", [...picked], note.value.trim());
+    } },
+      h("p", { class: "small muted", style: "margin:0", dir: "auto" }, c.question),
+      h("div", { class: "chips feedback-reasons" }, CARD_REASONS.map(([id, text]) => h("button", {
+        type: "button", class: `chip ${picked.has(id) ? "on" : ""}`, "aria-pressed": String(picked.has(id)),
+        onclick: (e) => {
+          if (picked.has(id)) picked.delete(id); else picked.add(id);
+          e.currentTarget.classList.toggle("on", picked.has(id));
+          e.currentTarget.setAttribute("aria-pressed", String(picked.has(id)));
+        },
+      }, text))),
+      note,
+      h("div", { class: "sheet-actions" },
+        c.rating?.rating === "down" && h("button", { type: "button", onclick: () => { close(); rate(c.n, null); } }, "Remove my 👎"),
+        h("span", { class: "spacer" }),
+        h("button", { type: "button", onclick: () => close() }, "Cancel"),
+        h("button", { type: "submit", class: "primary" }, "Flag it"))));
+  };
+  const thumbs = (c) => h("span", { class: "fc-thumbs" },
+    h("button", { class: `small icon${c.rating?.rating === "up" ? " on" : ""}`, title: "A good card", "aria-label": "A good card",
+      onclick: () => rate(c.n, c.rating?.rating === "up" ? null : "up") }, "👍"),
+    h("button", { class: `small icon${c.rating?.rating === "down" ? " on" : ""}`, title: "Flag this card", "aria-label": "Flag this card",
+      onclick: () => thumbsDown(c) }, "👎"));
+  const flagged = (c) => c.rating?.rating === "down";
+
   const toReview = (c) => !c.review || c.review.verdict !== "knew";
   const shown = () => deck.cards.filter((c) => (topic === "all" || c.topic === topic) && (!onlyToReview || toReview(c)));
 
@@ -72,7 +111,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
 
   // ----------------------------------------------------------------- grid
   const cardEl = (c) => {
-    const el = h("div", { class: "fc-card" + (flipped.has(c.n) ? " flipped" : ""), title: "Tap to flip", onclick: () => {
+    const el = h("div", { class: "fc-card" + (flipped.has(c.n) ? " flipped" : "") + (flagged(c) ? " fc-flagged" : ""), title: "Tap to flip", onclick: () => {
       flipped.has(c.n) ? flipped.delete(c.n) : flipped.add(c.n);
       el.classList.toggle("flipped");
     } });
@@ -83,7 +122,8 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
         h("div", { class: "row" }, topic === "all" && h("span", { class: `fc-tag area-${c.area}` }, c.topic),
           c.layer === "foundation" && h("span", { class: "small muted", title: "The field's general knowledge, whatever the company" }, "foundation"),
           h("span", { class: "spacer" }),
-          c.review && h("span", { class: `chip ${vCls}`, title: c.review.by === "ai" ? "Checked by the AI" : "Marked by you" },
+          flagged(c) && h("span", { class: "chip bad", title: "You flagged it: it doesn't count in the score" }, "👎 flagged"),
+          !flagged(c) && c.review && h("span", { class: `chip ${vCls}`, title: c.review.by === "ai" ? "Checked by the AI" : "Marked by you" },
             vLabel + (c.review.by === "ai" ? " · AI" : ""))),
         h("div", { class: "fc-q", dir: "auto" }, c.question)),
       h("div", { class: "fc-face fc-back" },
@@ -94,7 +134,8 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
             guess ? "assumption" : c.basis))),
         h("div", { class: "row wrap fc-marks", onclick: (e) => e.stopPropagation() },
           MARKS.map(([v, label]) => h("button", { class: `small chip${c.review?.verdict === v && c.review.by === "self" ? " on" : ""}`,
-            onclick: () => mark(c.n, v) }, label))))));
+            onclick: () => mark(c.n, v) }, label)),
+          h("span", { class: "spacer" }), thumbs(c)))));
     return el;
   };
 
@@ -103,7 +144,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     // the funnel: weakest first, and within each, the field's foundations before this company's applied cards
     const order = { missed: 0, undefined: 1, partly: 2, knew: 3 };
     const rank = (c) => order[c.review?.verdict] * 2 + (c.layer === "foundation" ? 0 : 1);
-    const queue = shown().slice().sort((a, b) => rank(a) - rank(b) || a.n - b.n).map((c) => c.n);
+    const queue = shown().filter((c) => !flagged(c)).sort((a, b) => rank(a) - rank(b) || a.n - b.n).map((c) => c.n);
     if (!queue.length) return toast("No card to quiz in this view", true);
     quiz = { queue, i: 0, answer: "", revealed: false, review: null };
     draw();
@@ -161,8 +202,11 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     // categories (the domains, then the company, role and behavioral themes), each with how many cards are known
     const topics = [...new Set(deck.cards.map((c) => c.topic))];
     const known = (cards) => cards.filter((c) => c.review?.verdict === "knew").length;
-    const tab = (id, label, cards) => h("button", { class: `small chip${topic === id ? " on" : ""}`, onclick: () => { topic = id; draw(); } },
-      label, h("span", { class: "muted" }, ` ${known(cards)}/${cards.length}`));
+    const tab = (id, label, all) => {
+      const cards = all.filter((c) => !flagged(c));  // flagged cards don't count
+      return h("button", { class: `small chip${topic === id ? " on" : ""}`, onclick: () => { topic = id; draw(); } },
+        label, h("span", { class: "muted" }, ` ${known(cards)}/${cards.length}`));
+    };
     const link = (label, onclick) => h("button", { class: "link small", onclick }, label);
     mount(root,
       scoreBlock(),
@@ -195,5 +239,79 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
   draw();
   load();
   root.refresh = load;
+  return root;
+}
+
+// ------------------------------------------------------------ saved cards
+// The library of saved cards (Practice page): the good cards kept from every deck, with their own review schedule.
+const SAVED_VIEWS = [["due", "To review now"], ["weak", "Still weak"], ["asked", "Asked in interviews"], ["all", "All"]];
+const WHY = { liked: "👍 liked", retried: "worked on", asked: "asked" };
+
+export function savedCardsBlock() {
+  const root = h("section", { class: "card stack-tight saved-cards" });
+  let lib = null;
+  let view = "due";
+  let topic = "all";
+  const flipped = new Set();
+  const set = (d) => { if (d) { lib = d; draw(); } };
+  const load = async () => set(await call("cards.saved").catch(() => null));
+  const mark = async (id, verdict) => set(await attempt(() => call("cards.saved.mark", { id, verdict })));
+  const update = async (id, fields, msg) => set(await attempt(() => call("cards.saved.update", { id, ...fields }), msg));
+
+  const inView = (c) => (view === "due" ? c.is_due : view === "weak" ? c.state === "weak" : view === "asked" ? c.asked : true)
+    && (topic === "all" || c.topic === topic);
+  const cardEl = (c) => {
+    const el = h("div", { class: "fc-card" + (flipped.has(c.id) ? " flipped" : ""), title: "Tap to flip", onclick: () => {
+      flipped.has(c.id) ? flipped.delete(c.id) : flipped.add(c.id);
+      el.classList.toggle("flipped");
+    } });
+    const due = c.is_due ? "due now" : `next: ${formatDate(c.due)}`;
+    el.append(h("div", { class: "fc-inner" },
+      h("div", { class: "fc-face fc-front" },
+        h("div", { class: "row wrap" }, h("span", { class: `fc-tag area-${c.area}` }, c.topic),
+          h("span", { class: "spacer" }),
+          c.asked && h("span", { class: "chip on", title: "Asked in a real interview" }, "⭐ asked"),
+          h("span", { class: `chip ${{ learnt: "ok", weak: "warn" }[c.state] || ""}` }, { learnt: "learnt", weak: "still weak", new: "not answered yet" }[c.state])),
+        h("div", { class: "fc-q", dir: "auto" }, c.question),
+        h("div", { class: "small muted", style: "margin-top:auto" }, `${c.company}${c.step_name ? ` · ${c.step_name}` : ""} · ${WHY[c.why]} · ${due}`)),
+      h("div", { class: "fc-face fc-back" },
+        h("div", { class: "fc-scroll" },
+          h("div", { class: "md fc-a", dir: "auto" }, markdown(c.answer)),
+          c.key_points.length > 0 && h("ul", { class: "small fc-points", dir: "auto" }, c.key_points.map((k) => h("li", {}, k)))),
+        h("div", { class: "row wrap fc-marks", onclick: (e) => e.stopPropagation() },
+          MARKS.map(([v, label]) => h("button", { class: "small chip", onclick: () => { flipped.delete(c.id); mark(c.id, v); } }, label)),
+          h("span", { class: "spacer" }),
+          h("button", { class: `small icon${c.asked ? " on" : ""}`, title: c.asked ? "Asked in a real interview (tap to undo)" : "They asked it in a real interview",
+            onclick: () => update(c.id, { asked: !c.asked }) }, "⭐"),
+          h("button", { class: "small icon", title: "Remove from saved cards",
+            onclick: () => update(c.id, { removed: true }, "Removed: it won't be saved again") }, "✕")))));
+    return el;
+  };
+
+  const draw = () => {
+    if (!lib) return mount(root, h("p", { class: "muted" }, "Loading…"));
+    const n = lib.counts;
+    const head = h("div", { class: "row wrap" }, h("h2", { style: "margin:0" }, "Saved cards"),
+      n.total > 0 && h("span", { class: "small muted" }, `${n.total} saved · ${n.weak} still weak · ${n.asked} asked in interviews`));
+    if (!n.total) {
+      return mount(root, head, h("p", { class: "small muted", style: "margin:0" },
+        "The good flashcards from your interview decks are kept here for later, even after a new prep: the ones you give a 👍, the ones you answer more than once, and the ones an interviewer actually asked. They come back for review over time, and the next preps build on them."));
+    }
+    const cards = lib.cards.filter(inView);
+    const count = (k) => lib.cards.filter((c) => (k === "due" ? c.is_due : k === "weak" ? c.state === "weak" : k === "asked" ? c.asked : true)).length;
+    mount(root, head,
+      h("p", { class: "small muted", style: "margin:0" }, "Kept from your decks: 👍, answered more than once, or asked in a real interview. A card you know comes back in a week, then twice as long each time."),
+      h("div", { class: "row wrap", style: "gap:6px" },
+        SAVED_VIEWS.map(([k, label]) => h("button", { class: `small chip${view === k ? " on" : ""}`, onclick: () => { view = k; draw(); } },
+          label, h("span", { class: "muted" }, ` ${count(k)}`))),
+        lib.topics.length > 1 && h("select", { style: "width:auto", "aria-label": "Topic", onchange: (e) => { topic = e.target.value; draw(); } },
+          h("option", { value: "all" }, "All topics"), lib.topics.map((t) => h("option", { value: t, selected: t === topic }, t)))),
+      cards.length
+        ? h("div", { class: "fc-grid" }, cards.map(cardEl))
+        : h("p", { class: "small muted" }, view === "due" ? "Nothing to review today. ✓" : "No card here."));
+  };
+
+  draw();
+  load();
   return root;
 }
