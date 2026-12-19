@@ -5,6 +5,7 @@ import { call, fileUrl } from "../api.js";
 import { attempt, chatHref, clamp, companyLogo, confirmSheet, factTiles, formatDate, h, markdown, mount, studyRow } from "../ui.js";
 import { domainList } from "./flashcards.js";
 import { interviewPanel } from "./interviews.js";
+import { researchSection } from "./research.js";
 
 const SHARED_TABS = [["overview", "Overview"], ["needs", "What the job needs"], ["exercises", "Exercises"], ["questions", "Questions & sources"]];
 const LEVEL_CLS = { ready: "ok", close: "warn", not_yet: "bad" };
@@ -19,12 +20,13 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
   const bank = (await call("story.list").catch(() => null))?.stories ?? null;  // the user's stories (null: not loaded)
   let checked = await sharedChecks();
   let proposal = null;  // study slots proposed, not accepted yet
+  let research = await call("research.list", { company: id }).catch(() => []);
 
   const today = new Date().toISOString().slice(0, 10);
   const nextOf = (l) => l.find((s) => s.state === "planned" && (!s.date || s.date.slice(0, 10) >= today)) || l.find((s) => s.state !== "done");
   const next = nextOf(list);
   // the section shown: "company", or an interview's step id (default: the next interview once it has a prep)
-  const current = section && (section === "company" || list.some((s) => s.step === section)) ? section
+  const current = section && (section === "company" || section === "research" || list.some((s) => s.step === section)) ? section
     : next?.prep === "done" ? next.step : "company";
   let tab = params.get("tab") || "";
   const setTab = (key) => {
@@ -84,13 +86,18 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
       h("div", { class: "row", style: "flex-wrap:nowrap;gap:6px" }, h("span", { class: "prep-nav-name", dir: "auto" }, label), chips),
       sub && h("div", { class: "small muted" }, sub));
     const sharedState = (prep?.run || prep)?.status;
+    const active = research.filter((j) => j.status === "queued" || j.status === "running").length;
+    const toReview = research.filter((j) => j.status === "done" && !j.dismissed).reduce((n, j) => n + j.counts.pending, 0);
     return h("nav", { class: "prep-nav" },
       item("company", "Company & role", sharedState === "running" ? "preparing…" : prep?.status === "done" ? "research, exercises" : "not prepared"),
       h("div", { class: "prep-nav-label small muted" }, "Interviews"),
       list.length ? list.map((s) => item(s.step, s.name,
         [info.interview_formats?.[s.format], s.date && formatDate(s.date.slice(0, 10)), s.state === "done" && "done"].filter(Boolean).join(" · "),
         h("span", { "data-ready": s.step }, s.readiness && h("span", { class: `chip ${LEVEL_CLS[s.readiness.level] || ""}` }, `${s.readiness.score}%`))))
-        : h("p", { class: "small muted", style: "padding:0 10px" }, "No interview yet: add a step in the process on the application page."));
+        : h("p", { class: "small muted", style: "padding:0 10px" }, "No interview yet: add a step in the process on the application page."),
+      h("div", { class: "prep-nav-label small muted" }, "Learn more"),
+      item("research", "Domain research", active ? "researching…" : toReview ? `${toReview} cards to review` : "a field you don't master",
+        (active || toReview) ? h("span", { class: `chip ${active ? "warn" : "on"}` }, active ? "⏳" : String(toReview)) : null));
   };
 
   // ----------------------------------------------------------- shared prep
@@ -149,6 +156,10 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
       ? block("What the job needs", [h("p", { class: "small muted" }, "The fields of knowledge this job needs, most important first, with what someone qualified in each knows. Each interview's flashcards check them."),
         domainList(r.domains)])
       : h("p", { class: "small muted" }, "This prep was written before the domain map existed: prepare again to see what the job needs, field by field."),
+    (prep.added_domains || []).length > 0 && block("Added by your research", [
+      h("p", { class: "small muted" }, "Fields you researched and added: the next preps build on them."), domainList(prep.added_domains)]),
+    h("div", { class: "row" }, h("span", { class: "small muted" }, "A field missing, or one you don't master?"),
+      h("a", { class: "btn small", href: `#/company/${id}/prep/research` }, "＋ Research a new domain")),
     block("Focus topics", h("ul", {}, r.focus_topics.map((t) => h("li", { dir: "auto" }, t))))];
 
   const questions = (r) => [
@@ -305,6 +316,17 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
       panel);
   };
 
+  // -------------------------------------------------------------- research
+  let researchEl = null;
+  const researchPanel = () => researchEl ??= researchSection(company, info, list, {
+    jobId: params.get("job") || "",
+    onChange: async () => {  // a job finished or a card was approved: the nav and the readiness follow
+      research = await call("research.list", { company: id }).catch(() => research);
+      list = await call("interview.list", { company: id }).catch(() => list);
+      mountChrome();
+    },
+  });
+
   // ------------------------------------------------------------------ draw
   // While the shared prep is being written, check every 15 s (stops when you leave the page).
   const path = location.hash.split("?")[0];
@@ -323,7 +345,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
 
   function render() {
     mountChrome();
-    mount(main, current === "company" ? sharedSection() : interviewSection());
+    mount(main, current === "company" ? sharedSection() : current === "research" ? researchPanel() : interviewSection());
   }
   mount(root, header(), h("div", { class: "stack" }, bannerSlot, h("div", { class: "prep-layout" }, navSlot, main)));
   render();

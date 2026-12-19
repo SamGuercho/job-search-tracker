@@ -8,7 +8,7 @@ const AREAS = { company: "Company & product", role: "Role & team", technical: "T
 const LEVELS = { ready: ["Ready", "ok"], close: ["Getting there", "warn"], not_yet: ["Not ready yet", "bad"] };
 const MARKS = [["knew", "✓ Knew"], ["partly", "~ Partly"], ["missed", "✗ Missed"]];
 // Thumbs-down reasons on a card itself (ids: jobtracker/telemetry/flags.py USER_REASONS)
-const CARD_REASONS = [["card_irrelevant", "Not relevant to this interview"], ["card_wrong_answer", "The answer is wrong"],
+export const CARD_REASONS = [["card_irrelevant", "Not relevant to this interview"], ["card_wrong_answer", "The answer is wrong"],
   ["card_badly_asked", "Badly asked or unclear"], ["card_wrong_level", "Too basic or too advanced"], ["card_duplicate", "Same as another card"]];
 const VERDICT_CHIP = { knew: ["✓ knew", "ok"], partly: ["~ partly", "warn"], missed: ["✗ missed", "bad"] };
 
@@ -212,7 +212,9 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
       scoreBlock(),
       !quiz && deck.domains?.length > 0 && h("details", {},
         h("summary", { class: "small" }, `What this job needs (${deck.domains.length} domains)`),
-        domainList(deck.domains, deck.readiness.by_topic)),
+        domainList(deck.domains, deck.readiness.by_topic),
+        h("div", { class: "small", style: "margin-top:6px" }, "A field missing, or one you don't master? ",
+          h("a", { href: `#/company/${companyId}/prep/research` }, "Research a new domain ›"))),
       quiz ? quizBlock() : [
         topics.length > 1 && h("div", { class: "row wrap fc-tabs" },
           tab("all", "All", deck.cards),

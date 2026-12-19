@@ -493,6 +493,7 @@ class ChatMessage(BaseModel):
     at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
     turn_id: str = ""               # the last reply of a turn: its telemetry turn (what 👍/👎 points at)
     feedback: Feedback | None = None
+    job: str = ""                   # notice: the background job (research.py) that posted it (the model reads it too)
 
 
 COMPACT_AT_TOKENS = 60_000    # what one AI call reads: tools and instructions (~20k) + the conversation
@@ -663,6 +664,60 @@ class InterviewPrep(BaseModel):
 
 class PrepBook(BaseModel):
     preps: list[InterviewPrep] = []   # every version, oldest first; the latest done one is shown
+
+
+class ResearchResult(BaseModel):
+    """A field of knowledge the user found they need for one company (a concept that came up in a rehearsal or a
+    talk), researched by a strong model: what it is, where it fits in the company, the field as a new domain of the
+    job's map, assumptions to check, and flashcards for the user to approve. Field order is the order of thought."""
+    field_summary: str          # what the field is, in plain words (markdown)
+    fit: str                    # where it likely fits in the company's product and work, and how sure (markdown)
+    domain: Domain
+    assumptions: list[Assumption]
+    flashcards: list[Flashcard]
+    sources: list[str]
+
+
+CardDecision = Literal["pending", "approved", "rejected"]
+ResearchStatus = Literal["queued", "running", "done", "error"]
+
+
+class ResearchCard(BaseModel):
+    card: Flashcard
+    decision: CardDecision = "pending"
+    edited: bool = False        # the user changed the question or the answer
+
+
+class DomainResearch(BaseModel):
+    """One research job (services/research.py): queued, running in the background, then its proposal to review.
+    Approved cards join the interview's deck; the domain joins the application's domain map once added."""
+    id: str = Field(default_factory=new_id)
+    company_id: str
+    step: str = ""              # the interview whose deck gets the approved cards ("" = none yet)
+    step_name: str = ""
+    topic: str                  # what to research, as the user put it ("reinforcement learning")
+    context: str = ""           # what made them ask: an excerpt of a talk, a rehearsal, a chat
+    chat_id: str = ""           # the conversation that started it: told when it ends
+    status: ResearchStatus = "queued"
+    progress: dict = {}         # stage, searches, recent steps (background.Progress)
+    requested_at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    started_at: str | None = None
+    finished_at: str | None = None
+    by: str = ""
+    error: str = ""
+    field_summary: str = ""
+    fit: str = ""
+    domain: Domain | None = None
+    assumptions: list[Assumption] = []
+    sources: list[str] = []
+    cards: list[ResearchCard] = []
+    domain_added: bool = False  # in the application's domain map (the next preps build on it)
+    dismissed: bool = False     # the user set the whole proposal aside
+    turn_id: str = ""           # its telemetry run (rejected cards are 👎 on it)
+
+
+class ResearchBook(BaseModel):
+    jobs: list[DomainResearch] = []
 
 
 # What the user practised: one attempt = one answer to one exercise, graded with its rubric (by the assistant).

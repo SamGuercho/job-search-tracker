@@ -18,6 +18,8 @@ const LABELS = {
   "learning.agenda": "Read your study plan", "learning.courses": "Read your courses", "learning.session": "Opened the study session",
   "learning.propose": "Proposed study slots", "learning.accept": "Booked study sessions", "learning.decline": "Dropped courses",
   "learning.move": "Moved a study session", "learning.complete": "Completed a study session", "practice.record": "Logged your answer",
+  "research.start": "Started the research", "research.get": "Checked the research", "research.list": "Looked at your research",
+  "research.decide": "Reviewed research cards", "research.add_domain": "Added the domain", "background.list": "Checked the background work",
 };
 const label = (a) => LABELS[a] || a;
 // Thumbs-down reasons (ids: jobtracker/telemetry/flags.py USER_REASONS)
@@ -162,7 +164,9 @@ export async function renderChat(root, chatId, params) {
 
   const bubble = (role, text) => h("div", { class: `msg ${role}`, dir: "auto" }, role === "assistant" ? markdown(text) : text);
 
-  const message = (m) => (m.role === "tool" ? toolEvent(m.tool) : [bubble(m.role, m.text), m.role === "assistant" && replyFoot(m)]);
+  const message = (m) => (m.role === "tool" ? toolEvent(m.tool)
+    : m.job ? h("div", { class: "msg notice job-note", dir: "auto" }, markdown(`🔔 ${m.text}`))
+      : [bubble(m.role, m.text), m.role === "assistant" && replyFoot(m)]);
 
   // Under a reply: what it cost, and 👍 / 👎 (the last reply of each turn). A 👎 asks what went wrong.
   const replyFoot = (m) => {
@@ -277,6 +281,35 @@ export async function renderChat(root, chatId, params) {
     }
     drawThread();
     input.focus();
+    watchJobs();
+  }
+
+  // A background job this conversation started (domain research): check every 20 s, and show its note when it ends.
+  let watching = false;
+  async function watchJobs() {
+    if (watching || !chat) return;
+    const mine = async () => ((await call("background.list").catch(() => null))?.research || [])
+      .filter((j) => j.chat_id === chat.id && (j.status === "queued" || j.status === "running"));
+    if (!(await mine()).length) return;
+    watching = true;
+    const path = location.hash.split("?")[0];
+    const tick = async () => {
+      if (location.hash.split("?")[0] !== path) { watching = false; return; }
+      const still = await mine();
+      if (!busy) {
+        const fresh = await call("chat.get", { id: chat.id }).catch(() => null);
+        if (fresh && fresh.messages.length !== chat.messages.length) { chat = fresh; drawThread(); }
+      }
+      if (still.length) setTimeout(tick, 20000);
+      else {  // it just ended: its note lands a moment after
+        watching = false;
+        setTimeout(async () => {
+          const fresh = !busy && await call("chat.get", { id: chat.id }).catch(() => null);
+          if (fresh && fresh.messages.length !== chat.messages.length) { chat = fresh; drawThread(); }
+        }, 5000);
+      }
+    };
+    setTimeout(tick, 20000);
   }
 
   const compact = () => chat && run(() => call("chat.compact", { id: chat.id }), null, "Summarising the conversation…");
@@ -308,6 +341,7 @@ export async function renderChat(root, chatId, params) {
   drawList();
   drawHead();
   drawThread();
+  watchJobs();
 
   const request = chatRequest(params);
   if (request.text && !chat && request.send) send(request.text);

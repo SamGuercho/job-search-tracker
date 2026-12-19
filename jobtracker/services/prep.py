@@ -35,11 +35,10 @@ from ..logs import log
 from ..models import InterviewPrep, PrepBook, PrepResult, StepPrepResult
 from ..process import FORMATS
 from ..storage import UserDocument
-from . import companies, files, interviews, master_cv, push, stories, usage
+from . import background, companies, files, interviews, master_cv, push, stories, usage
 
 store = UserDocument("preps.json", PrepBook)
 PREP_FILENAME = "Interview_Prep.md"
-_one_at_a_time = threading.Lock()  # one Codex run at a time: they share one ChatGPT plan's limits
 
 INSTRUCTIONS = """You are an expert interview coach and a senior engineer/hiring manager in this field.
 Prepare the candidate below for their next interviews at {company}, as the best coach would.
@@ -287,7 +286,8 @@ def _step_context(company, node) -> str:
         r = shared.result
         lines += ["", "The shared prep (already written):", f"Company: {r.company_summary}",
                   f"Likely process: {r.interview_process}", f"Candidate's angle: {r.candidate_angle}",
-                  "What the job needs (the domain map):\n" + (domains_text(r.domains) or "none yet: build it"),
+                  "What the job needs (the domain map):\n" + (domains_text(r.domains + _added(company.id))
+                                                                or "none yet: build it"),
                   "Exercises already prepared: " + "; ".join(e.title for e in r.exercises if e.category != "story"),
                   "Story questions already prepared: " + "; ".join(e.prompt for e in r.exercises if e.category == "story")]
     else:
@@ -301,6 +301,12 @@ def _step_context(company, node) -> str:
                   "asked in a real interview when they fit this interview's domains, reworded to this company when it "
                   "helps:", kept]
     return "\n".join(lines)
+
+
+def _added(company_id: str) -> list:
+    """Domains the user added by research (research.py), not in the shared prep's map yet."""
+    from . import research  # (it imports this module)
+    return research.added_domains(company_id)
 
 
 def step_brief(ref: str, step: str, language: str = "") -> dict:
@@ -666,7 +672,8 @@ def start(ref: str, exercises: int = 5, language: str = "", story_questions: int
 
 
 def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
-    with users.acting_as(user), usage.feature("prep.start"), _one_at_a_time:
+    label = f"the {task['company']} prep" + (f" ({task['step_name']})" if task.get("step_name") else "")
+    with users.acting_as(user), usage.feature("prep.start"), background.codex.turn(run_id, label, user):
         try:
             started = time.monotonic()
             result = run_codex(task)
@@ -692,25 +699,51 @@ def _run(user: str, company_id: str, run_id: str, task: dict, by: str) -> None:
                                  finished_at=datetime.now().isoformat(timespec="seconds")))
 
 
-def run_codex(task: dict) -> PrepResult | StepPrepResult:
-    """One non-interactive Codex run with web search, forced to answer in the prep schema."""
+def run_codex(task: dict, on_event=None):
+    """One non-interactive Codex run with web search, forced to answer in the task's schema (`task["model"]`, else
+    the prep's). `on_event` gets each of Codex's JSON events as they come (its progress)."""
     with tempfile.TemporaryDirectory(prefix="prep-") as tmp:
-        schema, answer = Path(tmp) / "schema.json", Path(tmp) / "answer.json"
+        schema, answer, errors = Path(tmp) / "schema.json", Path(tmp) / "answer.json", Path(tmp) / "stderr.txt"
         schema.write_text(json.dumps(task["output_schema"]), encoding="utf-8")
         cmd = [config.CODEX_BIN, "--search", "exec", "--model", config.PREP_MODEL,
                "-c", f'model_reasoning_effort="{config.PREP_EFFORT}"',
-               "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never",
+               "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--color", "never", "--json",
                "--output-schema", str(schema), "--output-last-message", str(answer), "-"]
         prompt = f"{task['instructions']}\n\n---\n\n{task['context']}"
-        try:
-            done = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=tmp,
-                                  timeout=config.PREP_TIMEOUT_MIN * 60)
-        except subprocess.TimeoutExpired as e:
-            raise PrepUnavailable(f"Codex took more than {config.PREP_TIMEOUT_MIN} minutes") from e
-        if done.returncode != 0 or not answer.exists():
-            detail = (done.stderr or done.stdout).strip()[-1_500:]
-            raise PrepUnavailable(f"Codex failed (exit {done.returncode}): {detail}")
+        with errors.open("w", encoding="utf-8") as err:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
+                                    cwd=tmp, encoding="utf-8")
+            failed = []
+            reader = threading.Thread(target=_read_events, args=(proc, on_event, failed), daemon=True)
+            reader.start()
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=config.PREP_TIMEOUT_MIN * 60)
+            except subprocess.TimeoutExpired as e:
+                proc.kill()
+                raise PrepUnavailable(f"Codex took more than {config.PREP_TIMEOUT_MIN} minutes") from e
+            reader.join(timeout=10)
+        if proc.returncode != 0 or not answer.exists():
+            detail = (" ".join(failed) or errors.read_text(encoding="utf-8")).strip()[-1_500:]
+            raise PrepUnavailable(f"Codex failed (exit {proc.returncode}): {detail}")
         text = answer.read_text(encoding="utf-8").strip()
     start_, end = text.find("{"), text.rfind("}")  # tolerate a stray code fence around the JSON
-    model = StepPrepResult if task.get("kind") == "step" else PrepResult
+    model = task.get("model") or (StepPrepResult if task.get("kind") == "step" else PrepResult)
     return model.model_validate_json(text[start_:end + 1] if start_ >= 0 else text)
+
+
+def _read_events(proc, on_event, failed: list) -> None:
+    """Codex's JSON events, one per line: errors are kept (for the failure message), the rest go to on_event."""
+    for line in proc.stdout:
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if event.get("type") in ("error", "turn.failed"):
+            failed.append(event.get("message") or (event.get("error") or {}).get("message", ""))
+        if on_event:
+            try:
+                on_event(event)
+            except Exception as e:  # noqa: BLE001  (progress is best effort: never stop the run)
+                log.debug("Codex progress: %s", e)

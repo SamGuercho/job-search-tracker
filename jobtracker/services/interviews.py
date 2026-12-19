@@ -52,6 +52,8 @@ def _prep_assumptions(company_id: str, step_id: str) -> list[tuple[str, str]]:
     cp = prep.get(company_id)
     if cp and cp.result:
         out += [(a.claim, "company") for a in cp.result.assumptions]
+    from . import research  # (it imports this module)
+    out += [(claim, origin) for claim, origin in research.added_assumptions(company_id) if origin in (step_id, "company")]
     return out
 
 

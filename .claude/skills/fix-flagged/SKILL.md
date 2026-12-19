@@ -53,6 +53,11 @@ The deck is written by Codex from the interview prep prompt. Where that behavior
 There is no eval harness for decks yet: group the flags by cause, fix the prompt from the traces, and say so. A
 wrong answer marked `basis` "guess" is the research's limit, not the prompt's: say which it is.
 
+A `flashcard.card` event with a `research` field (id, topic, by, when) is a **rejected research card**
+(`jobtracker/services/research.py`, `decide`): a card proposed by domain research, rejected before it reached a
+deck. Its prompt is `INSTRUCTIONS` in `research.py` (item 5 for the cards, 3 for the syllabus); the job and its whole
+proposal: `research.get` with the research id (look at the approved cards too: what the user kept).
+
 ## 1. Read the queue and find the gaps
 
 1. `eval queue`: the flags to fix, grouped by category. `eval pull`: the cases that already exist.

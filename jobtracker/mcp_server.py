@@ -34,6 +34,7 @@ READ_ONLY = {
     "cv.keywords.missing", "cv.keywords.extract", "cv.preview", "cv.summary.review", "cv.variant.draft",
     "cv.import.parse", "analytics.summary", "job.fetch_url", "prep.get", "prep.status", "prep.brief",
     "interview.list", "interview.notes.get", "rehearsal.prompt", "flashcards.get", "cards.saved",
+    "research.get", "research.list", "background.list",
     "practice.profile", "practice.history", "practice.capabilities", "story.list", "story.get", "mail.status",
     "mail.inbox",
     "recording.list", "recording.get", "recording.transcript", "usage.report", "usage.averages",

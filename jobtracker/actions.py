@@ -41,6 +41,7 @@ from .registry import action
 from .services import (
     analytics,
     assistant,
+    background,
     browser,
     bullet_builder,
     calendar,
@@ -68,6 +69,7 @@ from .services import (
     push,
     recordings,
     rehearsal,
+    research,
     rules,
     saved_cards,
     stories,
@@ -223,7 +225,8 @@ def prep_get(company: str, version: Optional[str] = None, step: str = ""):
     return {**_prep_view(p),
             "versions": [{"id": v.id, "finished_at": v.finished_at, "by": v.by}
                          for v in prep.versions(company, step) if v.status == "done"],
-            "run": _prep_view(run) if run and run.id != p.id else None}
+            "run": _prep_view(run) if run and run.id != p.id else None,
+            "added_domains": [d.model_dump(mode="json") for d in research.added_domains(p.company_id)] if not step else []}
 
 
 @action("prep.set_pitch")
@@ -343,6 +346,79 @@ def flashcards_asked(company: str, step: str, card: str, asked: bool = True):
     """After an interview: a card of its deck (number or question) was asked in it (asked: false undoes it). The
     card is saved. Returns the deck's questions marked asked."""
     return saved_cards.set_asked(company, step, card, asked)
+
+
+@action("research.start")
+def research_start(company: str, topic: str, context: str = "", step: str = "", language: str = ""):
+    """Research a field the user doesn't master yet, for one application (premium; Codex on the server, web search):
+    what the field is, where it fits in the company's product, the field as a new domain of the job's map (a
+    syllabus of single concepts), assumptions to check, and 15-25 flashcards (mostly the field's general concepts,
+    a few in the company's situation) for the user to approve. `topic`: the field ("reinforcement learning").
+    `context`: what made them ask (an excerpt of a talk, a rehearsal or a chat they pasted). `step`: the interview
+    whose deck gets the cards (default: the next one). Runs in the background (often 10-20 min; one Codex run at a
+    time, so it may wait behind a prep): returns the job at once (`status` queued or running). When it ends, the
+    conversation that started it gets a [job note]."""
+    return research.start(company, topic, context, step, language)
+
+
+@action("research.get")
+def research_get(id: str):
+    """One research job: `status` (queued, running, done, error), `progress` (stage: what it is doing now, web
+    searches so far, recent steps), `waiting_behind` (queued: the runs before it), `minutes` running, and when done:
+    `field_summary`, `fit` (where it fits in the company), `domain`, `assumptions`, `cards` (each with `decision`
+    pending, approved or rejected; numbered from 1), `counts`."""
+    return research.get(id)
+
+
+@action("research.list")
+def research_list(company: str = "", active: bool = False):
+    """Research jobs, newest first (of one application, or all). `active`: only those queued, running, or with
+    cards still to review."""
+    return research.list_jobs(company, active)
+
+
+@action("research.decide")
+def research_decide(id: str, decision: str, cards: Optional[list[int]] = None, reasons: Optional[list[str]] = None,
+                    comment: str = ""):
+    """Approve, reject or reset ("pending") proposed cards of a research job, by number (from 1; none = every card
+    still to review). Approved cards join the interview's deck and its readiness score, and the domain joins the
+    application's domain map. Only when the user asks: they review the cards themselves. `reasons` for a
+    rejection: card_irrelevant, card_wrong_answer, card_badly_asked, card_wrong_level, card_duplicate."""
+    return research.decide(id, decision, cards, reasons, comment)
+
+
+@action("research.edit_card")
+def research_edit_card(id: str, card: int, question: str = "", answer: str = "", key_points: Optional[list[str]] = None):
+    """Change a proposed research card (number from 1) before approving it: its question, answer or key points."""
+    return research.edit_card(id, card, question, answer, key_points)
+
+
+@action("research.add_domain")
+def research_add_domain(id: str, added: bool = True):
+    """Add a research job's domain to the application's domain map, so the next preps build on it (added: false
+    takes it out; approved cards stay)."""
+    return research.add_domain(id, added)
+
+
+@action("research.dismiss")
+def research_dismiss(id: str, dismissed: bool = True):
+    """Set a research proposal aside (its approved cards stay), or bring it back (dismissed: false)."""
+    return research.dismiss(id, dismissed)
+
+
+@action("background.list")
+def background_list():
+    """The long background work right now, for "where is it?": the Codex run going on (what, since when) and the
+    queue behind it, plus your research jobs queued, running or with cards to review (stage, minutes, what each
+    waits behind). Preps in progress show in prep.get / interview.list too."""
+    snap = background.codex.snapshot()
+    me = users.current()
+    mine = lambda j: j and j.get("user", "") == me  # noqa: E731
+    return {"running": ({k: snap["running"][k] for k in ("id", "label", "since")} if mine(snap["running"]) else
+                        "another account's run" if snap["running"] else None),
+            "queue": [{"id": j["id"], "label": j["label"]} if mine(j) else "another account's run"
+                      for j in snap["waiting"]],
+            "research": research.list_jobs(active=True)}
 
 
 @action("flashcards.reset")

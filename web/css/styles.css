@@ -876,3 +876,16 @@ button.link:hover { text-decoration: underline; }
 .asked-cards { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; }
 .asked-cards > summary { cursor: pointer; }
 .saved-cards .fc-front .small.muted { line-height: 1.3; }
+
+/* Domain research (views/research.js) */
+.research-job { display: flex; flex-direction: column; gap: 10px; }
+.research-job.dismissed { opacity: .6; }
+.research-progress { background: var(--surface-2, rgba(127,127,127,.06)); border-radius: 8px; padding: 8px 10px; }
+.research-progress ul { margin: 6px 0 0; padding-left: 18px; }
+.research-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.research-card.approved { border-color: var(--green, #3a9d5d); }
+.research-card.rejected { opacity: .55; }
+.research-q { font-weight: 600; margin: 4px 0; }
+.research-card details > summary { cursor: pointer; }
+.msg.notice.job-note { color: inherit; text-align: left; border-style: solid; }
+.msg.notice.job-note p { margin: 0; }

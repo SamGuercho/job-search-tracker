@@ -32,8 +32,15 @@ def _key(question: str) -> str:
 
 
 def _cards(company_id: str, step_id: str) -> list[Flashcard]:
+    """The interview's deck: its prep's cards, then the approved cards of domain research (research.py)."""
     p = prep.get(company_id, step=step_id)
-    return list(p.step_result.flashcards) if p and p.status == "done" and p.step_result else []
+    cards = list(p.step_result.flashcards) if p and p.status == "done" and p.step_result else []
+    from . import research  # (it reads the decks)
+    seen = {_key(c.question) for c in cards}
+    return cards + [c for c in research.approved_cards(company_id, step_id) if _key(c.question) not in seen]
+
+
+all_cards = _cards
 
 
 def _latest(company_id: str, step_id: str) -> dict[str, FlashcardReview]:
@@ -94,7 +101,10 @@ def deck(company: str, step: str) -> dict:
     node = interviews.step_node(c, step)
     cards, latest, ratings = _cards(c.id, node.id), _latest(c.id, node.id), _ratings(c.id, node.id)
     p = prep.get(c.id, step=node.id)
-    domains = p.step_result.domains if p and p.status == "done" and p.step_result else []
+    domains = list(p.step_result.domains) if p and p.status == "done" and p.step_result else []
+    from . import research
+    names = {d.name.lower() for d in domains}
+    domains += [d for d in research.added_domains(c.id) if d.name.lower() not in names]
     def review(card):
         r = latest.get(_key(card.question))
         return r.model_dump(mode="json") if r else None

@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from .. import config, registry, telemetry, users
 from ..models import Chat, ChatBook, ChatMessage, Feedback, ToolEvent
 from ..storage import UserDocument
-from . import claude, companies, llm, master_cv, profile, usage
+from . import background, claude, companies, llm, master_cv, profile, usage
 from .companies import NotFound
 
 store = UserDocument("chats.json", ChatBook)
@@ -129,6 +129,14 @@ How to work:
     then flashcards.check their answer (or flashcards.mark when they just say they knew it or not), and show the
     expected answer with the feedback. After a few cards, give the new score and the topics to review. No deck yet:
     the interview's prep writes it (prep.start with its step).
+  * A field the user doesn't master ("I don't know reinforcement learning", "research this domain for X", a
+    concept from a rehearsal or a talk they paste): research.start(company, topic, context = what they pasted or
+    said, step if they named the interview). It runs in the background (often 10-20 min, one Codex run at a time):
+    say it started and that you'll tell them when it's done, then carry on with the conversation. "Where is it?":
+    ONE research.get (or background.list): say what it is doing now (progress.stage), for how many minutes, how
+    many web searches so far, or what it waits behind. When it ends, a [job note] appears in this conversation:
+    tell the user the result in a few lines and send them to the review link (they approve the cards themselves;
+    research.decide only when they ask you to approve or reject).
 - Story questions ("tell me about a time…", behavioral) are answered with the user's TRUE stories, not a reference
   solution: prep exercises with category "story", and any such question. Their stories are in the story bank
   (story.list: stories in Situation/Task/Action/Result + lesson, the competencies each answers, `gaps`).
@@ -315,8 +323,33 @@ def _clean_title(title: str) -> str:
 
 def _save(chat: Chat) -> Chat:
     with store.transaction() as book:
+        stored = next((c for c in book.chats if c.id == chat.id), None)
+        if stored:  # job notes posted while this turn ran (post_note) are kept
+            have = {(m.job, m.text) for m in chat.messages if m.job}
+            chat.messages += [m for m in stored.messages if m.job and (m.job, m.text) not in have]
         book.chats = [c for c in book.chats if c.id != chat.id] + [chat]
     return chat
+
+
+def post_note(chat_id: str, text: str, job: str = "") -> None:
+    """A background job (research.py) ended: a note in the conversation that started it, shown to the user, and
+    given to the assistant with the next message. Never raises."""
+    try:
+        with store.transaction() as book:
+            chat = next((c for c in book.chats if c.id == chat_id), None)
+            if chat is not None:
+                chat.messages.append(ChatMessage(role="notice", text=text, job=job or "job"))
+    except Exception as e:  # noqa: BLE001
+        from ..logs import log
+        log.warning("Job note not posted in chat %s: %s", chat_id, e)
+
+
+def _unread_notes(chat: Chat) -> str:
+    """The job notes since the user's last message (OpenAI keeps the history server-side: they are sent with the
+    next message)."""
+    last = max((i for i, m in enumerate(chat.messages) if m.role == "user"), default=-1)
+    notes = [m.text for m in chat.messages[last + 1:] if m.role == "notice" and m.job]
+    return "".join(f"[job note] {t}\n" for t in notes)
 
 
 # -------------------------------------------------------------------- tools
@@ -785,6 +818,8 @@ def _claude_history(chat: Chat, note: str | None) -> list[dict]:
             add("assistant", m.text)
         elif m.role == "tool" and m.tool:
             add("user", _tool_log(m.tool))
+        elif m.role == "notice" and m.job:
+            add("user", f"[job note] {m.text}")
     if note:
         add("user", f"[system note] {note}")
     if not messages or messages[-1]["role"] != "user":
@@ -914,9 +949,14 @@ def send(message: str, chat_id: str | None = None, listener=None) -> Chat:
         if not chat_id:
             telemetry.emit("conversation.started", title=chat.title, provider=chat.provider)
         chat.archived = False  # writing in an archived conversation brings it back
+        notes = _unread_notes(chat)
         chat.messages.append(ChatMessage(role="user", text=message))
         _save(chat)
-        return _converse(chat, [{"role": "user", "content": message}])
+        token = background.current_chat.set(chat.id)  # a job started in this turn tells this chat when it ends
+        try:
+            return _converse(chat, [{"role": "user", "content": f"{notes}\n{message}" if notes else message}])
+        finally:
+            background.current_chat.reset(token)
 
 
 def replay(history: list[dict], message: str) -> Chat:
@@ -948,6 +988,7 @@ def resolve(chat_id: str, event_id: str, approve: bool, listener=None) -> Chat:
     if event is None or event.status != "pending":
         raise ValueError("No pending action with this id")
     with _turn(chat, "approval", listener, event_id=event.id, action=event.action, approve=approve):
+        token = background.current_chat.set(chat.id)
         telemetry.emit("approval.resolved", event_id=event.id, action=event.action, approved=approve,
                        requested_turn_id=event.turn_id, waited_s=_waited_s(chat, event))
         if approve:
@@ -970,4 +1011,7 @@ def resolve(chat_id: str, event_id: str, approve: bool, listener=None) -> Chat:
             note = f"The user REJECTED {event.action}. It did not run."
         _save(chat)
         note = f"{note} Briefly confirm and continue."
-        return _converse(chat, [{"role": "user", "content": f"[system note] {note}"}], note=note)
+        try:
+            return _converse(chat, [{"role": "user", "content": f"[system note] {note}"}], note=note)
+        finally:
+            background.current_chat.reset(token)
