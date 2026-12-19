@@ -7,12 +7,12 @@ from tests.test_core import reset  # sets the temp data/output env vars first
 from tests.test_interviews import SHARED, STEP
 
 
-def card(q, area="technical", topic="Drift"):
-    return {"area": area, "topic": topic, "question": q, "answer": f"Answer to {q}",
+def card(q, area="technical", topic="Drift", layer="applied"):
+    return {"area": area, "layer": layer, "topic": topic, "question": q, "answer": f"Answer to {q}",
             "key_points": ["P(X) changes", "P(Y|X) changes"], "basis": "general knowledge"}
 
 
-CARDS = [card("Data vs concept drift?"), card("What is PSI?"), card("What does the company sell?", "company", "Company"),
+CARDS = [card("Data vs concept drift?", layer="foundation"), card("What is PSI?"), card("What does the company sell?", "company", "Company"),
          card("Who are its customers?", "company", "Company")]
 
 
@@ -21,7 +21,8 @@ class FlashcardTests(unittest.TestCase):
         reset()
         companies.create_company(name="Nimbus", position="ML Engineer")
         registry.run("process.add_step", {"company": "Nimbus", "name": "Technical interview", "state": "planned"})
-        prep.save("Nimbus", SHARED, "test")
+        prep.save("Nimbus", dict(SHARED, domains=[{"name": "Forecasting", "priority": "must", "why": "JD",
+                                                   "syllabus": ["stationarity", "leakage"]}]), "test")
         prep.save_step("Nimbus", "Technical interview", dict(STEP, flashcards=CARDS), "test")
 
     def listed(self):
@@ -29,9 +30,16 @@ class FlashcardTests(unittest.TestCase):
 
     def test_brief_asks_for_a_technical_deck(self):
         b = registry.run("prep.brief", {"company": "Nimbus", "step": "Technical interview"})
-        self.assertIn("30 to 40", b["instructions"])
-        self.assertIn("Mostly technical cards", b["instructions"])
+        self.assertIn("35 to 50", b["instructions"])
+        self.assertIn("more foundation than applied", b["instructions"])
         self.assertIn("flashcards", b["output_schema"]["required"])
+        self.assertIn("am I qualified for the role?", b["instructions"])
+        props = list(b["output_schema"]["properties"])
+        self.assertLess(props.index("domains"), props.index("flashcards"))  # the map is written first
+        self.assertIn("Syllabus: stationarity; leakage", b["context"])  # the shared prep's map reaches it
+        shared = registry.run("prep.brief", {"company": "Nimbus"})
+        props = list(shared["output_schema"]["properties"])
+        self.assertLess(props.index("domains"), props.index("exercises"))
 
     def test_readiness_counts_the_whole_deck(self):
         d = registry.run("flashcards.get", {"company": "Nimbus", "step": "Technical interview"})
@@ -42,6 +50,7 @@ class FlashcardTests(unittest.TestCase):
         r = d["readiness"]
         self.assertEqual((r["score"], r["reviewed"], r["by_area"]["technical"]["score"]), (38, 2, 75))
         self.assertEqual(r["review_first"], ["Company"])
+        self.assertEqual((r["qualified"]["score"], r["fit"]["score"]), (100, 17))  # the funnel: field, then company
         for n in (3, 4):
             flashcards.mark("Nimbus", "Technical interview", n, "knew")
         flashcards.mark("Nimbus", "Technical interview", 2, "knew")  # the latest answer counts

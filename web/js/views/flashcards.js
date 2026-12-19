@@ -9,6 +9,22 @@ const LEVELS = { ready: ["Ready", "ok"], close: ["Getting there", "warn"], not_y
 const MARKS = [["knew", "✓ Knew"], ["partly", "~ Partly"], ["missed", "✗ Missed"]];
 const VERDICT_CHIP = { knew: ["✓ knew", "ok"], partly: ["~ partly", "warn"], missed: ["✗ missed", "bad"] };
 
+const PRIORITY = { must: ["must-have", "on"], important: ["important", ""], nice: ["nice to have", "unknown"] };
+
+/** What the job needs: the domain map (each field, its priority, why, its syllabus), with the deck's score per
+ *  domain when given (`scores`: topic -> {score, reviewed}). */
+export function domainList(domains, scores = null) {
+  return h("div", { class: "fc-domains" }, domains.map((d) => {
+    const [label, cls] = PRIORITY[d.priority] || [d.priority, ""];
+    const sc = scores?.[d.name];
+    return h("div", { class: "fc-domain" },
+      h("div", { class: "row" }, h("b", { dir: "auto" }, d.name), h("span", { class: `chip ${cls}` }, label),
+        h("span", { class: "spacer" }), sc && h("span", { class: "small muted" }, sc.reviewed ? `${sc.score}%` : "not started")),
+      h("div", { class: "small muted", dir: "auto" }, d.why),
+      h("div", { class: "fc-syllabus", dir: "auto" }, d.syllabus.map((x) => h("span", {}, x))));
+  }));
+}
+
 export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
   const root = h("div", { class: "flashcards stack-tight" });
   let deck = null;
@@ -33,7 +49,10 @@ export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
   const scoreBlock = () => {
     const r = deck.readiness;
     const [label, cls] = LEVELS[r.level] || ["", ""];
-    const areas = Object.entries(r.by_area).map(([a, x]) => `${AREAS[a] || a} ${x.score}%`).join(" · ");
+    const split = r.qualified
+      ? [h("span", { title: "Foundation cards: the field's general knowledge, whatever the company" }, h("b", {}, `Qualified ${r.qualified.score}%`)),
+        " · ", h("span", { title: "Applied cards: the field in this company's situation, the company and the role" }, h("b", {}, `Fit ${r.fit.score}%`))]
+      : Object.entries(r.by_area).map(([a, x]) => `${AREAS[a] || a} ${x.score}%`).join(" · ");
     const weak = r.reviewed > 0 && r.review_first.length ? ` — review first: ${r.review_first.slice(0, 3).join(", ")}` : "";
     return h("div", { class: "fc-score" },
       h("div", { class: "row", style: "flex-wrap:nowrap" },
@@ -43,7 +62,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
             h("span", { class: "muted" }, `${r.reviewed} / ${r.total} answered`)),
           bar(r.score)),
         !quiz && h("button", { class: "small primary", onclick: startQuiz }, r.reviewed ? "Continue quiz" : "Quiz me")),
-      h("div", { class: "small muted" }, areas + weak));
+      h("div", { class: "small muted" }, split, weak));
   };
 
   // ----------------------------------------------------------------- grid
@@ -56,7 +75,9 @@ export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
     const guess = /guess/i.test(c.basis);
     el.append(h("div", { class: "fc-inner" },
       h("div", { class: "fc-face fc-front" },
-        h("div", { class: "row" }, topic === "all" && h("span", { class: `fc-tag area-${c.area}` }, c.topic), h("span", { class: "spacer" }),
+        h("div", { class: "row" }, topic === "all" && h("span", { class: `fc-tag area-${c.area}` }, c.topic),
+          c.layer === "foundation" && h("span", { class: "small muted", title: "The field's general knowledge, whatever the company" }, "foundation"),
+          h("span", { class: "spacer" }),
           c.review && h("span", { class: `chip ${vCls}`, title: c.review.by === "ai" ? "Checked by the AI" : "Marked by you" },
             vLabel + (c.review.by === "ai" ? " · AI" : ""))),
         h("div", { class: "fc-q", dir: "auto" }, c.question)),
@@ -74,8 +95,10 @@ export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
 
   // ----------------------------------------------------------------- quiz
   const startQuiz = () => {
+    // the funnel: weakest first, and within each, the field's foundations before this company's applied cards
     const order = { missed: 0, undefined: 1, partly: 2, knew: 3 };
-    const queue = shown().slice().sort((a, b) => order[a.review?.verdict] - order[b.review?.verdict]).map((c) => c.n);
+    const rank = (c) => order[c.review?.verdict] * 2 + (c.layer === "foundation" ? 0 : 1);
+    const queue = shown().slice().sort((a, b) => rank(a) - rank(b) || a.n - b.n).map((c) => c.n);
     if (!queue.length) return toast("No card to quiz in this view", true);
     quiz = { queue, i: 0, answer: "", revealed: false, review: null };
     draw();
@@ -135,6 +158,9 @@ export function flashcardsBlock(companyId, step, { onScore = () => {} } = {}) {
     const link = (label, onclick) => h("button", { class: "link small", onclick }, label);
     mount(root,
       scoreBlock(),
+      !quiz && deck.domains?.length > 0 && h("details", {},
+        h("summary", { class: "small" }, `What this job needs (${deck.domains.length} domains)`),
+        domainList(deck.domains, deck.readiness.by_topic)),
       quiz ? quizBlock() : h("div", { class: "row small" },
         link(browsing ? "Hide the cards" : `Browse the ${deck.cards.length} cards`, () => { browsing = !browsing; draw(); }),
         browsing && [

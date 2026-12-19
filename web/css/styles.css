@@ -811,3 +811,7 @@ button.link:hover { text-decoration: underline; }
 .iv-tab { border: 0; background: none; padding: 6px 10px; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
 .iv-tab:hover { color: var(--text); }
 .iv-tab.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.fc-domains { display: grid; gap: 10px; padding-top: 6px; }
+.fc-domain { display: grid; gap: 3px; }
+.fc-syllabus { display: flex; flex-wrap: wrap; gap: 4px; }
+.fc-syllabus span { font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--border); }

@@ -2,6 +2,7 @@
 import { call, fileUrl, upload } from "../api.js";
 import { attempt, chatHref, chips, companyLogo, confirmSheet, daysBadge, field, formatDate, h, joinList, mapsUrl, markdown, matchPanel, modal, mount, readForm, sendPdfButton, studyRow, toast } from "../ui.js";
 import { processCard } from "./process-graph.js";
+import { domainList } from "./flashcards.js";
 import { interviewsCard } from "./interviews.js";
 import { recordingsCard } from "./recordings.js";
 
@@ -495,6 +496,7 @@ export async function renderCompany(root, id) {
           c?.verdict === "wrong" && h("span", { class: "chip bad", title: `Checked after: ${c.step}` }, "✗ wrong"),
           c?.correction && h("div", { class: "small" }, h("b", {}, "Actually: "), c.correction));
       })), (r.assumptions || []).some((a) => checked[a.claim.trim().toLowerCase()]?.verdict === "wrong")),
+      (r.domains || []).length > 0 && section(`What the job needs (${r.domains.length} domains)`, domainList(r.domains)),
       section("Focus topics", h("ul", {}, r.focus_topics.map((t) => h("li", { dir: "auto" }, t)))),
       section("Your angle", markdown(r.candidate_angle)),
       technical.length > 0 && h("h3", {}, `Technical exercises (${technical.length})`),

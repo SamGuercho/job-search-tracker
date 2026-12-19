@@ -4,7 +4,9 @@ interview: the company and its product, the role, the technical notions the job 
 For each card the user either marks themself (knew it, partly, missed), or types an answer and lets the cheap model
 check it against the expected answer and its key points. The latest answer per card counts. The readiness score of
 the interview is the share of the deck known: knew = 1, partly = 0.5, missed or not answered yet = 0, so it only
-rises by going through the deck.
+rises by going through the deck. It is split like the deck itself, a funnel: `qualified` is the score on the
+foundation cards (the field's general knowledge: am I qualified for the role?), `fit` on the applied ones (the field
+in this company's situation, the company, the role: do I fit it?).
 """
 from __future__ import annotations
 
@@ -64,6 +66,9 @@ def readiness(cards: list[Flashcard], latest: dict[str, FlashcardReview]) -> dic
     overall = score(cards)
     overall["level"] = ("none" if not cards else "ready" if overall["score"] >= READY
                         else "close" if overall["score"] >= CLOSE else "not_yet")
+    foundation = [c for c in cards if c.layer == "foundation"]
+    overall["qualified"] = score(foundation) if foundation else None
+    overall["fit"] = score([c for c in cards if c.layer != "foundation"]) if foundation else None
     overall["by_area"] = {a: score([c for c in cards if c.area == a]) for a in AREAS if any(c.area == a for c in cards)}
     overall["by_topic"] = {t: score([c for c in cards if c.topic == t]) for t in dict.fromkeys(c.topic for c in cards)}
     weak = [t for t, s in overall["by_topic"].items() if s["score"] < CLOSE]
@@ -72,11 +77,15 @@ def readiness(cards: list[Flashcard], latest: dict[str, FlashcardReview]) -> dic
 
 
 def deck(company: str, step: str) -> dict:
-    """An interview's deck: every card with its latest answer, and the readiness score."""
+    """An interview's deck: what the job needs (the domain map), every card with its latest answer, and the
+    readiness score."""
     c = companies.resolve(company)
     node = interviews.step_node(c, step)
     cards, latest = _cards(c.id, node.id), _latest(c.id, node.id)
+    p = prep.get(c.id, step=node.id)
+    domains = p.step_result.domains if p and p.status == "done" and p.step_result else []
     return {"company_id": c.id, "step": node.id, "step_name": node.name,
+            "domains": [d.model_dump(mode="json") for d in domains],
             "cards": [{"n": i, **card.model_dump(mode="json"),
                        "review": latest[_key(card.question)].model_dump(mode="json") if _key(card.question) in latest else None}
                       for i, card in enumerate(cards, 1)],

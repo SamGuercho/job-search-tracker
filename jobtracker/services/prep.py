@@ -49,11 +49,20 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    unknown, say it is unknown or a guess.
 2. Work out the likely interview process for this role (stages, format, what each stage tests) and the topics
    to revise, most likely first.
-3. Map the candidate's real experience (their CV below) to the role: strengths to push, gaps to prepare.
+3. `domains`: before any exercise, map what the job needs. Break the job description, its requirements, what the
+   company told the candidate and the research down into 3 to 7 fields of knowledge, most important first (e.g.
+   for a payroll specialist: payroll legislation, then payroll software, then spreadsheets). Each: `name`, `priority` (must: the job can't be done without it; important; nice), `why` (the
+   line of the job description, the notes or the research it comes from), and `syllabus`: the 5 to 12 subtopics
+   someone qualified in this field is expected to know, whatever the company (the field's own syllabus: for
+   payroll legislation e.g. gross to net, social contributions, overtime rules, leave accruals, year-end
+   reporting…; not this company's needs). Think about the whole field first:
+   the candidate must be qualified for the role before fitting this company.
+4. Map the candidate's real experience (their CV below) to the role: strengths to push, gaps to prepare.
    Never invent experience for the candidate.
-4. Write {count} technical exercises (`category` "technical") the candidate is likely to face in the technical
+5. Write {count} technical exercises (`category` "technical") the candidate is likely to face in the technical
    interviews, from easy to hard, matching the job's actual requirements (e.g. coding, SQL, system design, case
-   study, depending on the role). A technical exercise has a correct answer. For each: why this company would
+   study, depending on the role). Cover the must-have domains first (at least one exercise each, the first
+   domain most), and mix the field's fundamentals with this company's specific challenges. A technical exercise has a correct answer. For each: why this company would
    ask it, the prompt as an interviewer would say it, a complete reference solution, a grading rubric whose
    points add up to 10, what a strong answer looks like, common mistakes, and `estimated_min`: the minutes a
    focused study session needs to learn the notion from this candidate's level and do the exercise (15 to 90;
@@ -65,7 +74,7 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    their target.
    Give each exercise a `capability`: the broad skill it trains, reusing exactly one of these names when one
    fits: {capabilities}. Only if none fits, use a short new name (1 to 3 words).
-5. Write {stories} story questions (`category` "story", `kind` "behavioral"): the "tell me about a time…"
+6. Write {stories} story questions (`category` "story", `kind` "behavioral"): the "tell me about a time…"
    questions this company's interviewers are most likely to ask for this role and seniority (from their
    values or leadership principles, what candidates report, and the job). There is no correct answer: the
    answer is a true story from the candidate's past, so NEVER write a story or a model answer for them.
@@ -78,8 +87,8 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    the company's values, under two minutes), `strong_answer`: the shape of a strong answer (structure and
    signals, not a story), `common_mistakes`, `topic` (the theme, e.g. "Disagreeing with a manager"),
    `capability` "Behavioral", `difficulty`, and `estimated_min` 0 (story questions are never scheduled).
-6. Suggest smart questions the candidate can ask the interviewers.
-7. List in `assumptions` what this prep assumes about the interviews and that the candidate can check in them
+7. Suggest smart questions the candidate can ask the interviewers.
+8. List in `assumptions` what this prep assumes about the interviews and that the candidate can check in them
    (the stages and their order, who runs each one, the format and length, the topics, the language, the
    tools allowed…): one short, checkable statement each, with its `basis` (a source, what candidates report, or
    "guess"). 4 to 8 of them, the ones the prep depends on most.
@@ -119,18 +128,28 @@ runs this stage at {company} or companies like it, its format, the salary range 
    looks like…), written as the questions to ask.
 8. `assumptions`: what this prep assumes about this interview and the candidate can check in it (who runs it,
    length, format, the topics, the language…): 3 to 6 short checkable statements, each with its `basis`.
-9. `flashcards`: {cards} flashcards the candidate uses to check themselves before this interview: the questions
-   this interviewer could ask, or expects the candidate to know, at a high level (no live coding). {mix}
-   Each card: `area` (company: the company, its product, customers, numbers, business model and vocabulary;
-   role: the team, what the job really is, what they work on; technical: the notions, methods and tools the job
-   needs, as a senior in this field would be asked them out loud; behavioral: the stories and the questions to
-   ask them), `topic` (a short deck name, the same for the cards of one theme, e.g. "Drift & monitoring"; 5 to 8
-   topics in all), `question` (short, as asked), `answer` (the expected answer in 2 to 4 sentences, precise and
-   correct; for a behavioral card, how to answer and which of the candidate's real experiences to use, never an
-   invented story), `key_points` (2 to 4 points a good answer must contain, so a simpler model can check a typed
+9. `domains`: the map of what the job needs, written before the flashcards. If the shared prep below has one,
+   copy it (same names and syllabus) and adjust the priorities to what this interview checks; otherwise build it:
+   3 to 7 fields of knowledge from the job description, its requirements, what the company told the candidate
+   and the notes, most important first, each with `priority` (must, important, nice), `why` (the line it comes
+   from) and `syllabus` (the 5 to 12 subtopics someone qualified in the field knows, whatever the company).
+10. `flashcards`: {cards} flashcards the candidate uses to check themselves before this interview, at a high
+   level (no live coding), built as a funnel: first "am I qualified for the role?", then "do I fit this company?".
+   {mix}
+   - For each domain, most important first: `layer` "foundation" cards on the field's general knowledge,
+     whatever the company, covering its syllabus (each subtopic of a must-have domain at least once: what it is,
+     why it matters, the common mistakes); then `layer` "applied" cards on the same domain in this company's
+     situation (its data, scale, product and likely challenges, from the research; say when it is a guess).
+     Share the cards out by priority: must-have domains get most of them, nice-to-have ones only a few.
+     `area` "technical" and `topic` the domain's exact name for these cards.
+   - Then `layer` "applied" cards on the company (area "company": what it does, its product, customers,
+     numbers, business model and vocabulary), the role (area "role": the team, what the job really is) and
+     2 or 3 behavioral ones (area "behavioral": which of the candidate's real experiences to use, never an
+     invented story), each with a short `topic` (e.g. "Company & product").
+   Each card: `question` (short, as asked), `answer` (the expected answer in 2 to 4 sentences, precise and
+   correct), `key_points` (2 to 4 points a good answer must contain, so a simpler model can check a typed
    answer), `basis` (where the answer comes from: a source URL, "job description", "interview notes",
-   "shared prep", "general knowledge", or "guess" for what you infer, e.g. what a term in the job description
-   probably means). Prefer what this company and this job specifically need over generic textbook questions.
+   "shared prep", "general knowledge", or "guess" for what you infer).
 
 Facts from the candidate's real interviews (below, when there are any) override everything else: never repeat
 an assumption they proved wrong. What the company told the candidate about this interview (its notes, below)
@@ -231,6 +250,10 @@ def brief(ref: str, exercises: int = 5, language: str = "", story_questions: int
             "context": _context(company), "output_schema": strict_schema()}
 
 
+def domains_text(domains) -> str:
+    return "\n".join(f"- {d.name} ({d.priority}): {d.why}\n  Syllabus: {'; '.join(d.syllabus)}" for d in domains)
+
+
 def _step_context(company, node) -> str:
     lines = [_context(company), "", f"The interview to prepare: {node.name} ({node.type()})",
              f"Date: {node.date or 'not set'}{(' ' + node.time) if node.time else ''}, planned length "
@@ -243,6 +266,7 @@ def _step_context(company, node) -> str:
         r = shared.result
         lines += ["", "The shared prep (already written):", f"Company: {r.company_summary}",
                   f"Likely process: {r.interview_process}", f"Candidate's angle: {r.candidate_angle}",
+                  "What the job needs (the domain map):\n" + (domains_text(r.domains) or "none yet: build it"),
                   "Story questions already prepared: " + "; ".join(e.prompt for e in r.exercises if e.category == "story")]
     else:
         lines.append("\nNo shared prep yet: research the company briefly yourself (website, products, recent news).")
@@ -262,15 +286,15 @@ def step_brief(ref: str, step: str, language: str = "") -> dict:
             "context": _step_context(company, node), "output_schema": strict_schema(StepPrepResult)}
 
 
-FLASHCARD_MIX = {  # interview type -> (how many cards, which areas)
-    "technical": ("30 to 40", "Mostly technical cards (about two thirds), from what the job description, the "
-                  "shared prep's focus topics and what the company said to prepare name first; then the company and "
-                  "its product as an engineer joining it must understand them, the role, and 2 or 3 behavioral."),
-    "hr": ("15 to 25", "Mostly company and role cards (what it does, for whom, its numbers, why this role exists), "
-           "the candidate's pitch, why us and the sensitive points as questions, and a few high-level technical "
-           "ones the recruiter may check."),
-    "interview": ("20 to 30", "A balance of company, role, technical and behavioral cards, weighted by what this "
-                  "stage most likely checks."),
+FLASHCARD_MIX = {  # interview type -> (how many cards, how to share them out)
+    "technical": ("35 to 50", "About three quarters on the domains (more foundation than applied cards: the "
+                  "first technical interview checks that the candidate knows the field), the rest on the company, "
+                  "the role and behavioral."),
+    "hr": ("15 to 25", "About half on the company and the role (what it does, for whom, its numbers, why this "
+           "role exists, the pitch, why us, the sensitive points as questions), half on the domains at a high "
+           "level, the questions a recruiter may check."),
+    "interview": ("25 to 40", "About two thirds on the domains, weighted by what this stage most likely checks, "
+                  "the rest on the company, the role and behavioral."),
 }
 
 CATEGORY_LABELS = {"hr": "HR / recruiter interview", "technical": "technical interview",
@@ -400,8 +424,17 @@ def step_markdown(company: str, step: str, r: StepPrepResult) -> str:
                       *questions(r.sensitive_points), "", "## To find out", *[f"- {q}" for q in r.to_find_out], "",
                       "## Assumptions to check after the interview",
                       *[f"- {a.claim} ({a.basis})" for a in r.assumptions], "",
-                      *flashcards_md(r.flashcards),
+                      *domains_md(r.domains), *flashcards_md(r.flashcards),
                       "## Sources", *[f"- {s}" for s in r.sources], ""])
+
+
+def domains_md(domains) -> list[str]:
+    if not domains:
+        return []
+    out = ["## What the job needs"]
+    for d in domains:
+        out += ["", f"### {d.name} ({d.priority})", d.why, "", *[f"- {x}" for x in d.syllabus]]
+    return out + [""]
 
 
 def flashcards_md(cards) -> list[str]:
@@ -411,7 +444,7 @@ def flashcards_md(cards) -> list[str]:
     for topic in dict.fromkeys(c.topic for c in cards):
         out += ["", f"### {topic}"]
         for c in (c for c in cards if c.topic == topic):
-            out += ["", f"**{c.question}**", "", "<details><summary>Answer</summary>", "", c.answer, "",
+            out += ["", f"**{c.question}**" + (" *(foundation)*" if c.layer == "foundation" else ""), "", "<details><summary>Answer</summary>", "", c.answer, "",
                     *[f"- {k}" for k in c.key_points], "", f"*Basis: {c.basis}*", "", "</details>"]
     return out + [""]
 
@@ -419,7 +452,8 @@ def flashcards_md(cards) -> list[str]:
 def markdown(name: str, position: str, r: PrepResult) -> str:
     out = [f"# Interview prep – {name}" + (f" ({position})" if position else ""), "",
            "## The company", r.company_summary, "", "## Likely interview process", r.interview_process, "",
-           "## Focus topics", *[f"- {t}" for t in r.focus_topics], "", "## Your angle", r.candidate_angle, "",
+           "## Focus topics", *[f"- {t}" for t in r.focus_topics], "", *domains_md(r.domains),
+           "## Your angle", r.candidate_angle, "",
            "## Technical exercises"]
     numbered = list(enumerate(r.exercises, 1))
     for i, e in [(i, e) for i, e in numbered if e.category == "technical"]:

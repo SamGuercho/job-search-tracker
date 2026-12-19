@@ -570,11 +570,21 @@ class Assumption(BaseModel):
     basis: str           # where it comes from: a source, what candidates report, or "guess"
 
 
+class Domain(BaseModel):
+    """A field of knowledge the job needs ("Time series forecasting", "SQL"), with the syllabus someone qualified in
+    it knows whatever the company: the map the exercises and flashcards are written from, most important first."""
+    name: str
+    priority: Literal["must", "important", "nice"]
+    why: str                    # the line of the job description, the notes or the research it comes from
+    syllabus: list[str]         # the field's own subtopics (stationarity, walk-forward validation…), not the company's
+
+
 class PrepResult(BaseModel):
     company_summary: str        # what the company does, products, customers, tech, recent news (markdown)
     interview_process: str      # likely stages and format, and what each one tests (markdown)
     focus_topics: list[str]     # what to revise, most likely first
     candidate_angle: str        # how the user's experience maps to the role: strengths to push, gaps to prepare
+    domains: list[Domain] = []  # what the job needs, before the exercises ([] = older preps)
     exercises: list[Exercise]
     questions_to_ask: list[str]
     sources: list[str]          # URLs the research used
@@ -595,7 +605,10 @@ class Flashcard(BaseModel):
     checks what they know about the company and its product, the role and team, the notions the job needs, and
     their own stories: the readiness score of a high-level (non live-coding) interview."""
     area: FlashcardArea         # company (product, customers, numbers), role (team, scope), technical, behavioral
-    topic: str                  # short deck tab: "Drift & monitoring", "Fetcherr & context"…
+    # foundation: the field's general knowledge, whatever the company ("am I qualified?"); applied: the field in this
+    # company's situation, and the company, role and behavioral cards ("do I fit?")
+    layer: Literal["foundation", "applied"] = "applied"
+    topic: str                  # deck tab: the domain's name for technical cards, else a short theme
     question: str
     answer: str                 # the expected answer, 2 to 4 sentences (markdown)
     key_points: list[str]       # what a good answer must contain (to check a typed answer against)
@@ -614,6 +627,7 @@ class StepPrepResult(BaseModel):
     to_find_out: list[str]      # what the candidate should learn in this interview (and questions to ask)
     assumptions: list[Assumption]  # what this prep assumes about this interview, to check after it
     sources: list[str]
+    domains: list[Domain] = []        # what the job needs (from the shared prep's map), written before the deck
     flashcards: list[Flashcard] = []  # self-check deck for this interview ([] = older preps)
 
 
