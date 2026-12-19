@@ -1,0 +1,73 @@
+"""Flashcard decks written with an interview's prep: self-marking, AI checks and the readiness score."""
+import unittest
+
+from jobtracker import registry
+from jobtracker.services import companies, flashcards, llm, prep
+from tests.test_core import reset  # sets the temp data/output env vars first
+from tests.test_interviews import SHARED, STEP
+
+
+def card(q, area="technical", topic="Drift"):
+    return {"area": area, "topic": topic, "question": q, "answer": f"Answer to {q}",
+            "key_points": ["P(X) changes", "P(Y|X) changes"], "basis": "general knowledge"}
+
+
+CARDS = [card("Data vs concept drift?"), card("What is PSI?"), card("What does the company sell?", "company", "Company"),
+         card("Who are its customers?", "company", "Company")]
+
+
+class FlashcardTests(unittest.TestCase):
+    def setUp(self):
+        reset()
+        companies.create_company(name="Nimbus", position="ML Engineer")
+        registry.run("process.add_step", {"company": "Nimbus", "name": "Technical interview", "state": "planned"})
+        prep.save("Nimbus", SHARED, "test")
+        prep.save_step("Nimbus", "Technical interview", dict(STEP, flashcards=CARDS), "test")
+
+    def listed(self):
+        return next(s for s in registry.run("interview.list", {"company": "Nimbus"}) if s["name"] == "Technical interview")
+
+    def test_brief_asks_for_a_technical_deck(self):
+        b = registry.run("prep.brief", {"company": "Nimbus", "step": "Technical interview"})
+        self.assertIn("30 to 40", b["instructions"])
+        self.assertIn("Mostly technical cards", b["instructions"])
+        self.assertIn("flashcards", b["output_schema"]["required"])
+
+    def test_readiness_counts_the_whole_deck(self):
+        d = registry.run("flashcards.get", {"company": "Nimbus", "step": "Technical interview"})
+        self.assertEqual((d["readiness"]["score"], d["readiness"]["level"], len(d["cards"])), (0, "not_yet", 4))
+        registry.run("flashcards.mark", {"company": "Nimbus", "step": "Technical interview", "card": "1", "verdict": "knew"})
+        d = registry.run("flashcards.mark", {"company": "Nimbus", "step": "Technical interview",
+                                             "card": "What is PSI?", "verdict": "partly"})
+        r = d["readiness"]
+        self.assertEqual((r["score"], r["reviewed"], r["by_area"]["technical"]["score"]), (38, 2, 75))
+        self.assertEqual(r["review_first"], ["Company"])
+        for n in (3, 4):
+            flashcards.mark("Nimbus", "Technical interview", n, "knew")
+        flashcards.mark("Nimbus", "Technical interview", 2, "knew")  # the latest answer counts
+        listed = self.listed()["readiness"]
+        self.assertEqual((listed["score"], listed["level"]), (100, "ready"))
+        self.assertEqual(flashcards.reset("Nimbus", "Technical interview")["readiness"]["score"], 0)
+
+    def test_ai_check_is_saved_and_keeps_only_real_key_points(self):
+        out = flashcards._Check(verdict="partly", feedback="Add the conditional.", missed=["P(Y|X) changes", "invented"])
+        saved = llm.available, llm.structured
+        llm.available, llm.structured = (lambda: True), (lambda instructions, text, schema: out)
+        try:
+            r = registry.run("flashcards.check", {"company": "Nimbus", "step": "Technical interview", "card": "1",
+                                                  "answer": "The inputs change"})
+        finally:
+            llm.available, llm.structured = saved
+        self.assertEqual((r["review"]["by"], r["review"]["missed"]), ("ai", ["P(Y|X) changes"]))
+        self.assertEqual(r["deck"]["cards"][0]["review"]["verdict"], "partly")
+        with self.assertRaises(ValueError):
+            flashcards.check("Nimbus", "Technical interview", 1, "  ")
+
+    def test_older_preps_have_no_deck(self):
+        prep.save_step("Nimbus", "Technical interview", STEP, "again")
+        self.assertIsNone(self.listed()["readiness"])
+        self.assertEqual(flashcards.deck("Nimbus", "Technical interview")["readiness"]["level"], "none")
+
+
+if __name__ == "__main__":
+    unittest.main()

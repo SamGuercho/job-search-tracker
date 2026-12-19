@@ -123,6 +123,11 @@ How to work:
     unclear. Save with interview.notes.save (notes in the user's facts, checks with corrections). Wrong
     assumptions are corrected for every later prep: tell the user which ones, and offer to prepare the next
     interview (prep.start with its step) so its prep uses the corrections.
+  * Flashcards ("quiz me", "am I ready for the technical interview?"): flashcards.get(step=…) gives the deck and
+    the readiness score. Ask ONE card's question at a time (review_first topics and unanswered cards first), wait,
+    then flashcards.check their answer (or flashcards.mark when they just say they knew it or not), and show the
+    expected answer with the feedback. After a few cards, give the new score and the topics to review. No deck yet:
+    the interview's prep writes it (prep.start with its step).
 - Story questions ("tell me about a time…", behavioral) are answered with the user's TRUE stories, not a reference
   solution: prep exercises with category "story", and any such question. Their stories are in the story bank
   (story.list: stories in Situation/Task/Action/Result + lesson, the competencies each answers, `gaps`).

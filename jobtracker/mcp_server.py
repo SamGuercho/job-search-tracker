@@ -33,7 +33,7 @@ READ_ONLY = {
     "cv.keywords.list", "cv.keywords.match_job", "cv.keywords.suggest", "cv.keywords.detect",
     "cv.keywords.missing", "cv.keywords.extract", "cv.preview", "cv.summary.review", "cv.variant.draft",
     "cv.import.parse", "analytics.summary", "job.fetch_url", "prep.get", "prep.status", "prep.brief",
-    "interview.list", "interview.notes.get", "rehearsal.prompt",
+    "interview.list", "interview.notes.get", "rehearsal.prompt", "flashcards.get",
     "practice.profile", "practice.history", "practice.capabilities", "story.list", "story.get", "mail.status",
     "mail.inbox",
     "recording.list", "recording.get", "recording.transcript", "usage.report", "usage.averages",

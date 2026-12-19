@@ -49,6 +49,7 @@ from .services import (
     cv_import,
     cv_score,
     draft_runs,
+    flashcards,
     headlines,
     interviews,
     jd_match,
@@ -211,7 +212,8 @@ def prep_get(company: str, version: Optional[str] = None, step: str = ""):
     points hit and missed), record it with practice.record, then show the solution if they want it.
     `step` (a process step id or name): that interview's own prep instead (`step_result`: what the interview
     checks, the candidate's thread and pitch, why us, likely questions, sensitive points, what to find out,
-    assumptions to check; `my_pitch`: the user's own rehearsed pitch, which wins over the drafted one)."""
+    assumptions to check, `flashcards`: the self-check deck, see flashcards.get; `my_pitch`: the user's own
+    rehearsed pitch, which wins over the drafted one)."""
     p = prep.get(company, version, step)
     if p is None:
         return None
@@ -232,7 +234,8 @@ def prep_set_pitch(company: str, step: str, pitch: str):
 @action("interview.list")
 def interview_list(company: str):
     """An application's interviews (process steps), in order: date, state, whether each has its own prep and
-    notes, and how many of its assumptions are still unchecked or were wrong."""
+    notes, how many of its assumptions are still unchecked or were wrong, and `readiness` (the flashcard score: score
+    0-100, level ready / close / not_yet, cards reviewed of total; null without a deck)."""
     c = companies.resolve(company)
     out = []
     for n in interviews.interview_steps(c):
@@ -243,7 +246,8 @@ def interview_list(company: str):
                     "prep": p.status if p else None, "running": bool(run and run.status == "running"),
                     "has_notes": bool(note["notes"] or note["interviewers"]),
                     "unchecked": sum(1 for x in note["checks"] if x["verdict"] == "unchecked"),
-                    "wrong": sum(1 for x in note["checks"] if x["verdict"] == "wrong")})
+                    "wrong": sum(1 for x in note["checks"] if x["verdict"] == "wrong"),
+                    "readiness": flashcards.summary(c.id, n.id)})
     return out
 
 
@@ -271,6 +275,38 @@ def interview_notes_suggest(company: str, step: str):
     """Let the AI check the interview's assumptions against its notes (and its recording, if uploaded). Its
     verdicts are saved as suggestions for the user to confirm; the user's own verdicts are kept."""
     return interviews.suggest(company, step)
+
+
+@action("flashcards.get")
+def flashcards_get(company: str, step: str):
+    """An interview's flashcard deck (written with its prep: prep.start with `step`): each card's `area` (company,
+    role, technical, behavioral), `topic`, `question`, expected `answer`, `key_points`, `basis` (where the answer
+    comes from; "guess" = an assumption) and its latest `review` (verdict knew / partly / missed, by self or ai).
+    `readiness`: how ready the user is for this interview (score 0-100 = share of the deck known, per area and
+    topic, `review_first`: the weakest topics). To quiz the user: ask one card's question at a time (weakest topics
+    and unanswered cards first), wait for their answer, then flashcards.check it (or flashcards.mark if they say
+    they knew it or not), show the expected answer and the feedback."""
+    return flashcards.deck(company, step)
+
+
+@action("flashcards.mark")
+def flashcards_mark(company: str, step: str, card: str, verdict: Literal["knew", "partly", "missed"]):
+    """The user's own verdict on a flashcard (`card`: its number `n` or its question): knew it, partly, missed.
+    Returns the deck with the new readiness score."""
+    return flashcards.mark(company, step, card, verdict)
+
+
+@action("flashcards.check")
+def flashcards_check(company: str, step: str, card: str, answer: str):
+    """Let the AI check the user's typed answer to a flashcard against its expected answer and key points: verdict
+    knew / partly / missed, short feedback, the key points missed. Saved as the card's latest answer."""
+    return flashcards.check(company, step, card, answer)
+
+
+@action("flashcards.reset")
+def flashcards_reset(company: str, step: str):
+    """Forget every answer of an interview's deck (start the self-check again from 0)."""
+    return flashcards.reset(company, step)
 
 
 @action("rehearsal.prompt")

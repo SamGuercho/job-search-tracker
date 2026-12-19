@@ -587,6 +587,21 @@ class LikelyQuestion(BaseModel):
     how_to_answer: str   # the beats, and which of the candidate's real experiences to use (never invented)
 
 
+FlashcardArea = Literal["company", "role", "technical", "behavioral"]
+
+
+class Flashcard(BaseModel):
+    """A question the candidate should be able to answer before the interview, with the expected answer. A deck
+    checks what they know about the company and its product, the role and team, the notions the job needs, and
+    their own stories: the readiness score of a high-level (non live-coding) interview."""
+    area: FlashcardArea         # company (product, customers, numbers), role (team, scope), technical, behavioral
+    topic: str                  # short deck tab: "Drift & monitoring", "Fetcherr & context"…
+    question: str
+    answer: str                 # the expected answer, 2 to 4 sentences (markdown)
+    key_points: list[str]       # what a good answer must contain (to check a typed answer against)
+    basis: str                  # where the answer comes from: a source, the job description, interview notes, "guess"
+
+
 class StepPrepResult(BaseModel):
     """The prep of ONE interview (a process step): a phone screen, an HR interview, a manager interview… The company
     research and the technical exercises stay in the application's shared prep."""
@@ -599,6 +614,7 @@ class StepPrepResult(BaseModel):
     to_find_out: list[str]      # what the candidate should learn in this interview (and questions to ask)
     assumptions: list[Assumption]  # what this prep assumes about this interview, to check after it
     sources: list[str]
+    flashcards: list[Flashcard] = []  # self-check deck for this interview ([] = older preps)
 
 
 PrepStatus = Literal["running", "done", "error"]
@@ -887,3 +903,23 @@ class InterviewNote(BaseModel):
 
 class InterviewNoteBook(BaseModel):
     notes: list[InterviewNote] = []
+
+
+FlashcardVerdict = Literal["knew", "partly", "missed"]
+
+
+class FlashcardReview(BaseModel):
+    """One answer to a flashcard: marked by the user themself, or checked by the AI against the expected answer."""
+    company_id: str
+    step: str                   # process step id (the interview the deck prepares)
+    question: str               # the card, by its question
+    verdict: FlashcardVerdict
+    by: Literal["self", "ai"] = "self"
+    answer: str = ""            # what the user typed (AI checks)
+    feedback: str = ""          # the AI's one or two lines
+    missed: list[str] = []      # key points the answer missed (AI checks)
+    at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+
+
+class FlashcardBook(BaseModel):
+    reviews: list[FlashcardReview] = []   # every answer, oldest first; the latest per card counts

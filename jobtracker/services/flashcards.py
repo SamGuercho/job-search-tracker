@@ -1,0 +1,151 @@
+"""Flashcards: a deck per interview (written with its prep) to check what the candidate knows before a high-level
+interview: the company and its product, the role, the technical notions the job needs, their stories.
+
+For each card the user either marks themself (knew it, partly, missed), or types an answer and lets the cheap model
+check it against the expected answer and its key points. The latest answer per card counts. The readiness score of
+the interview is the share of the deck known: knew = 1, partly = 0.5, missed or not answered yet = 0, so it only
+rises by going through the deck.
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel
+
+from ..models import Flashcard, FlashcardBook, FlashcardReview
+from ..storage import UserDocument
+from . import companies, interviews, llm, prep
+
+store = UserDocument("flashcards.json", FlashcardBook)
+
+POINTS = {"knew": 1.0, "partly": 0.5, "missed": 0.0}
+READY, CLOSE = 80, 50   # readiness levels: ready from 80%, getting there from 50%
+AREAS = ["company", "role", "technical", "behavioral"]
+
+
+def _key(question: str) -> str:
+    return " ".join(question.lower().split())
+
+
+def _cards(company_id: str, step_id: str) -> list[Flashcard]:
+    p = prep.get(company_id, step=step_id)
+    return list(p.step_result.flashcards) if p and p.status == "done" and p.step_result else []
+
+
+def _latest(company_id: str, step_id: str) -> dict[str, FlashcardReview]:
+    out = {}
+    for r in store.load().reviews:
+        if r.company_id == company_id and r.step == step_id:
+            out[_key(r.question)] = r   # oldest first: the latest wins
+    return out
+
+
+def _card(cards: list[Flashcard], ref: str | int) -> Flashcard:
+    """A card by its number in the deck (1-based) or its question."""
+    if isinstance(ref, int) or str(ref).strip().isdigit():
+        i = int(ref) - 1
+        if 0 <= i < len(cards):
+            return cards[i]
+        raise ValueError(f"The deck has {len(cards)} cards (got card {ref})")
+    found = next((c for c in cards if _key(c.question) == _key(str(ref))), None)
+    if found is None:
+        raise ValueError(f"No flashcard with that question: {ref!r}")
+    return found
+
+
+def readiness(cards: list[Flashcard], latest: dict[str, FlashcardReview]) -> dict:
+    """The share of the deck known (0-100), overall, per area and per topic."""
+    def score(group: list[Flashcard]) -> dict:
+        seen = [latest[_key(c.question)] for c in group if _key(c.question) in latest]
+        pts = sum(POINTS[r.verdict] for r in seen)
+        return {"score": round(100 * pts / len(group)) if group else 0, "total": len(group), "reviewed": len(seen),
+                "knew": sum(r.verdict == "knew" for r in seen), "partly": sum(r.verdict == "partly" for r in seen),
+                "missed": sum(r.verdict == "missed" for r in seen)}
+    overall = score(cards)
+    overall["level"] = ("none" if not cards else "ready" if overall["score"] >= READY
+                        else "close" if overall["score"] >= CLOSE else "not_yet")
+    overall["by_area"] = {a: score([c for c in cards if c.area == a]) for a in AREAS if any(c.area == a for c in cards)}
+    overall["by_topic"] = {t: score([c for c in cards if c.topic == t]) for t in dict.fromkeys(c.topic for c in cards)}
+    weak = [t for t, s in overall["by_topic"].items() if s["score"] < CLOSE]
+    overall["review_first"] = sorted(weak, key=lambda t: overall["by_topic"][t]["score"])
+    return overall
+
+
+def deck(company: str, step: str) -> dict:
+    """An interview's deck: every card with its latest answer, and the readiness score."""
+    c = companies.resolve(company)
+    node = interviews.step_node(c, step)
+    cards, latest = _cards(c.id, node.id), _latest(c.id, node.id)
+    return {"company_id": c.id, "step": node.id, "step_name": node.name,
+            "cards": [{"n": i, **card.model_dump(mode="json"),
+                       "review": latest[_key(card.question)].model_dump(mode="json") if _key(card.question) in latest else None}
+                      for i, card in enumerate(cards, 1)],
+            "readiness": readiness(cards, latest)}
+
+
+def summary(company_id: str, step_id: str) -> dict | None:
+    """The readiness score alone (None when the interview has no deck yet)."""
+    cards = _cards(company_id, step_id)
+    if not cards:
+        return None
+    r = readiness(cards, _latest(company_id, step_id))
+    return {k: r[k] for k in ("score", "level", "total", "reviewed")}
+
+
+def _save(review: FlashcardReview) -> None:
+    with store.transaction() as book:
+        book.reviews.append(review)
+
+
+def mark(company: str, step: str, card: str | int, verdict: str) -> dict:
+    """The user's own verdict on a card: knew, partly or missed."""
+    if verdict not in POINTS:
+        raise ValueError(f"verdict must be knew, partly or missed (got {verdict!r})")
+    c = companies.resolve(company)
+    node = interviews.step_node(c, step)
+    found = _card(_cards(c.id, node.id), card)
+    _save(FlashcardReview(company_id=c.id, step=node.id, question=found.question, verdict=verdict, by="self"))
+    return deck(c.id, node.id)
+
+
+class _Check(BaseModel):
+    verdict: Literal["knew", "partly", "missed"]
+    feedback: str
+    missed: list[str]
+
+
+CHECK_INSTRUCTIONS = """Check a candidate's answer to a question against the expected answer and its key points.
+- knew: the answer covers the key points (in any words, with any correct example) and says nothing wrong;
+- partly: some key points are there, or it is vague or imprecise, with nothing seriously wrong;
+- missed: empty, wrong, or most key points are missing.
+`missed`: the key points the answer does not cover, copied exactly from the list ([] if none).
+`feedback`: one or two short sentences to the candidate: what was good, then what to add or fix. Same language as
+the question. Judge the substance, not the style or the length."""
+
+
+def check(company: str, step: str, card: str | int, answer: str) -> dict:
+    """Let the AI check a typed answer against the card's expected answer and key points. Saved as the card's latest
+    answer (the user can still mark it themself afterwards). Returns the verdict and the updated deck."""
+    if not answer.strip():
+        raise ValueError("Type your answer first (or mark the card yourself).")
+    c = companies.resolve(company)
+    node = interviews.step_node(c, step)
+    found = _card(_cards(c.id, node.id), card)
+    text = (f"Question: {found.question}\n\nExpected answer: {found.answer}\n\nKey points:\n"
+            + "\n".join(f"- {k}" for k in found.key_points) + f"\n\nCandidate's answer:\n{answer.strip()[:4_000]}")
+    out = llm.structured(CHECK_INSTRUCTIONS, text, _Check)
+    keys = {_key(k): k for k in found.key_points}
+    review = FlashcardReview(company_id=c.id, step=node.id, question=found.question, verdict=out.verdict, by="ai",
+                             answer=answer.strip(), feedback=out.feedback.strip(),
+                             missed=[keys[_key(m)] for m in out.missed if _key(m) in keys])
+    _save(review)
+    return {"review": review.model_dump(mode="json"), "deck": deck(c.id, node.id)}
+
+
+def reset(company: str, step: str) -> dict:
+    """Forget every answer of the deck (the readiness score goes back to 0)."""
+    c = companies.resolve(company)
+    node = interviews.step_node(c, step)
+    with store.transaction() as book:
+        book.reviews = [r for r in book.reviews if not (r.company_id == c.id and r.step == node.id)]
+    return deck(c.id, node.id)

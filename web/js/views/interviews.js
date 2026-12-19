@@ -3,6 +3,7 @@
 // what the preps assumed. A wrong assumption gets its correction, used by every later prep.
 import { call, fileUrl } from "../api.js";
 import { attempt, chatHref, confirmSheet, formatDate, h, markdown, mount, toast } from "../ui.js";
+import { flashcardsBlock } from "./flashcards.js";
 
 const VERDICTS = [["right", "✓ Right"], ["wrong", "✗ Wrong"], ["unclear", "? Partly"]];
 
@@ -14,6 +15,8 @@ export function interviewsCard(company, info, { language = () => "English" } = {
   const preps = {};   // step id -> prep.get(step) result
   const notes = {};   // step id -> interview.notes.get result
   const open = new Set();
+  const tabs = {};    // step id -> the tab shown: prep, cards, rehearse, after
+  const decks = {};   // step id -> {key, el}: the flashcard block, kept across redraws (its flips, tab, quiz)
   let loaded = false;
 
   const load = async () => {
@@ -48,15 +51,16 @@ export function interviewsCard(company, info, { language = () => "English" } = {
     const qa = (items) => items.map((q) => h("details", { class: "exercise" }, h("summary", { dir: "auto" }, q.question),
       h("div", { class: "md" }, h("p", { class: "small muted" }, h("i", {}, "What they check: "), q.why), markdown(q.how_to_answer))));
     return h("div", { class: "stack-tight" },
-      h("div", { class: "row" }, h("h4", { style: "margin:0" }, "Prep for this interview"), h("span", { class: "spacer" }), start),
+      h("div", { class: "row small muted" },
+        r && [`By ${p.by} · ${(p.finished_at || "").replace("T", " ").slice(0, 16)}`,
+          p.file && [" · ", h("a", { href: fileUrl(p.file), target: "_blank" }, "📄 file")]],
+        h("span", { class: "spacer" }), start),
       !p && h("p", { class: "small muted" }, info.premium
-        ? "Who runs it and what they decide, your thread and pitch for this company, why us, the likely questions and how to answer the risky points. Built on the shared prep below; a few minutes."
+        ? "Who runs it, your thread and pitch, why us, the likely questions, the risky points, and a flashcard deck to check yourself. A few minutes."
         : "Ask an AI assistant connected to the tracker (MCP) to write it with prep.brief and prep.save (with this step)."),
       running && h("p", { class: "small" }, `⏳ Being prepared by ${run.by} since ${run.requested_at.slice(11, 16)}.`),
       run?.status === "error" && h("div", { class: "result warn card" }, "The last preparation failed: ", run.error),
       r && [
-        h("div", { class: "row small muted" }, `By ${p.by} · ${(p.finished_at || "").replace("T", " ").slice(0, 16)}`,
-          p.file && [" · ", h("a", { href: fileUrl(p.file), target: "_blank" }, "📄 file")]),
         h("div", { class: "md" }, markdown(r.stage_goal)),
         h("div", { class: "thread", dir: "auto" }, h("b", {}, "Your thread: "), r.thread)],
       (r || p?.my_pitch) && pitchEditor(s, p),
@@ -71,18 +75,43 @@ export function interviewsCard(company, info, { language = () => "English" } = {
 
   const pitchEditor = (s, p) => {
     const drafted = p?.step_result?.pitch || "";
-    const area = h("textarea", { rows: 7, placeholder: "Your “tell me about yourself”, in your words" }, p.my_pitch || drafted);
+    const area = h("textarea", { rows: 6, placeholder: "Your “tell me about yourself”, in your words" }, p.my_pitch || drafted);
     area.value = p.my_pitch || drafted;
-    return h("div", { class: "stack-tight" },
-      h("div", { class: "row" }, h("b", {}, "Tell me about yourself"),
-        h("span", { class: "chip" + (p.my_pitch ? " ok" : "") }, p.my_pitch ? "your version" : "drafted: make it yours"),
-        h("span", { class: "spacer" }),
+    return h("details", {},
+      h("summary", {}, "Tell me about yourself ",
+        h("span", { class: "chip" + (p.my_pitch ? " ok" : "") }, p.my_pitch ? "your version" : "drafted: make it yours")),
+      h("div", { class: "stack-tight", style: "padding-top:6px" },
+      h("div", { class: "row" }, h("span", { class: "spacer" }),
         h("button", { class: "small", onclick: async () => {
           const saved = await attempt(() => call("prep.set_pitch", { company: id, step: s.step, pitch: area.value === drafted ? "" : area.value }), "Pitch saved");
           if (saved) load();
         } }, "Save")),
       area,
-      drafted && /\[ask:/.test(drafted) && h("p", { class: "small muted" }, "[ask: …] marks a fact only you can give (a number, a reason): fill it in, or rehearse and the coach will ask you."));
+      drafted && /\[ask:/.test(drafted) && h("p", { class: "small muted" }, "[ask: …] marks a fact only you can give (a number, a reason): fill it in, or rehearse and the coach will ask you.")));
+  };
+
+  // ----------------------------------------------------------- flashcards
+  const chip = (r) => {
+    const cls = { ready: "ok", close: "warn", not_yet: "bad" }[r.level] || "";
+    return h("span", { class: `chip ${cls}`, title: `Flashcards: ${r.reviewed} of ${r.total} answered` }, `ready ${r.score}%`);
+  };
+  const flashBlock = (s) => {
+    const p = preps[s.step];
+    const cards = p?.status === "done" ? p.step_result?.flashcards || [] : [];
+    if (!cards.length) {
+      return h("p", { class: "small muted" }, p?.status === "done" && p.step_result
+        ? "This prep was written before flashcards existed. Prepare again (Prep tab) to get a deck; your pitch is kept."
+        : "The deck is written with this interview's prep (Prep tab): the questions to check yourself on, with the expected answers.");
+    }
+    const key = `${p.id}`;
+    if (decks[s.step]?.key !== key) {
+      const el = flashcardsBlock(id, s.step, { onScore: (r) => {
+        s.readiness = { score: r.score, level: r.level, total: r.total, reviewed: r.reviewed };
+        document.querySelectorAll(`[data-ready="${s.step}"]`).forEach((x) => mount(x, chip(s.readiness)));
+      } });
+      decks[s.step] = { key, el };
+    }
+    return decks[s.step].el;
   };
 
   // ------------------------------------------------------------ rehearsal
@@ -95,10 +124,9 @@ export function interviewsCard(company, info, { language = () => "English" } = {
     } }, channel === "voice" ? "📋 Copy prompt for voice" : "📋 Copy prompt for text");
     const recruiter = s.type === "hr" || /phone|screen|recruit|hr\b/i.test(s.name);
     return h("div", { class: "stack-tight" },
-      h("h4", { style: "margin:8px 0 0" }, "Rehearse"),
-      h("p", { class: "small muted" }, recruiter
-        ? "A recruiter checks you're the right fit; then the coach says what was missing, asks you for the real facts that make your story stronger, and lets you redo the weak answers. It ends with your final pitch."
-        : "The interviewer of this stage asks the likely questions; then the coach says what was missing, digs for the real facts, and lets you redo."),
+      h("p", { class: "small muted", style: "margin:0" }, recruiter
+        ? "A mock call with a recruiter, then coaching on what was missing and a redo. Ends with your final pitch."
+        : "A mock interview for this stage, then coaching on what was missing and a redo."),
       h("div", { class: "row wrap" }, copy("voice"), copy("text"),
         h("a", { class: "btn small", href: chatHref(`Rehearse my "${s.name}" interview at ${company.name} with me: run rehearsal.prompt for it and play the interviewer.`) }, "Rehearse with the assistant")));
   };
@@ -109,7 +137,7 @@ export function interviewsCard(company, info, { language = () => "English" } = {
     if (!n) return null;
     const checks = n.checks.map((c) => ({ ...c }));
     const who = h("input", { placeholder: "Who ran it (names, roles)", value: n.interviewers });
-    const text = h("textarea", { rows: 5, placeholder: "How it went: what they asked, what they said about the role, the process and the next steps…" });
+    const text = h("textarea", { rows: 4, placeholder: "How it went: what they asked, what they said about the role, the process and the next steps…" });
     text.value = n.notes;
     const checkRow = (c) => {
       const correction = h("input", { placeholder: "What was actually true", value: c.correction, oninput: (e) => { c.correction = e.target.value; } });
@@ -147,12 +175,11 @@ export function interviewsCard(company, info, { language = () => "English" } = {
     };
     const wrong = checks.filter((c) => c.verdict === "wrong").length;
     return h("div", { class: "stack-tight" },
-      h("h4", { style: "margin:8px 0 0" }, "After the interview"),
       who, text,
       checks.length > 0 && [
         h("div", { class: "row" }, h("b", {}, "Were the prep's assumptions right?"),
           wrong > 0 && h("span", { class: "chip bad" }, `${wrong} corrected`)),
-        h("p", { class: "small muted" }, "A wrong one gets what was actually true: every later prep and rehearsal uses it as a fact."),
+        h("p", { class: "small muted", style: "margin:0" }, "Mark a wrong one with what was actually true: later preps use it as a fact."),
         checks.map(checkRow)],
       h("div", { class: "row wrap" },
         h("button", { class: "primary small", onclick: save }, "Save notes"),
@@ -163,21 +190,30 @@ export function interviewsCard(company, info, { language = () => "English" } = {
   // ----------------------------------------------------------------- draw
   const stepBlock = (s) => {
     const p = preps[s.step];
-    const el = h("details", { class: "interview", open: open.has(s.step), ontoggle: (e) => { e.target.open ? open.add(s.step) : open.delete(s.step); } },
+    const tab = tabs[s.step] || (s.state === "done" ? "after" : "prep");
+    const body = { prep: prepBlock, cards: flashBlock, rehearse: rehearseBlock, after: notesBlock }[tab](s);
+    const tabBtn = (key, label, extra) => h("button", { class: `iv-tab${tab === key ? " on" : ""}`,
+      onclick: () => { tabs[s.step] = key; draw(); } }, label, extra);
+    const readyChip = () => h("span", { "data-ready": s.step }, s.readiness && chip(s.readiness));
+    return h("details", { class: "interview", open: open.has(s.step), ontoggle: (e) => { e.target.open ? open.add(s.step) : open.delete(s.step); } },
       h("summary", {},
         h("b", { dir: "auto" }, s.name),
         s.date && h("span", { class: "small muted" }, ` · ${formatDate(s.date.slice(0, 10))}${s.time ? ` ${s.time}` : ""}`), " ",
-        s.state === "done" ? h("span", { class: "chip" }, "done") : s.state === "planned" ? h("span", { class: "chip on" }, "planned") : null, " ",
-        s.running ? h("span", { class: "chip" }, "preparing…") : p?.status === "done" ? h("span", { class: "chip ok" }, "prepared") : null, " ",
-        s.wrong > 0 && h("span", { class: "chip bad" }, `${s.wrong} corrected`),
+        s.state === "done" && h("span", { class: "chip" }, "done"), " ",
+        s.running && h("span", { class: "chip" }, "preparing…"), " ",
+        readyChip(), " ",
         s.state === "done" && s.unchecked > 0 && h("span", { class: "chip warn" }, `${s.unchecked} to check`)),
-      h("div", { class: "stack-tight", style: "padding:8px 0 4px" }, prepBlock(s), rehearseBlock(s), notesBlock(s)));
-    return el;
+      h("div", { class: "iv-tabs" },
+        tabBtn("prep", "Prep", p?.status === "done" ? null : s.running ? " ⏳" : null),
+        tabBtn("cards", "Flashcards", s.readiness && h("span", { class: "small muted" }, ` ${s.readiness.score}%`)),
+        tabBtn("rehearse", "Rehearse"),
+        tabBtn("after", "After the interview", s.wrong > 0 && h("span", { class: "small muted" }, ` · ${s.wrong} corrected`))),
+      h("div", { class: "stack-tight", style: "padding:10px 0 4px" }, body));
   };
 
   const draw = () => mount(root,
     h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interviews")),
-    h("p", { class: "small muted" }, "Each interview has its own prep, rehearsal and notes. The company research and the technical exercises are shared: see Interview prep below."),
+    h("p", { class: "small muted" }, "Each interview has its own prep, flashcards, rehearsal and notes. The company research is shared: Interview prep below."),
     list.length
       ? list.map(stepBlock)
       : h("p", { class: "muted" }, "No interview in the process yet: add a step (e.g. “Phone screen”, “HR interview”) in the process above."));

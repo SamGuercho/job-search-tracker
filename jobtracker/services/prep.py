@@ -13,7 +13,8 @@ Two kinds of prep, versioned separately:
 - the application's shared prep (step ""): company research, the likely process, technical exercises and story
   questions. Written once per application (again when the user asks).
 - one prep per interview (a process step: phone screen, HR, hiring manager…): what this interview checks, the
-  candidate's thread and pitch for this company, likely questions, sensitive points. It builds on the shared prep
+  candidate's thread and pitch for this company, likely questions, sensitive points, and a flashcard deck to check
+  themselves (services/flashcards.py: the readiness score). It builds on the shared prep
   (no new company research) and on what earlier interviews showed (interview notes: corrected assumptions are
   facts).
 
@@ -118,6 +119,18 @@ runs this stage at {company} or companies like it, its format, the salary range 
    looks like…), written as the questions to ask.
 8. `assumptions`: what this prep assumes about this interview and the candidate can check in it (who runs it,
    length, format, the topics, the language…): 3 to 6 short checkable statements, each with its `basis`.
+9. `flashcards`: {cards} flashcards the candidate uses to check themselves before this interview: the questions
+   this interviewer could ask, or expects the candidate to know, at a high level (no live coding). {mix}
+   Each card: `area` (company: the company, its product, customers, numbers, business model and vocabulary;
+   role: the team, what the job really is, what they work on; technical: the notions, methods and tools the job
+   needs, as a senior in this field would be asked them out loud; behavioral: the stories and the questions to
+   ask them), `topic` (a short deck name, the same for the cards of one theme, e.g. "Drift & monitoring"; 5 to 8
+   topics in all), `question` (short, as asked), `answer` (the expected answer in 2 to 4 sentences, precise and
+   correct; for a behavioral card, how to answer and which of the candidate's real experiences to use, never an
+   invented story), `key_points` (2 to 4 points a good answer must contain, so a simpler model can check a typed
+   answer), `basis` (where the answer comes from: a source URL, "job description", "interview notes",
+   "shared prep", "general knowledge", or "guess" for what you infer, e.g. what a term in the job description
+   probably means). Prefer what this company and this job specifically need over generic textbook questions.
 
 Facts from the candidate's real interviews (below, when there are any) override everything else: never repeat
 an assumption they proved wrong. What the company told the candidate about this interview (its notes, below)
@@ -240,13 +253,25 @@ def step_brief(ref: str, step: str, language: str = "") -> dict:
     """Everything a model needs to write one interview's prep."""
     company = companies.resolve(ref)
     node = interviews.step_node(company, step)
+    cards, mix = FLASHCARD_MIX.get(node.type(), FLASHCARD_MIX["interview"])
     instructions = STEP_INSTRUCTIONS.format(company=company.name, step=node.name,
                                             kind=CATEGORY_LABELS.get(node.type(), node.type()),
-                                            language=language.strip() or _default_language())
+                                            language=language.strip() or _default_language(), cards=cards, mix=mix)
     return {"company_id": company.id, "company": company.name, "step": node.id, "step_name": node.name,
             "kind": "step", "instructions": instructions + "\n\n---\n\n" + guides.read("pitch"),
             "context": _step_context(company, node), "output_schema": strict_schema(StepPrepResult)}
 
+
+FLASHCARD_MIX = {  # interview type -> (how many cards, which areas)
+    "technical": ("30 to 40", "Mostly technical cards (about two thirds), from what the job description, the "
+                  "shared prep's focus topics and what the company said to prepare name first; then the company and "
+                  "its product as an engineer joining it must understand them, the role, and 2 or 3 behavioral."),
+    "hr": ("15 to 25", "Mostly company and role cards (what it does, for whom, its numbers, why this role exists), "
+           "the candidate's pitch, why us and the sensitive points as questions, and a few high-level technical "
+           "ones the recruiter may check."),
+    "interview": ("20 to 30", "A balance of company, role, technical and behavioral cards, weighted by what this "
+                  "stage most likely checks."),
+}
 
 CATEGORY_LABELS = {"hr": "HR / recruiter interview", "technical": "technical interview",
                    "interview": "interview", "response": "first call", "other": "interview"}
@@ -375,7 +400,20 @@ def step_markdown(company: str, step: str, r: StepPrepResult) -> str:
                       *questions(r.sensitive_points), "", "## To find out", *[f"- {q}" for q in r.to_find_out], "",
                       "## Assumptions to check after the interview",
                       *[f"- {a.claim} ({a.basis})" for a in r.assumptions], "",
+                      *flashcards_md(r.flashcards),
                       "## Sources", *[f"- {s}" for s in r.sources], ""])
+
+
+def flashcards_md(cards) -> list[str]:
+    if not cards:
+        return []
+    out = ["## Flashcards"]
+    for topic in dict.fromkeys(c.topic for c in cards):
+        out += ["", f"### {topic}"]
+        for c in (c for c in cards if c.topic == topic):
+            out += ["", f"**{c.question}**", "", "<details><summary>Answer</summary>", "", c.answer, "",
+                    *[f"- {k}" for k in c.key_points], "", f"*Basis: {c.basis}*", "", "</details>"]
+    return out + [""]
 
 
 def markdown(name: str, position: str, r: PrepResult) -> str:
