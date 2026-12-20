@@ -292,14 +292,16 @@ def _step_context(company, node) -> str:
                   "Story questions already prepared: " + "; ".join(e.prompt for e in r.exercises if e.category == "story")]
     else:
         lines.append("\nNo shared prep yet: research the company briefly yourself (website, products, recent news).")
-    from . import saved_cards  # saved_cards reads the preps
-    kept = saved_cards.for_prep()
+    from . import card_index  # it reads the preps
+    kept = card_index.for_brief(company)
     if kept:
-        lines += ["", "The candidate's saved flashcards from earlier interview preps (learnt: they answered it right; "
-                  "weak: not yet; asked in a real interview: an interviewer asked it). Don't ask a learnt card again as "
-                  "it is (a harder or applied card on the same concept is fine). Bring back the weak ones and those "
-                  "asked in a real interview when they fit this interview's domains, reworded to this company when it "
-                  "helps:", kept]
+        lines += ["", "The candidate's flashcards from earlier interview preps that match this job's domain map (or come "
+                  "from this application), with what they know (learnt: they answered it right; weak: not yet; asked "
+                  "in a real interview: an interviewer asked it; matches: the domains and concepts it is about). "
+                  "Don't ask a learnt card again as it is (a harder or applied card on the same concept is fine). "
+                  "Bring back the weak ones and those asked in a real interview, reworded to this company when it "
+                  "helps. A card from another company states that company's facts: reuse its concept, never its "
+                  "facts:", kept]
     return "\n".join(lines)
 
 

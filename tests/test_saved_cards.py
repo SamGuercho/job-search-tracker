@@ -83,7 +83,7 @@ class SavedCardTests(unittest.TestCase):
         run("flashcards.mark", card="2", verdict="missed")
         registry.run("process.add_step", {"company": "Nimbus", "name": "Onsite", "state": "planned"})
         context = registry.run("prep.brief", {"company": "Nimbus", "step": "Onsite"})["context"]
-        self.assertIn("saved flashcards", context)
+        self.assertIn("flashcards from earlier interview preps", context)
         self.assertIn(f"[not answered yet, asked in a real interview] Drift: {CARDS[0]['question']}", context)
         self.assertIn(f"[weak] Drift: {CARDS[1]['question']}", context)
         self.assertEqual(run("flashcards.asked", card="1", asked=False)["asked"], [])

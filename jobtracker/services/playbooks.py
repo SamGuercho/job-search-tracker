@@ -70,6 +70,9 @@ PLAYBOOKS: dict[str, Playbook] = {
     then flashcards.check their answer (or flashcards.mark when they just say they knew it or not), and show the
     expected answer with the feedback. After a few cards, give the new score and the topics to review. No deck yet:
     the interview's prep writes it (prep.start with its step).
+  * Quiz on a field rather than an interview ("quiz me on SQL"): cards.search(query) across every application's
+    cards (kind "card"), weak and new ones first; check the answer yourself against its answer and key points, and
+    cards.saved.mark it when it has a saved_id.
 """),
     'research': Playbook(
         title='Researching a field',

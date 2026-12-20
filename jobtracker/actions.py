@@ -45,6 +45,7 @@ from .services import (
     browser,
     bullet_builder,
     calendar,
+    card_index,
     companies,
     cv_builder,
     cv_import,
@@ -326,6 +327,18 @@ def cards_saved():
     (learnt / weak), asked, due. To quiz the user on them: ask one due card at a time, wait for their answer, compare
     it with the answer and key points, then cards.saved.mark it."""
     return saved_cards.library()
+
+
+@action("cards.search")
+def cards_search(query: str, company: str = "", kind: Literal["", "card", "question"] = "", limit: int = 10):
+    """Search every flashcard (saved cards and every interview's deck) and every likely question of the user's
+    interview preps by keywords, best first. Use it to quiz the user on a field across all their applications ("quiz
+    me on SQL"), to explain a concept with an expected answer already written, or to find what was prepared for a
+    question. Each result: kind (card or question), question, answer (for a question: how to answer it), key_points,
+    topic, layer, company, step_name, state (learnt / weak / new), asked (in a real interview), saved_id (mark it with
+    cards.saved.mark). An "applied" card states one company's facts: never reuse them for another company.
+    `company`: only that application's."""
+    return card_index.search(query, company, kind, limit)
 
 
 @action("cards.saved.mark")

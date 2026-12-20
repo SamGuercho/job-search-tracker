@@ -7,8 +7,8 @@ removal keeps a card out. Saving is automatic: `sync` runs after every answer an
 catches up on every deck (so the answers given before this existed count too).
 
 Each saved card has its own review schedule: still weak → due now; missed → again tomorrow, partly → in 3 days,
-knew → 7 days, then twice as long each time it is known again. The next preps get the saved cards (see
-`for_prep`): learnt concepts aren't asked again as they were, weak and asked ones come back.
+knew → 7 days, then twice as long each time it is known again. The next preps get the saved cards that match their
+job's domain map (card_index.py): learnt concepts aren't asked again as they were, weak and asked ones come back.
 """
 from __future__ import annotations
 
@@ -181,17 +181,3 @@ def asked_in(company_id: str, step: str) -> dict:
     questions = {_key(c.question) for c in flashcards._cards(company_id, step)}
     asked = [c.question for c in store.load().cards if c.asked and _key(c.question) in questions]
     return {"asked": asked, "deck": len(questions)}
-
-
-def for_prep(limit: int = 60) -> str:
-    """The saved cards as context for the next interview prep (weak and asked first)."""
-    cards = [c for c in store.load().cards if not c.removed]
-    if not cards:
-        return ""
-    cards.sort(key=lambda c: (not c.asked, state(c) == "learnt", c.why != "liked"))  # weak, new, then learnt
-    lines = []
-    for c in cards[:limit]:
-        tags = [{"new": "not answered yet"}.get(state(c), state(c))]
-        tags += (["asked in a real interview"] if c.asked else []) + (["liked"] if c.why == "liked" else [])
-        lines.append(f"- [{', '.join(tags)}] {c.topic}: {c.question}")
-    return "\n".join(lines)
