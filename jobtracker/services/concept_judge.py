@@ -1,11 +1,11 @@
 """Same concept or not: the cheap model decides for card pairs whose embeddings are too close to call.
 
-Embeddings alone separate most pairs (card_index.SAME_CONCEPT), but some same-concept pairs score barely above
-different-concept ones (2026-12-20: "What is a safety stock?" vs "Why keep buffer inventory, and how do you size
-it?" 0.596; safety stock vs reorder point 0.545). Pairs in that band are asked to the cheap model, in batches. On 14
-labelled pairs across inventory, survival analysis, payroll, accounting, nursing, machine learning, SQL and law
-(half same, half near-misses), three runs at low effort got 41/42 right, the one miss a same pair called different
-(the safe side: it only repeats a concept).
+Embeddings alone separate the clear cases (card_index.SAME_CONCEPT), but between JUDGE_FROM and SAME_CONCEPT
+same-concept and different-concept pairs mix: on `eval cards` (103 synthetic cards, 54 concepts, 6 fields), true
+pairs score from 0.56 and different ones up to 0.68 ("What are employer social contributions?" vs the employee's
+share). Pairs in that band go to the cheap model, in batches. Measured 2026-12-20 on the eval's 84 band pairs, two
+runs: at medium effort 91% right, no wrong merge, 7.5 true pairs called different per run (the safe side: a missed
+merge only repeats a concept); at low effort 89%, with about 4 wrong merges per run.
 
 Each verdict is kept (concept_verdicts.json), so a pair is asked once. A build of the index asks at most
 MAX_CALLS batches: the rest wait for the next build. A failed call leaves its pairs unjudged (not the same).
@@ -26,11 +26,17 @@ store = UserDocument("concept_verdicts.json", ConceptVerdictBook)
 BATCH = 40        # pairs per call
 MAX_CALLS = 2     # calls per index build
 MAX_CHARS = 600   # of each card's text
+EFFORT = "medium"  # low merged 4 wrong pairs per `eval cards` run, medium none (2026-12-20), for about $0.02 a run
 
 INSTRUCTIONS = """For each numbered pair of flashcards, say whether both test the same concept: someone who answers
-one well can answer the other well, whatever the wording. Not the same: two different notions of one field (a
-definition and a different technique, a cause and a separate effect), or one card that needs clearly more than the
-other. Each card is its topic, question and expected answer. Return one verdict per pair."""
+one well can answer the other well, whatever the wording. Most pairs are NOT the same, even within one field:
+- two distinct notions that are often taught together, or that mirror each other (one side and the other side of
+  something, a rule and its exception);
+- one card about a part, an input, a step or a single case of what the other covers (a component of a
+  calculation, one check among a family of checks);
+- one card that needs clearly more knowledge than the other.
+Answer same only when the expected answers state the same idea. Each card is its topic, question and expected
+answer. Return one verdict per pair."""
 
 
 class _Pair(BaseModel):
@@ -54,7 +60,7 @@ def known() -> dict[str, bool]:
 def _ask(pairs: list[tuple[str, str]]) -> dict[int, bool]:
     """One call: verdicts by pair number (1-based)."""
     text = "\n\n".join(f"PAIR {i}\nA: {a[:MAX_CHARS]}\nB: {b[:MAX_CHARS]}" for i, (a, b) in enumerate(pairs, 1))
-    out = llm.structured(INSTRUCTIONS, text, _SameConcept, effort="low")
+    out = llm.structured(INSTRUCTIONS, text, _SameConcept, effort=EFFORT)
     return {p.pair: p.same for p in out.pairs}
 
 

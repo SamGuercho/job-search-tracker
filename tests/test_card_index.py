@@ -59,7 +59,7 @@ class CardIndexTests(unittest.TestCase):
     def test_without_a_domain_map_every_known_card_counts(self):
         prep.save("Nimbus", SHARED, "test")
         picked = {c.lead.question for c, _ in card_index.pick(companies.resolve("Nimbus"))}
-        self.assertEqual(picked, {OLD[0]["question"], OLD[1]["question"], OLD[2]["question"], OLD[4]["question"]})
+        self.assertEqual(picked, {OLD[0]["question"], OLD[1]["question"]})   # not Acme's applied or company cards
 
     def test_search_finds_cards_and_questions_across_applications(self):
         found = registry.run("cards.search", {"query": "stationarity"})

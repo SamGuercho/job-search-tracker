@@ -44,12 +44,14 @@ STOPWORDS = set("""a an and are as at be by can do does for from how in is it it
 which who why with your you""".split())
 WEIGHTS = (3.0, 1.0, 1.0, 2.0)   # bm25 column weights: question, answer, key_points, topic
 PER_CONCEPT = 3                  # cards kept per syllabus concept
-# Cosine similarities with card_vectors' model (calibration in its docstring): two cards are one concept from
-# SAME_CONCEPT; between JUDGE_FROM and SAME_CONCEPT the cheap model decides (concept_judge.py); a syllabus concept
-# or a query is about a card from RELEVANT.
-SAME_CONCEPT = 0.62
+# Cosine similarities with card_vectors' model, set on `eval cards` (2026-12-20): two cards are one concept from
+# SAME_CONCEPT (different concepts reached 0.68 there); between JUDGE_FROM and SAME_CONCEPT the cheap model decides
+# (concept_judge.py). A syllabus concept or a query is about a card close to its best match: within RELEVANT_MARGIN
+# of it, and above RELEVANT_FLOOR (a short text scores 0.26 to 0.72 on its right card: no fixed bar works).
+SAME_CONCEPT = 0.72
 JUDGE_FROM = 0.52
-RELEVANT = 0.45
+RELEVANT_FLOOR = 0.35
+RELEVANT_MARGIN = 0.06
 RRF_K = 60                       # reciprocal rank fusion of the keyword and meaning rankings
 
 
@@ -257,14 +259,16 @@ class Index:
         return [i for i, _ in found]
 
     def meaning(self, texts: list[str], limit: int = 10) -> list[list[int]]:
-        """For each text, the row numbers closest in meaning (from RELEVANT), best first ([] without embeddings)."""
+        """For each text, the row numbers closest in meaning (near its best match: RELEVANT_MARGIN, RELEVANT_FLOOR),
+        best first ([] without embeddings)."""
         q = card_vectors.embed(texts) if texts and self.vecs is not None and len(self.rows) else None
         if q is None:
             return [[] for _ in texts]
         out = []
         for sims in q @ self.vecs.T:
             best = np.argsort(-sims)[:limit]
-            out.append([int(i) for i in best if sims[i] >= RELEVANT])
+            bar = max(RELEVANT_FLOOR, float(sims[best[0]]) - RELEVANT_MARGIN) if len(best) else 1.0
+            out.append([int(i) for i in best if sims[i] >= bar])
         return out
 
     def query(self, text: str, limit: int = 10) -> list[Row]:
@@ -305,28 +309,39 @@ def _concepts(company) -> list[str]:
 ORDER = {"weak": 0, "new": 1, "learnt": 2}
 
 
+def match_syllabus(index: Index, names: list[str], company_id: str = "") -> dict[str, list[Concept]]:
+    """For each syllabus concept, the PER_CONCEPT best concepts the candidate knows (a card saved or answered) that
+    it is about, by keyword (every word) or meaning, best first. Only foundation concepts, and applied ones of
+    `company_id`: another company's applied cards state its facts."""
+    def eligible(c: Concept) -> bool:
+        return c.known and (_family(c.rows[0]) == ("foundation",) or c.rows[0].company_id == company_id)
+
+    out: dict[str, list[Concept]] = {}
+    for name, near in zip(names, index.meaning(names, limit=PER_CONCEPT * 4), strict=True):
+        found: list[Concept] = []
+        for i in dict.fromkeys(index.keyword(name, all_words=True, limit=PER_CONCEPT * 4) + near):
+            c = index.concept_of[i]
+            if eligible(c) and all(c is not x for x in found):
+                found.append(c)
+                if len(found) == PER_CONCEPT:
+                    break
+        out[name] = found
+    return out
+
+
 def pick(company, limit: int = 60) -> list[tuple[Concept, list[str]]]:
-    """The concepts worth giving the next prep of `company`: known ones (a card saved or answered) that match a
-    concept of its domain map, by keyword or meaning, or come from the same application (all of them while it has
-    no map). Asked in a real interview first, then weak, new and learnt. Each with the syllabus concepts it matched."""
+    """The concepts worth giving the next prep of `company`: known ones that match a concept of its domain map
+    (`match_syllabus`), or come from the same application (all of them while it has no map). Asked in a real
+    interview first, then weak, new and learnt. Each with the syllabus concepts it matched."""
     syllabus = _concepts(company)
     matched: dict[int, list[str]] = {}
     with Index() as index:
-        by_meaning = index.meaning(syllabus, limit=PER_CONCEPT * 4)
-        for name, near in zip(syllabus, by_meaning, strict=True):
-            hits = list(dict.fromkeys(index.keyword(name, all_words=True, limit=PER_CONCEPT * 4) + near))
-            found = 0
-            for i in hits:
-                c = index.concept_of[i]
-                if not c.known:
-                    continue
-                if name not in matched.setdefault(id(c), []):
-                    matched[id(c)].append(name)
-                found += 1
-                if found == PER_CONCEPT:
-                    break
+        for name, concepts in match_syllabus(index, syllabus, company.id).items():
+            for c in concepts:
+                matched.setdefault(id(c), []).append(name)
+        own = lambda c: any(r.company_id == company.id for r in c.rows)  # noqa: E731
         keep = [c for c in index.concepts() if c.known and (
-            not syllabus or id(c) in matched or any(r.company_id == company.id for r in c.rows))]
+            id(c) in matched or own(c) or (not syllabus and _family(c.rows[0]) == ("foundation",)))]
     keep.sort(key=lambda c: (not c.asked, ORDER.get(c.state, 1), not c.liked, -len(matched.get(id(c), []))))
     return [(c, matched.get(id(c), [])) for c in keep[:limit]]
 

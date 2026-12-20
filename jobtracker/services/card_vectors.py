@@ -3,7 +3,8 @@
 A card is embedded once, as its topic, question and expected answer: the question alone doesn't tell two concepts of
 one field apart (measured 2026-12-20 on 16 pairs across payroll, survival analysis, nursing, accounting, logistics,
 law and SQL: with text-embedding-3-small on questions, same-concept pairs scored 0.51 to 0.85 and different-concept
-pairs up to 0.62; text-embedding-3-large at 1024 dimensions on question + answer scored 0.60+ vs 0.54 at most).
+pairs up to 0.62; text-embedding-3-large at 1024 dimensions on question + answer separated them better). On the
+larger `eval cards` set the two still overlap (0.56 to 0.68): card_index's thresholds and the judge handle that.
 That costs about $0.13 per million tokens: a few cents for thousands of cards, each embedded once.
 
 `embed` returns None (no OpenAI key, or the call failed): the card index then works by keyword only.
