@@ -5,7 +5,7 @@ from unittest import mock
 import numpy as np
 
 from jobtracker import registry
-from jobtracker.services import card_index, card_vectors, companies, flashcards, prep, usage
+from jobtracker.services import card_index, card_vectors, companies, concept_judge, flashcards, prep, usage
 from tests.test_core import reset  # sets the temp data/output env vars first
 from tests.test_flashcards import card
 from tests.test_interviews import SHARED, STEP
@@ -178,3 +178,62 @@ class VectorCacheTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JudgeTests(unittest.TestCase):
+    """Pairs too close to call by embeddings alone: the cheap model decides, once per pair."""
+
+    def setUp(self):
+        reset()
+        self.a = card_index.Row("card", "What is a safety stock?", topic="Inventory", state="weak",
+                                answered_at="2026-12-01T10:00:00")
+        self.b = card_index.Row("card", "Why keep buffer inventory, and how do you size it?", topic="Inventory",
+                                state="learnt", answered_at="2026-12-02T10:00:00")
+        self.c = card_index.Row("card", "What is a reorder point?", topic="Inventory", state="new")
+        vecs = {self.a.text(): [1, 0, 0], self.b.text(): [0.58, (1 - 0.58 ** 2) ** 0.5, 0],   # a·b 0.58, a·c 0.55
+                self.c.text(): [0.55, 0, (1 - 0.55 ** 2) ** 0.5]}                             # (b·c 0.32: apart)
+        embed = mock.patch.object(card_vectors, "embed", lambda texts: np.array([vecs[t] for t in texts], np.float32))
+        embed.start()
+        self.addCleanup(embed.stop)
+        self.asked = []
+
+        def ask(pairs):
+            self.asked.append(len(pairs))
+            return {n: ("buffer" in a + b) for n, (a, b) in enumerate(pairs, 1)}
+
+        for name, value in (("_ask", ask),):
+            patch = mock.patch.object(concept_judge, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        available = mock.patch.object(concept_judge.llm, "available", lambda: True)
+        available.start()
+        self.addCleanup(available.stop)
+
+    def groups(self):
+        with card_index.Index([self.a, self.b, self.c]) as index:
+            return {frozenset(r.question for r in c.rows) for c in index.concepts()}, index
+
+    def test_the_judge_merges_close_pairs_it_calls_the_same(self):
+        groups, index = self.groups()
+        self.assertEqual(groups, {frozenset({self.a.question, self.b.question}), frozenset({self.c.question})})
+        self.assertEqual(index.concept_of[0].state, "learnt")         # the latest answer of the concept
+        self.assertEqual(self.asked, [2])                             # a~b and a~c, in one call
+        self.groups()
+        self.assertEqual(self.asked, [2])                             # verdicts kept: not asked again
+
+    def test_a_failed_judge_keeps_cards_apart(self):
+        with mock.patch.object(concept_judge, "_ask", side_effect=RuntimeError("down")):
+            groups, _ = self.groups()
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(concept_judge.known(), {})                   # asked again next time
+
+    def test_unknown_pairs_are_not_judged(self):
+        self.a.state, self.a.answered_at, self.b.state, self.b.answered_at = "new", "", "new", ""
+        groups, _ = self.groups()
+        self.assertEqual((len(groups), self.asked), (3, []))          # nothing known: nothing worth a call
+
+    def test_each_build_asks_a_bounded_number_of_pairs(self):
+        pairs = [(f"card {i}", f"other {i}") for i in range(concept_judge.BATCH * concept_judge.MAX_CALLS + 5)]
+        self.assertEqual(len(concept_judge.judge(pairs)), concept_judge.BATCH * concept_judge.MAX_CALLS)
+        self.assertEqual(self.asked, [concept_judge.BATCH] * concept_judge.MAX_CALLS)
+        self.assertEqual(len(concept_judge.judge(pairs)), 5)          # the rest, next time

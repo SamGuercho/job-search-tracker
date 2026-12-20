@@ -14,8 +14,9 @@ are available (card_vectors.py: an OpenAI key), by meaning too, the two rankings
 
 Concepts: with embeddings, cards worded differently but testing the same thing ("What is a hazard rate?", "Define
 the hazard function") form one concept, with one state: that of its most recently answered card. A card joins a
-concept only when it is very close to the concept's first card (SAME_CONCEPT, set high on purpose: a wrong merge
-would hide a weak card behind a learnt one, a missed merge only repeats a concept). Without embeddings, each card
+concept when it is very close to the concept's first card (SAME_CONCEPT, set high on purpose: a wrong merge
+would hide a weak card behind a learnt one, a missed merge only repeats a concept). For pairs a little less close
+(from JUDGE_FROM) the cheap model decides (concept_judge.py: each verdict is kept). Without embeddings, each card
 is its own concept.
 
 Two uses: `for_brief` picks the concepts that match the new job's domain map (keyword and meaning, per syllabus
@@ -31,15 +32,17 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import card_vectors, companies, flashcards, prep, research, saved_cards
+from . import card_vectors, companies, concept_judge, flashcards, prep, research, saved_cards
 
 STOPWORDS = set("""a an and are as at be by can do does for from how in is it its of on or the to vs what when where
 which who why with your you""".split())
 WEIGHTS = (3.0, 1.0, 1.0, 2.0)   # bm25 column weights: question, answer, key_points, topic
 PER_CONCEPT = 3                  # cards kept per syllabus concept
 # Cosine similarities with card_vectors' model (calibration in its docstring): two cards are one concept from
-# SAME_CONCEPT; a syllabus concept or a query is about a card from RELEVANT.
+# SAME_CONCEPT; between JUDGE_FROM and SAME_CONCEPT the cheap model decides (concept_judge.py); a syllabus concept
+# or a query is about a card from RELEVANT.
 SAME_CONCEPT = 0.62
+JUDGE_FROM = 0.52
 RELEVANT = 0.45
 RRF_K = 60                       # reciprocal rank fusion of the keyword and meaning rankings
 
@@ -173,25 +176,48 @@ class Index:
         self.db.close()
 
     def _group(self) -> list[Concept]:
-        """Each row's concept: a card joins the closest concept whose first card is within SAME_CONCEPT, saved
-        cards and answered cards first (so they found the concepts); questions stay on their own."""
+        """Group, ask the judge about the pairs too close to call, and group again with its verdicts (pairs left
+        unjudged by its budget wait for the next build)."""
+        concept_of, unsure = self._group_with(concept_judge.known())
+        if unsure and concept_judge.judge(unsure):
+            concept_of, _ = self._group_with(concept_judge.known())
+        return concept_of
+
+    def _group_with(self, verdicts: dict[str, bool]) -> tuple[list[Concept], list[tuple[str, str]]]:
+        """Each row's concept: a card joins the closest concept whose first card is the same concept (within
+        SAME_CONCEPT, or between JUDGE_FROM and SAME_CONCEPT and judged the same), saved and answered cards first
+        (so they found the concepts); questions stay on their own. Also the pairs in that band not judged yet,
+        closest first."""
         concept_of: list[Concept | None] = [None] * len(self.rows)
         leads: list[int] = []
+        unsure: list[tuple[float, str, str]] = []
         order = sorted(range(len(self.rows)), key=lambda i: (self.rows[i].kind != "card", not self.rows[i].known))
         for i in order:
             r = self.rows[i]
             if r.kind == "card" and self.vecs is not None and leads:
                 sims = self.vecs[leads] @ self.vecs[i]
-                best = int(np.argmax(sims))
-                if sims[best] >= SAME_CONCEPT:
-                    concept = concept_of[leads[best]]
+                same = []
+                for n in np.argsort(-sims):
+                    sim, lead = float(sims[n]), self.rows[leads[n]]
+                    if sim < JUDGE_FROM:
+                        break
+                    if sim >= SAME_CONCEPT:
+                        same.append(n)
+                        continue
+                    verdict = verdicts.get(concept_judge.key(lead.text(), r.text()))
+                    if verdict:
+                        same.append(n)
+                    elif verdict is None and (lead.known or r.known):
+                        unsure.append((sim, lead.text(), r.text()))
+                if same:
+                    concept = concept_of[leads[same[0]]]
                     concept.rows.append(r)
                     concept_of[i] = concept
                     continue
             concept_of[i] = Concept([r])
             if r.kind == "card":
                 leads.append(i)
-        return concept_of
+        return concept_of, [(a, b) for _, a, b in sorted(unsure, key=lambda x: -x[0])]
 
     def concepts(self) -> list[Concept]:
         return list({id(c): c for c in self.concept_of}.values())

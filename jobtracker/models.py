@@ -1050,6 +1050,18 @@ class SavedCardBook(BaseModel):
     cards: list[SavedCard] = []
 
 
+class ConceptVerdict(BaseModel):
+    """The cheap model's answer on whether two flashcards test the same concept (services/concept_judge.py), kept
+    so a pair is asked once. `pair`: a hash of the two cards' texts (either order)."""
+    pair: str
+    same: bool
+    at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+
+
+class ConceptVerdictBook(BaseModel):
+    verdicts: list[ConceptVerdict] = []
+
+
 class FlashcardBook(BaseModel):
     reviews: list[FlashcardReview] = []   # every answer, oldest first; the latest per card counts
     ratings: list[FlashcardRating] = []   # one per card at most: the user's 👍/👎 on the card itself
