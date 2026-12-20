@@ -157,7 +157,7 @@ def company_create(name: str, position: str = "",
 @action("company.update")
 def company_update(id: str, fields: CompanyPatch):
     """Update some fields of a company (only the fields given are changed)."""
-    return companies.update_company(id, **_patch(fields))
+    return companies.update_company(companies.resolve(id).id, **_patch(fields))  # an id, or the company's name
 
 
 @action("company.delete", confirm=True)
@@ -195,7 +195,7 @@ def company_set_info(company: str, info: CompanyInfoPatch, source: str = ""):
 def company_log_update(id: str, by: UpdateSide = "me", date: Optional[str] = None, note: str = ""):
     """Record news from you ('me') or from the company ('them'); resets the 'days since update' counter.
     `date` is YYYY-MM-DD (default today). An optional note is appended to the company notes."""
-    return companies.log_update(id, by, date, note)
+    return companies.log_update(companies.resolve(id).id, by, date, note)  # an id, or the company's name
 
 
 # ============================================================ interview prep
@@ -1639,7 +1639,8 @@ def workflow_new_application(name: str, job_description: str = "", position: str
     position or posting link; another job at a company already tracked is a new application), store the job
     description,
     match it against the master CV (cv.keywords.match_job, merged with `keywords`), and generate the tailored CV.
-    Returns the company, `covered` requirements, `reword` (gaps fixable with a variant: the CV says it with other
+    Returns the company, `fit_warnings` (tell the user each one: outside their areas or work models, a title
+    above their level), `covered` requirements, `reword` (gaps fixable with a variant: the CV says it with other
     words, an ATS misses them; propose a wording with the job's word, cv.variant.draft on one of its bullets),
     `gaps` (outright gaps: nothing in the CV says it) and the CV files. A LinkedIn page pasted whole is reduced to the job.
     Fill work_model, job_url (the posting link), salary_posted and the source when you know them; the job
@@ -1664,7 +1665,13 @@ def workflow_new_application(name: str, job_description: str = "", position: str
         company = companies.create_company(name=name, **{**details, "contact": contact or Contact()})
     if match:
         cv_score.remember(company.id, job_description, match)
-    result = {"company": company.view(), "keywords": merged}
+    warnings = profile.fit(company)
+    if word := profile.seniority_above(company.position):
+        warnings.append(f"'{word}' in the title: above what the user's experience shows. Say so, and propose "
+                        f"company.set_cv_title with a title without it (the CV's title is the job's by default)")
+    # the warnings first: a long result's first lines are the ones the model reads and tells the user
+    result = {"fit_warnings": warnings} if warnings else {}
+    result.update({"company": company.view(), "keywords": merged})
     if others:  # the user should know this job sits next to them, not in place of them
         result["other_applications_here"] = [{"id": c.id, "position": c.position, "status": c.status}
                                              for c in others]

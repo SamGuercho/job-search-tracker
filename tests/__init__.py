@@ -18,6 +18,7 @@ os.environ.update({
     "OPENAI_API_KEY": "",
     "JOBTRACKER_PASSWORD": "",
     "JOBTRACKER_REMINDERS": "0",
+    "JOBTRACKER_ROUTER": "0",             # no routing call before each chat turn (router tests turn it on)
     "JOBTRACKER_TELEMETRY": "0",          # off, except in test_telemetry (which points it at its own file)
     "JOBTRACKER_TELEMETRY_DB": str(TMP / "telemetry.db"),
     "JOBTRACKER_TELEMETRY_BACKUP_DIR": "",

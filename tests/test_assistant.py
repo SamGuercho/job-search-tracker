@@ -220,3 +220,88 @@ class AssistantTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlaybookTests(unittest.TestCase):
+    """Multi-turn activities: a router picks the activity of each message, and its playbook goes with the message."""
+
+    def setUp(self):
+        from jobtracker import config
+        reset()
+        os.environ["OPENAI_API_KEY"] = "test"
+        self._orig, openai.OpenAI = openai.OpenAI, FakeOpenAI
+        self._structured, self._router = llm.structured, config.ROUTER
+        config.ROUTER = True
+        FakeOpenAI.sent, self.routed = [], []
+
+    def tearDown(self):
+        from jobtracker import config
+        openai.OpenAI, llm.structured, config.ROUTER = self._orig, self._structured, self._router
+        os.environ["OPENAI_API_KEY"] = ""
+
+    def _router_says(self, *answers):
+        from jobtracker.services import playbooks
+        answers = list(answers)
+
+        def fake(instructions, text, schema, effort=None):
+            self.routed.append(text)
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return playbooks.Route(activities=answer)
+        llm.structured = fake
+
+    def test_the_activity_playbook_goes_with_each_message_while_it_lasts(self):
+        self._router_says(["stories"], ["stories"], [])
+        FakeOpenAI.script = [([], "What was the situation?"), ([], "What did you do yourself?"), ([], "Added.")]
+        chat = assistant.send("Help me write a story about a late supplier.")
+        first = FakeOpenAI.sent[0]["input"]
+        self.assertEqual("developer", first[0]["role"])
+        self.assertIn("[playbook: Stories]", first[0]["content"])
+        self.assertNotIn("Story questions", FakeOpenAI.sent[0]["instructions"])  # no longer in the long prompt
+        self.assertEqual(["stories"], chat.flows)
+        assistant.send("The parts came late before a launch.", chat.id)
+        self.assertIn("Activity under way: stories", self.routed[1])
+        self.assertIn("What was the situation?", self.routed[1])  # the router sees what was just asked
+        self.assertIn("[playbook: Stories]", FakeOpenAI.sent[1]["input"][0]["content"])
+        chat = assistant.send("Add a job: Data Analyst at Nimbus.", chat.id)
+        self.assertEqual([], chat.flows)
+        self.assertEqual([{"role": "user", "content": "Add a job: Data Analyst at Nimbus."}], FakeOpenAI.sent[2]["input"])
+
+    def test_an_approval_keeps_the_activity_playbook(self):
+        self._router_says(["master_cv_growth"])
+        master = registry.run("cv.master.get", {})
+        exp = registry.run("cv.experience.add", {"company": "Bakery", "role": "Baker"}) if not master.get(
+            "experiences") else master["experiences"][0]
+        FakeOpenAI.script = [([call("cv-bullet-add", {"experience_id": exp["id"], "text": "Baked 900 loaves a day"})],
+                              ""), ([], "Approve it?"), ([], "Saved.")]
+        chat = assistant.send("Add an achievement: I baked 900 loaves a day.")
+        pending = next(m.tool for m in chat.messages if m.tool and m.tool.status == "pending")
+        assistant.resolve(chat.id, pending.id, True)
+        self.assertEqual(1, len(self.routed))  # no routing for an approval
+        self.assertIn("[playbook: Growing the master CV]", FakeOpenAI.sent[-1]["input"][0]["content"])
+
+    def test_without_the_router_every_playbook_is_in_the_instructions(self):
+        from jobtracker import config
+        self._router_says(RuntimeError("no model"))
+        FakeOpenAI.script = [([], "Hi."), ([], "Hi again.")]
+        chat = assistant.send("Hello")
+        self.assertIn("Story questions", FakeOpenAI.sent[0]["instructions"])
+        self.assertEqual("user", FakeOpenAI.sent[0]["input"][0]["role"])
+        config.ROUTER = False
+        assistant.send("Hello", chat.id)
+        self.assertIn("Story questions", FakeOpenAI.sent[1]["instructions"])
+        self.assertEqual(1, len(self.routed))
+
+    def test_new_application_warns_when_the_job_does_not_fit(self):
+        registry.run("profile.update", {"locations": ["Lyon"], "work_models": ["Hybrid"]})
+        r = registry.run("workflow.new_application", {"name": "Far", "position": "Director of Baking",
+                                                       "location": "Auckland", "work_model": "On-site",
+                                                       "generate_cv": False})
+        joined = " | ".join(r["fit_warnings"])
+        self.assertIn("Auckland: outside your areas (Lyon)", joined)
+        self.assertIn("On-site: you want Hybrid", joined)
+        self.assertIn("'Director' in the title", joined)
+        r = registry.run("workflow.new_application", {"name": "Near", "position": "Baker", "location": "Lyon",
+                                                       "work_model": "Hybrid", "generate_cv": False})
+        self.assertNotIn("fit_warnings", r)

@@ -515,6 +515,7 @@ class Chat(BaseModel):
     history_from: int = 0
     context_tokens: int = 0
     turn_count: int = 0   # telemetry: turns so far (a user message or an approval each); the next turn's index
+    flows: list[str] = []  # the activities under way (services/playbooks.py): their playbooks go with each message
 
     @computed_field
     @property

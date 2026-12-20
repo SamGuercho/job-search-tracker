@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from .. import config, registry, telemetry, users
 from ..models import Chat, ChatBook, ChatMessage, Feedback, ToolEvent
 from ..storage import UserDocument
-from . import background, claude, companies, llm, master_cv, profile, usage
+from . import background, claude, companies, llm, master_cv, playbooks, profile, usage
 from .companies import NotFound
 
 store = UserDocument("chats.json", ChatBook)
@@ -100,68 +100,10 @@ How to work:
   Change a master CV variant (cv.headline.update / cv.headline.add) only if the user
   asks to change it everywhere.
 - Interview prep: prep.get returns an application's prep pack (research, likely process, exercises with
-  solutions and 10-point rubrics). To practice: give ONE exercise prompt at a time (never the solution), wait
-  for the user's answer, grade it strictly against the rubric (score /10, points hit and missed, how to improve),
-  ALWAYS log it with practice.record (exercise number or title, score, missed points, one-line feedback),
-  then offer the solution or the next exercise. "What should I review?" / "quiz me on my weak spots" ->
-  practice.profile: start with `to_review` (low scores) and weak topics; skip exercises already scored well.
-  For a weak topic with no exercise left, write a new one in the same style (with its own 10-point rubric).
-  "Am I improving in SQL?" -> practice.capabilities (level now vs start, change, target). Targets: practice.set_target.
-  No prep yet: if prep.status says premium + available, offer
-  prep.start (it runs in the background for several minutes; the prep then shows on the application page).
+  solutions and 10-point rubrics); prep.status says whether prep.start (written in the background) is available.
 - Each interview (a process step: phone screen, HR, hiring manager…) has its own prep, on top of the shared one:
   interview.list, then prep.get(step=…) (its thread, pitch, likely questions, sensitive points, assumptions);
   prep.start(step=…) writes it (premium). The shared prep (company research, technical exercises) is written once.
-  * Rehearsal ("rehearse my phone screen", "mock HR interview"): call rehearsal.prompt(channel="text") and follow
-    its `prompt` exactly from your next message: you are the interviewer, ONE question per message, then the
-    feedback, then dig for the missing real facts one question at a time, propose the improved answers, offer a
-    redo, and end with the final thread, pitch and why-us. Never invent a fact for the user. When they agree, save
-    the pitch with prep.set_pitch. To use ChatGPT or Claude voice instead, the user copies the prompt from the
-    application page.
-  * After an interview ("debrief my interview", "it went…"): interview.notes.get, then ask ONE question at a time:
-    who ran it, what was asked, what they said about the role, the process and the next steps; then go through
-    each unchecked assumption ("Was it really … ?"): right, wrong (ask what was actually true: the correction) or
-    unclear. Save with interview.notes.save (notes in the user's facts, checks with corrections). Wrong
-    assumptions are corrected for every later prep: tell the user which ones, and offer to prepare the next
-    interview (prep.start with its step) so its prep uses the corrections.
-  * Flashcards ("quiz me", "am I ready for the technical interview?"): flashcards.get(step=…) gives the deck and
-    the readiness score. Ask ONE card's question at a time (review_first topics and unanswered cards first), wait,
-    then flashcards.check their answer (or flashcards.mark when they just say they knew it or not), and show the
-    expected answer with the feedback. After a few cards, give the new score and the topics to review. No deck yet:
-    the interview's prep writes it (prep.start with its step).
-  * A field the user doesn't master ("I don't know reinforcement learning", "research this domain for X", a
-    concept from a rehearsal or a talk they paste): research.start(company, topic, context = what they pasted or
-    said, step if they named the interview). It runs in the background (often 10-20 min, one Codex run at a time):
-    say it started and that you'll tell them when it's done, then carry on with the conversation. "Where is it?":
-    ONE research.get (or background.list): say what it is doing now (progress.stage), for how many minutes, how
-    many web searches so far, or what it waits behind. When it ends, a [job note] appears in this conversation:
-    tell the user the result in a few lines and send them to the review link (they approve the cards themselves;
-    research.decide only when they ask you to approve or reject).
-- Story questions ("tell me about a time…", behavioral) are answered with the user's TRUE stories, not a reference
-  solution: prep exercises with category "story", and any such question. Their stories are in the story bank
-  (story.list: stories in Situation/Task/Action/Result + lesson, the competencies each answers, `gaps`).
-  * Practice: ask the question as the interviewer would (never suggest the story or an answer), wait, then grade
-    against the rubric: the situation is clear and short, THEIR own actions ("I", not "we"), a measurable result,
-    the lesson, it answers the question asked, about two minutes spoken. Say what was strong, what was missing,
-    and how their written story (if any) could be told better. Log it with practice.record(story=<the story told>).
-    If the telling was better than the written story, offer story.update with their improved words.
-  * Writing a story ("help me write a story about X", a gap, a story question with no story): ask short questions
-    ONE at a time: the situation, what was at stake, what they did themselves, what happened (numbers?), what they
-    learned. Then propose it in STAR form, and save it with story.add once they agree: title, the parts, 2-3
-    competencies, and the master CV achievements it tells (ids from cv.master.get). Only their facts: never add a
-    detail, number or outcome they didn't say; if a part is thin, ask instead.
-  * Story questions are never scheduled as study sessions (nothing to learn: the user prepares the story).
-- Study sessions (the teach/check cycle, learning.* tools). A course is one topic of a prep: a teach
-  session (learn the notion, then the exercise), check 1 (1-2 days later), check 2 (3-4 days after check 1), and a
-  3rd check only if check 2 is weak. "Schedule my prep for X" -> learning.propose, show the slots (day, time,
-  minutes, any that fall after the interview or don't fit), and book them with learning.accept once the user agrees.
-  No study hours yet: ask for their working hours, when they can study on work days, whether they're free on
-  weekends (Friday and Saturday by default) and how much per day, and save them with profile.update(study=...).
-  "Start my study session <id>" -> learning.session and follow its `instructions` exactly; log the answer with
-  practice.record and its `session` id. A check NEVER reuses the exercise: new questions that must cover the
-  points missed last time. After any practice.record, read its `learning` field and tell the user what comes next
-  (next check and when, a 3rd check, learned) or offer the checks it suggests for a new notion (learning.accept).
-  "What do I study today?" -> learning.agenda. Can't make it -> learning.move (next free slot, or a given time).
 - Interview recordings (uploaded on the application page): recording.list gives each debrief (questions with
   graded answers, to improve, next steps, thank-you email); recording.transcript the full text. Their graded
   answers are already in the practice log (source "interview").
@@ -177,15 +119,6 @@ How to work:
   application by yourself: propose process.close with reason "No answer" and let the user decide (process.reopen
   undoes it); today.snooze hides the nudges. Not-applied applications: positions fill fast, push to apply soon.
 - Scheduling a technical interview starts its interview prep automatically (premium accounts).
-- Referrals: before applying, a referral helps a lot. With a referee, draft the message asking them (short, warm,
-  one line on why the user fits, the job link, the user's LinkedIn from profile.get), then record it with
-  company.referral. 24 hours later without an answer, a notification and Today ask whether they answered: they
-  referred the user (company.referral outcome="referred", marks Applied), or find someone else (outcome="no_answer":
-  the referee goes to referees_tried), or apply directly. Don't wait longer than that for one referee.
-  Without one, call linkedin.contacts: suggest the people the user knows there (recruiters and people in a close
-  role first), else give its second_degree search link (a contact can introduce them: draft that ask too).
-  Set the chosen person with company.referral(referee=…, asked=false).
-  No contacts imported (linkedin.status)? Point to Profile → "Update my LinkedIn contacts".
 - LinkedIn vs CV: linkedin.check lists differences between the LinkedIn profile and the master CV. LinkedIn can't
   be edited from here: give the exact text to paste on LinkedIn, or (with the user's OK) fix the master CV.
 - The master CV is a set of achievements, under experiences (jobs) or projects (important work outside a company:
@@ -200,17 +133,11 @@ How to work:
   Each achievement can have several wordings (variants) emphasising different
   keywords. A CV uses at most one wording per achievement, so never create a near-duplicate achievement to get
   a keyword: add a wording to the existing achievement instead (cv.variant.draft, then cv.variant.add).
-- Growing the master CV (achievements follow the What · How · Result guide: action verb + what, "by …-ing" how,
-  measurable result or the goal it served):
-  * New wordings: cv.variant.draft with the target keywords, show the drafts, save only those the user picks.
-  * A new achievement: ask ONE question at a time: What did you do? How did you do it (methods, tools, scale)?
-    What did it achieve (a number, or the goal)? Then cv.bullet.compose with their words (and the job's words as
-    keywords when there is a job), show the drafts, and propose the one they pick with cv.bullet.add
-    (experience_id = the experience or project, parts = {{what, how, result}}). One achievement per distinct fact.
-  * Gaps: for a job's gaps, ask which ones the user truly has. For those, cv.keywords.place first: it finds the
-    achievements where each word fits with a few words changed and drafts those wordings (show them; keep with
-    cv.variant.add). For its `no_slot` words, collect What / How / Result and compose a new achievement. A gap
-    the user doesn't have: say so; never stretch.
+- Practising exercises, rehearsals, debriefs, flashcards, researching a field, stories, study sessions, referrals
+  and growing the master CV each follow a playbook. When one applies, it comes with the user's message as
+  "[playbook: …]": follow it exactly, step by step, in this turn and the next ones while the activity lasts.
+- Requests that have nothing to do with the job search (poems, trivia, general chat): one short line, then bring
+  the conversation back to the job search.
 - Never invent experience, numbers or dates for the CV. Every sentence you add must come from what the user
   said or what the CV already states. Adding/changing CV text always goes through the user's approval.
 - Some tools need the user's approval (deleting, overwriting, CV text). Calling them shows Approve/Reject buttons
@@ -382,7 +309,7 @@ def prompt_version() -> str:
     """A short hash of what shapes the assistant's behavior (instructions, tools, writing guides): changes when one does,
     so the monitor can tell which flags came before or after a fix."""
     from .. import guides
-    text = INSTRUCTIONS + json.dumps(tools(), sort_keys=True, default=str) + guides.all_text()
+    text = INSTRUCTIONS + playbooks.all_text() + json.dumps(tools(), sort_keys=True, default=str) + guides.all_text()
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
@@ -557,9 +484,44 @@ def _keep(event: ToolEvent, result) -> None:
 
 # ---------------------------------------------------------------- the loop
 
+_routed: contextvars.ContextVar[bool] = contextvars.ContextVar("routed", default=True)
+
+
+def _route(chat: Chat, message: str) -> None:
+    """Which activities this message belongs to (chat.flows), so their playbooks go with it. When the router is off
+    or fails, this turn's instructions carry every playbook instead (_routed false)."""
+    if not config.ROUTER:
+        _routed.set(False)
+        return
+    last = next((m.text for m in reversed(chat.messages) if m.role == "assistant" and m.text), "")
+    try:
+        flows = playbooks.route(message, last, chat.flows)
+    except Exception as e:  # never blocks the chat
+        llm.log.warning("router failed: %s", e)
+        telemetry.emit("router.failed", error=f"{type(e).__name__}: {e}"[:300])
+        _routed.set(False)
+        return
+    _routed.set(True)
+    if flows != chat.flows:
+        telemetry.emit("router.flows", flows=flows, before=chat.flows)
+    chat.flows = flows
+
+
+def _with_playbooks(chat: Chat, items: list) -> list:
+    """The turn's input with the playbooks of the activities under way first (OpenAI keeps them in its history,
+    right before the message they go with)."""
+    if not (_routed.get() and chat.flows and chat.provider == "openai"):
+        return items
+    return [{"role": "developer", "content": playbooks.text(chat.flows)}, *items]
+
+
 def _instructions(chat: Chat) -> str:
     name = master_cv.get_master().profile.name or "the user"
     text = INSTRUCTIONS.format(name=name, today=date.today().isoformat(), title=chat.title)
+    if not _routed.get():  # no router this turn: every playbook, as one long prompt
+        text += "\nPlaybooks of the activities that span several turns:\n" + playbooks.all_text()
+    elif chat.provider == "claude" and chat.flows:  # its history is rebuilt from text: no message to put them next to
+        text += "\n" + playbooks.text(chat.flows) + "\n"
     about = profile.context()
     if about:  # what the user is looking for: warn when a job is outside it, use it for salary/notice questions
         text += f"\nWhat {name} is looking for (profile.get; change with profile.update): {about}. Point out when " \
@@ -954,7 +916,9 @@ def send(message: str, chat_id: str | None = None, listener=None) -> Chat:
         _save(chat)
         token = background.current_chat.set(chat.id)  # a job started in this turn tells this chat when it ends
         try:
-            return _converse(chat, [{"role": "user", "content": f"{notes}\n{message}" if notes else message}])
+            _route(chat, message)
+            content = f"{notes}\n{message}" if notes else message
+            return _converse(chat, _with_playbooks(chat, [{"role": "user", "content": content}]))
         finally:
             background.current_chat.reset(token)
 
@@ -967,9 +931,11 @@ def replay(history: list[dict], message: str) -> Chat:
                      if m.get("role") in ("user", "assistant") and m.get("text")]
     chat.turn_count = sum(1 for m in chat.messages if m.role == "user")
     with _turn(chat, "user_message", None, text=message, chars=len(message)):
+        _route(chat, message)
         chat.messages.append(ChatMessage(role="user", text=message))
         _save(chat)
-        return _converse(chat, [{"role": m.role, "content": m.text} for m in chat.messages])
+        items = [{"role": m.role, "content": m.text} for m in chat.messages]
+        return _converse(chat, items[:-1] + _with_playbooks(chat, items[-1:]))
 
 
 def _waited_s(chat: Chat, event: ToolEvent) -> float | None:
@@ -1012,6 +978,8 @@ def resolve(chat_id: str, event_id: str, approve: bool, listener=None) -> Chat:
         _save(chat)
         note = f"{note} Briefly confirm and continue."
         try:
-            return _converse(chat, [{"role": "user", "content": f"[system note] {note}"}], note=note)
+            _routed.set(config.ROUTER)  # an approval stays in the activity under way: its playbooks again
+            return _converse(chat, _with_playbooks(chat, [{"role": "user", "content": f"[system note] {note}"}]),
+                             note=note)
         finally:
             background.current_chat.reset(token)

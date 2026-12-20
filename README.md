@@ -395,6 +395,10 @@ The **monitor** is a separate small app that reads them (owner only), installabl
   check, recording debrief, Codex prep and research runs, transcription), the CLI or MCP becomes a run of its own in
   the monitor (`<feature>:<id>`), with its input, output, cost and how it ended. Background jobs are never flagged
   as too slow.
+- **Playbooks**: the assistant's multi-turn activities (practising, rehearsals, debriefs, flashcards, stories,
+  study sessions, referrals, growing the master CV) have their rules in `services/playbooks.py`. A small router
+  call picks the activity of each message, and its playbook goes with the message while the activity lasts
+  (`JOBTRACKER_ROUTER=0`: no router, every playbook in the instructions).
 - **The assistant suite** (`python -m jobtracker eval suite --help`): ~45 multi-turn scenarios across every flow
   (new application, CV tailoring, master CV, process news, referrals, practice, stories, study sessions, debriefs,
   research, guardrails), played through the chat's own code (each message, each approval) on synthetic people of
@@ -504,6 +508,7 @@ All settings live in `.env` (created from `.env.example` on first run). Restart 
 | `JOBTRACKER_SESSION_DAYS` | `30` | How long a sign-in lasts. Changing the password signs everyone out. |
 | `JOBTRACKER_HOST` / `PORT` | `127.0.0.1` / `8000` | Where the server listens (`0.0.0.0` to reach it from other devices: set a password). |
 | `JOBTRACKER_TELEMETRY` | on | `0` stops recording the assistant's telemetry. |
+| `JOBTRACKER_ROUTER` | on | `0`: no routing call before each chat message; every playbook goes in the instructions. |
 | `JOBTRACKER_TELEMETRY_DB` | `./data/telemetry.db` | The telemetry database: keep it out of synced folders (in Docker: `/telemetry/telemetry.db` on its own volume). |
 | `JOBTRACKER_TELEMETRY_BACKUP_DIR` | empty | A folder for compressed copies of the telemetry (`telemetry-<date>.db.xz`); none by default. On the home server: `data/telemetry-backups`, mirrored to OneDrive. |
 | `JOBTRACKER_TELEMETRY_BACKUP_EVERY_DAYS` | `7` | How often a copy is made. |

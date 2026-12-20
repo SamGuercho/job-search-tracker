@@ -111,6 +111,21 @@ def fit(company, p: UserProfile | None = None) -> list[str]:
     return out
 
 
+SENIOR_WORDS = ("Chief", "VP", "Vice President", "Director", "Head", "Principal", "Staff", "Lead")
+
+
+def seniority_above(position: str) -> str:
+    """The seniority word of a job title that nothing in the user's experience shows ("Director" in "Director
+    FP&A" when no role was a director, and the profile's seniority doesn't say it). "" when none."""
+    import re
+    roles = " ".join([e.role for e in master_cv.get_master().experiences] + [store.load().seniority]).lower()
+    for word in SENIOR_WORDS:
+        if re.search(rf"\b{re.escape(word)}\b", position or "", re.IGNORECASE) and \
+                not re.search(rf"\b{re.escape(word.lower())}\b", roles):
+            return word
+    return ""
+
+
 def context() -> str:
     """A few lines about what the user is looking for, for the assistant ("" when nothing is set)."""
     p = store.load()

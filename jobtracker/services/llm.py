@@ -127,18 +127,19 @@ def pop_notice() -> str | None:
     return " ".join(notices) or None
 
 
-def structured(instructions: str, text: str, schema: type[S]) -> S:
+def structured(instructions: str, text: str, schema: type[S], effort: str | None = None) -> S:
     """Every call is recorded with its instructions, input and parsed output, so the monitor shows what the model got
     and answered: in the current telemetry turn (a chat turn, or a run such as drafting CV wordings), else as a
-    one-call run of its own `<feature>:<id>` (a page's button, a background job, the CLI, MCP)."""
+    one-call run of its own `<feature>:<id>` (a page's button, a background job, the CLI, MCP). `effort`: the
+    OpenAI reasoning effort ("low" for a quick classification), the model's default otherwise."""
     if not available():
         raise LLMUnavailable(NO_KEY)
     if telemetry.current_turn_id():
-        return _recorded(instructions, text, schema)
+        return _recorded(instructions, text, schema, effort)
     purpose = schema.__name__.strip("_")
     feature = usage.current_feature()
     with telemetry.run(_run_kind(feature or purpose), purpose, feature=feature, purpose=purpose):
-        out = _recorded(instructions, text, schema)
+        out = _recorded(instructions, text, schema, effort)
         telemetry.set_turn("completed", title=f"{feature or 'AI'}: {purpose}"[:120])
     return out
 
@@ -148,7 +149,7 @@ def _run_kind(name: str) -> str:
     return name.replace(":", "_") or "ai"
 
 
-def _recorded(instructions: str, text: str, schema: type[S]) -> S:
+def _recorded(instructions: str, text: str, schema: type[S], effort: str | None = None) -> S:
     """One structured call as an `llm_call` span of the current turn."""
     provider = "openai" if openai_available() else "claude"
     with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider=provider,
@@ -157,7 +158,7 @@ def _recorded(instructions: str, text: str, schema: type[S]) -> S:
             usage.tally() as spent:
         telemetry.emit("llm.input", instructions=instructions, text=text)
         try:
-            out = _structured(instructions, text, schema)
+            out = _structured(instructions, text, schema, effort) if effort else _structured(instructions, text, schema)
         finally:
             span.set(usage={k: sum(getattr(e, k) or 0 for e in spent)
                             for k in ("input_tokens", "cached_tokens", "cache_write_tokens", "output_tokens")},
@@ -172,11 +173,11 @@ def _hash(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
 
-def _structured(instructions: str, text: str, schema: type[S]) -> S:
+def _structured(instructions: str, text: str, schema: type[S], effort: str | None = None) -> S:
     if openai_available():
         from openai import OpenAIError
         try:
-            return _openai_structured(instructions, text, schema)
+            return _openai_structured(instructions, text, schema, effort)
         except OpenAIError as e:
             reason = fallback_reason(e)
             if not (reason and claude.available()):
@@ -185,9 +186,10 @@ def _structured(instructions: str, text: str, schema: type[S]) -> S:
     return _claude_structured(instructions, text, schema)
 
 
-def _openai_structured(instructions: str, text: str, schema: type[S]) -> S:
+def _openai_structured(instructions: str, text: str, schema: type[S], effort: str | None = None) -> S:
     response = client().responses.parse(
-        model=config.OPENAI_MODEL, instructions=instructions, input=text, text_format=schema)
+        model=config.OPENAI_MODEL, instructions=instructions, input=text, text_format=schema,
+        **({"reasoning": {"effort": effort}} if effort else {}))
     usage.record_openai(response, config.OPENAI_MODEL)
     if response.output_parsed is None:
         raise LLMUnavailable("The model returned no structured result (refusal or truncated output).")

@@ -287,7 +287,17 @@ cross-chat memory with the user's approval (F11).
   jobs are not flagged too slow. The "Traced" column of Part 1 is now ✅ for every AI feature.
 - Phase 1 🟡 the suite exists: `python -m jobtracker eval suite` (runner, judge, report, compare), 4 synthetic
   people (FP&A analyst, mechanical engineer, account executive, product designer), 45 scenarios in 12 flows, built
-  with real postings. Not run yet: a baseline run is about $1.30 per model, plus the judge.
+  with real postings. Baselines (2026-12-19, one run each, judged by gpt-5.4): gpt-5.4-mini 21/45 scenarios,
+  gpt-5.4 27/45 at 3× the cost and 1.5× the wait; 15 scenarios fail on both (harness, not model).
+  The baseline also found two bugs, fixed: a new job at a tracked company overwrote the application there, and
+  an exact name inside a longer one ("Acme" / "Acme Labs") didn't resolve.
+- Phase 2 (started 2026-12-20): playbooks + router (services/playbooks.py). The multi-turn activities' rules left
+  the long prompt (20.8K → 12.5K characters) and go with each message while the activity lasts; a router call
+  picks the activity. `workflow.new_application` returns `fit_warnings` (areas, work model, a title above the
+  user's level); company.update / log_update accept a name. gpt-5.4-mini: 21 → 25/45, checks 103 → 112/122,
+  cost per turn −19%, but +2.5 s per turn (the router call, whatever its reasoning effort). Still failing:
+  telling the user the fit warnings, proposing a CV title without the seniority word, off-topic replies, some
+  rubric details.
 
 **Phase 4 — Feature evals** in the Part 1 priority order: email classification, prep pack, form answers, composer and
 summary review, CV import.

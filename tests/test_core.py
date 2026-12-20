@@ -187,6 +187,14 @@ class ActionTests(unittest.TestCase):
         filled = registry.run("workflow.new_application", {"name": "Loaf", "position": "Baker", "generate_cv": False})
         self.assertEqual(blank["id"], filled["company"]["id"])  # an application with no job yet gets this one
 
+    def test_news_and_updates_accept_the_company_name(self):
+        c = registry.run("company.create", {"name": "Crumb", "position": "Baker"})
+        registry.run("company.log_update", {"id": "Crumb", "by": "them", "note": "Trial shift set"})
+        registry.run("company.update", {"id": "crumb", "fields": {"location": "Lyon"}})
+        got = registry.run("company.get", {"id": c["id"]})
+        self.assertEqual(("them", "Lyon"), (got["last_update_by"], got["location"]))
+        self.assertIn("Trial shift set", got["notes"])
+
     def test_an_exact_name_resolves_even_inside_a_longer_one(self):
         from jobtracker.services import companies
         a = registry.run("company.create", {"name": "Astra", "position": "Engineer"})
