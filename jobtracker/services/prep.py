@@ -504,10 +504,13 @@ def save_step(ref: str, step: str, result: dict | StepPrepResult, by: str, run_i
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(step_markdown(company.name, node.name, parsed), encoding="utf-8")
     before = get(company.id, step=node.id)
-    return _store(InterviewPrep(**({"id": run_id} if run_id else {}), company_id=company.id, step=node.id,
-                                step_name=node.name, status="done", by=by, step_result=parsed,
-                                my_pitch=before.my_pitch if before else "",
-                                finished_at=datetime.now().isoformat(timespec="seconds"), file=files.relative(path)))
+    saved = _store(InterviewPrep(**({"id": run_id} if run_id else {}), company_id=company.id, step=node.id,
+                                 step_name=node.name, status="done", by=by, step_result=parsed,
+                                 my_pitch=before.my_pitch if before else "",
+                                 finished_at=datetime.now().isoformat(timespec="seconds"), file=files.relative(path)))
+    from . import card_index  # it reads the preps
+    card_index.warm()   # the new deck's cards embedded and grouped before it is opened
+    return saved
 
 
 def set_pitch(ref: str, step: str, pitch: str) -> InterviewPrep:

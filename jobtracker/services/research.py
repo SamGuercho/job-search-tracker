@@ -271,6 +271,9 @@ def decide(job_id: str, decision: str, cards: list[int] | None = None, reasons: 
     job = _update(job_id, cards=updated, **({"domain_added": True} if decision == "approved" and picked else {}))
     for n in rejected_now:
         _flag(job, n, reasons or ["card_irrelevant"], comment)
+    if decision == "approved" and picked:
+        from . import card_index  # it reads the research jobs
+        card_index.warm()
     return view(job)
 
 

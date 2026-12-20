@@ -8,16 +8,18 @@ the candidate already know about this field?". The index puts them side by side:
   flagged 👎, with the latest answer to each;
 - the likely questions and sensitive points of every interview prep (kind "question").
 
-A card is one row, by its question (a saved card wins over the same card in a deck). The index is built in memory
-on each use: a user has a few thousand rows at most. Search is by keyword (SQLite FTS5, BM25) and, when embeddings
+A card is one row per deck, by its question (a saved card wins over the same card of its own deck; the same question
+in two decks is two rows, of one concept). The index is built in memory on each use: a user has a few thousand rows
+at most. Search is by keyword (SQLite FTS5, BM25) and, when embeddings
 are available (card_vectors.py: an OpenAI key), by meaning too, the two rankings fused.
 
 Concepts: with embeddings, cards worded differently but testing the same thing ("What is a hazard rate?", "Define
 the hazard function") form one concept, with one state: that of its most recently answered card. A card joins a
-concept when it is very close to the concept's first card (SAME_CONCEPT, set high on purpose: a wrong merge
-would hide a weak card behind a learnt one, a missed merge only repeats a concept). For pairs a little less close
-(from JUDGE_FROM) the cheap model decides (concept_judge.py: each verdict is kept). Without embeddings, each card
-is its own concept.
+concept (of the same family: foundation cards across all decks, applied cards within one company) when it asks the
+same question, or is very close to the concept's first card (SAME_CONCEPT, set high on purpose: a wrong merge would
+hide a weak card behind a learnt one, a missed merge only repeats a concept). For pairs a little less close (from
+JUDGE_FROM) the cheap model decides (concept_judge.py: each verdict is kept). Without embeddings, only the same
+question makes one concept.
 
 Two uses: `for_brief` picks the concepts that match the new job's domain map (keyword and meaning, per syllabus
 concept), for the next interview prep; `search` answers a free query (the assistant's cards.search).
@@ -28,10 +30,14 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 
 import numpy as np
 
+from .. import users
+from ..logs import log
 from . import card_vectors, companies, concept_judge, flashcards, prep, research, saved_cards
 
 STOPWORDS = set("""a an and are as at be by can do does for from how in is it its of on or the to vs what when where
@@ -66,6 +72,7 @@ class Row:
     liked: bool = False
     saved_id: str = ""           # the saved card's id (cards.saved.mark), when saved
     answered_at: str = ""        # the latest answer to it
+    due: str = ""                # a saved card's next review (YYYY-MM-DD)
 
     @property
     def known(self) -> bool:
@@ -109,6 +116,13 @@ class Concept:
         return any(r.known for r in self.rows)
 
 
+def _family(r: Row) -> tuple:
+    """The cards that can be one concept: foundation cards (the field's general knowledge) across every deck; applied
+    cards (the field at one company, the company, the role) only within the same company, and never with foundation
+    cards: an applied card on a learnt concept is a new thing to know, as the prep brief asks for."""
+    return ("foundation",) if r.layer == "foundation" else (r.layer, r.company_id)
+
+
 def _verdict_state(verdict: str | None) -> str:
     return "new" if verdict is None else "learnt" if verdict == "knew" else "weak"
 
@@ -122,14 +136,14 @@ def rows() -> list[Row]:
     answers = {(r.company_id, r.step, flashcards._key(r.question)): r for r in book.reviews}  # latest wins
     last_answer = {flashcards._key(r.question): r.at for r in book.reviews}
     flags = {(r.company_id, r.step, flashcards._key(r.question)): r.rating for r in book.ratings}
-    out: dict[str, Row] = {}
+    out: dict[tuple, Row] = {}
     for c in saved_cards.store.load().cards:
         if not c.removed:
             key = flashcards._key(c.question)
-            out.setdefault(key, Row(
+            out.setdefault((c.company_id, c.step, key), Row(
                 "card", c.question, c.answer, list(c.key_points), c.topic, c.area, c.layer, c.basis, c.company_id,
                 c.company, c.step, c.step_name, saved_cards.state(c), c.asked, c.why == "liked", c.id,
-                c.reviews[-1].at if c.reviews else last_answer.get(key, "") if c.verdict else ""))
+                c.reviews[-1].at if c.reviews else last_answer.get(key, "") if c.verdict else "", c.due))
 
     latest: dict[tuple[str, str], object] = {}
     for p in sorted(prep.store.load().preps, key=lambda p: p.requested_at):
@@ -146,12 +160,12 @@ def rows() -> list[Row]:
             if flags.get((cid, sid, key)) == "down":
                 continue
             answer = answers.get((cid, sid, key))
-            out.setdefault(key, Row(
+            out.setdefault((cid, sid, key), Row(
                 "card", card.question, card.answer, list(card.key_points), card.topic, card.area, card.layer,
                 card.basis, cid, company, sid, step_name(cid, sid), _verdict_state(answer and answer.verdict),
                 liked=flags.get((cid, sid, key)) == "up", answered_at=answer.at if answer else ""))
         for q in (p.step_result.likely_questions + p.step_result.sensitive_points) if p else []:
-            out.setdefault(flashcards._key(q.question), Row(
+            out.setdefault(("question", flashcards._key(q.question)), Row(
                 "question", q.question, q.how_to_answer, [q.why], "", "", "", "", cid, company, sid,
                 step_name(cid, sid)))
     return list(out.values())
@@ -184,16 +198,24 @@ class Index:
         return concept_of
 
     def _group_with(self, verdicts: dict[str, bool]) -> tuple[list[Concept], list[tuple[str, str]]]:
-        """Each row's concept: a card joins the closest concept whose first card is the same concept (within
-        SAME_CONCEPT, or between JUDGE_FROM and SAME_CONCEPT and judged the same), saved and answered cards first
-        (so they found the concepts); questions stay on their own. Also the pairs in that band not judged yet,
-        closest first."""
+        """Each row's concept: a card joins the closest concept of its family (`_family`) whose first card is the
+        same concept (within SAME_CONCEPT, or between JUDGE_FROM and SAME_CONCEPT and judged the same), saved and
+        answered cards first (so they found the concepts); questions stay on their own. Also the pairs in that band
+        not judged yet, closest first."""
         concept_of: list[Concept | None] = [None] * len(self.rows)
-        leads: list[int] = []
+        leads_of: dict[tuple, list[int]] = {}
+        lead_by_question: dict[tuple, int] = {}
         unsure: list[tuple[float, str, str]] = []
         order = sorted(range(len(self.rows)), key=lambda i: (self.rows[i].kind != "card", not self.rows[i].known))
         for i in order:
             r = self.rows[i]
+            family = _family(r)
+            leads = leads_of.setdefault(family, [])
+            twin = lead_by_question.get((family, flashcards._key(r.question))) if r.kind == "card" else None
+            if twin is not None:                       # the same question in another deck
+                concept_of[twin].rows.append(r)
+                concept_of[i] = concept_of[twin]
+                continue
             if r.kind == "card" and self.vecs is not None and leads:
                 sims = self.vecs[leads] @ self.vecs[i]
                 same = []
@@ -217,6 +239,7 @@ class Index:
             concept_of[i] = Concept([r])
             if r.kind == "card":
                 leads.append(i)
+                lead_by_question[(family, flashcards._key(r.question))] = i
         return concept_of, [(a, b) for _, a, b in sorted(unsure, key=lambda x: -x[0])]
 
     def concepts(self) -> list[Concept]:
@@ -260,11 +283,13 @@ def search(query: str, company: str = "", kind: str = "", limit: int = 10) -> di
     with Index() as index:
         hits = [r for r in index.query(query, limit=max(limit * 5, 50))
                 if (not cid or r.company_id == cid) and (not kind or r.kind == kind)]
+        hits = list({flashcards._key(r.question): r for r in reversed(hits)}.values())[::-1]  # one per question
         concept = {id(r): c for r, c in zip(index.rows, index.concept_of, strict=True)}
         results = []
         for r in hits[:limit]:
             c = concept[id(r)]
-            extra = {"concept_state": c.state, "other_wordings": [x.question for x in c.rows if x is not r]} \
+            others = list(dict.fromkeys(x.question for x in c.rows if x.question != r.question))
+            extra = {"concept_state": c.state, "other_wordings": others} \
                 if r.kind == "card" and len(c.rows) > 1 else {}
             results.append({**r.view(), **extra})
         return {"results": results, "indexed": len(index.rows), "by_meaning": index.vecs is not None}
@@ -316,6 +341,80 @@ def for_brief(company, limit: int = 60) -> str:
         where = f"from {r.company}" if r.company_id != company.id else "this application"
         extra = [where] + ([f"matches: {', '.join(names)}"] if names else [])
         if len(c.rows) > 1:
-            extra.append(f"also seen as: {' / '.join(x.question for x in c.rows if x is not r)}")
+            others = list(dict.fromkeys(x.question for x in c.rows if x.question != r.question))
+            if others:
+                extra.append(f"also seen as: {' / '.join(others)}")
         lines.append(f"- [{', '.join(tags)}] {r.topic}: {r.question} ({'; '.join(extra)})")
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ answered elsewhere
+
+FRESH_DAYS = 14    # a right answer not on a saved card's schedule counts as fresh this long
+_cache: dict[str, tuple[tuple, dict]] = {}
+_locks: dict[str, threading.Lock] = {}   # one per user: a slow first build (API calls) blocks only that user
+
+
+def _fresh(r: Row) -> bool:
+    """A right answer that still holds: its saved card isn't due for review yet, or it is under FRESH_DAYS old."""
+    if r.state != "learnt":
+        return False
+    if r.saved_id and r.due:
+        return r.due > date.today().isoformat()
+    return r.answered_at[:10] >= (date.today() - timedelta(days=FRESH_DAYS)).isoformat()
+
+
+def _sources() -> tuple:
+    """What the map is built from (their modification times): it is rebuilt when one changes."""
+    paths = [saved_cards.store.path, prep.store.path, flashcards.store.path, research.store.path,
+             companies.store.path, concept_judge.store.path, users.data_dir() / card_vectors.FILENAME]
+    return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths) + (date.today().isoformat(),)
+
+
+def _build() -> dict[tuple[str, str, str], dict]:
+    out = {}
+    with Index() as index:
+        for c in index.concepts():
+            answered = [r for r in c.rows if r.kind == "card" and r.answered_at]
+            if not answered:
+                continue
+            for r in c.rows:
+                others = [x for x in answered if (x.company_id, x.step) != (r.company_id, r.step)]
+                if not others:
+                    continue
+                x = max(others, key=lambda x: x.answered_at)
+                out[(r.company_id, r.step, flashcards._key(r.question))] = {
+                    "state": x.state, "fresh": _fresh(x), "company": x.company, "step_name": x.step_name,
+                    "question": x.question, "same_company": x.company_id == r.company_id, "at": x.answered_at[:10]}
+    return out
+
+
+def elsewhere(company_id: str, step: str) -> dict[str, dict]:
+    """For the cards of one interview's deck (by question key): the latest answer to the same concept in another
+    deck (another company, or another interview of this one): its state, whether it is still fresh (`_fresh`),
+    where and when. Cached until the cards, answers or embeddings change."""
+    where = str(users.data_dir())
+    with _locks.setdefault(where, threading.Lock()):
+        hit = _cache.get(where)
+        if hit and hit[0] == _sources():
+            built = hit[1]
+        else:
+            built = _build()
+            _cache[where] = (_sources(), built)   # after the build: it may have written vectors or verdicts
+    return {k[2]: v for k, v in built.items() if k[0] == company_id and k[1] == step}
+
+
+def warm() -> None:
+    """Build the map in the background (new cards get embedded and judged there), so the deck opens at once."""
+    if not card_vectors.available():
+        return
+    user = users.current()
+
+    def run() -> None:
+        try:
+            with users.acting_as(user):
+                elsewhere("", "")
+        except Exception as e:
+            log.warning("Card index warm-up failed: %s", e)
+
+    threading.Thread(target=run, daemon=True, name="card-index-warm").start()

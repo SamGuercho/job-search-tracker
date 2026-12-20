@@ -69,7 +69,8 @@ PLAYBOOKS: dict[str, Playbook] = {
     the readiness score. Ask ONE card's question at a time (review_first topics and unanswered cards first), wait,
     then flashcards.check their answer (or flashcards.mark when they just say they knew it or not), and show the
     expected answer with the feedback. After a few cards, give the new score and the topics to review. No deck yet:
-    the interview's prep writes it (prep.start with its step).
+    the interview's prep writes it (prep.start with its step). `credited` cards count as known from another deck
+    (say where: `elsewhere`): ask them last, as a quick recheck, and say the score includes `carried` of them.
   * Quiz on a field rather than an interview ("quiz me on SQL"): cards.search(query) across every application's
     cards (kind "card"), weak and new ones first; check the answer yourself against its answer and key points, and
     cards.saved.mark it when it has a saved_id.

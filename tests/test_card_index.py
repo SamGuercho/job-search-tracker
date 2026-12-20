@@ -237,3 +237,90 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(len(concept_judge.judge(pairs)), concept_judge.BATCH * concept_judge.MAX_CALLS)
         self.assertEqual(self.asked, [concept_judge.BATCH] * concept_judge.MAX_CALLS)
         self.assertEqual(len(concept_judge.judge(pairs)), 5)          # the rest, next time
+
+
+class CarriedOverTests(unittest.TestCase):
+    """A foundation card answered right in another deck recently counts as known in a new deck, until answered there."""
+
+    def setUp(self):
+        reset()
+        emit = flashcards.telemetry.emit
+        flashcards.telemetry.emit = lambda *a, **kw: None
+        self.addCleanup(setattr, flashcards.telemetry, "emit", emit)
+        self.deck = [card("What is stationarity in a time series?", topic="Forecasting", layer="foundation"),
+                     card("What is target leakage?", topic="Forecasting", layer="foundation"),
+                     card("What is backtesting?", topic="Forecasting", layer="foundation"),
+                     card("How does the team forecast demand?", topic="Forecasting"),
+                     card("What does the company sell?", "company", "Company")]
+        for name in ("Acme", "Nimbus"):
+            companies.create_company(name=name, position="Data Scientist")
+            registry.run("process.add_step", {"company": name, "name": "Technical interview", "state": "planned"})
+            prep.save(name, SHARED, "test")
+            prep.save_step(name, "Technical interview", dict(STEP, flashcards=self.deck), "test")
+        mark("Acme", 1, "knew")         # foundation, right: carried over
+        mark("Acme", 2, "missed")       # foundation, wrong: shown, not carried
+        mark("Acme", 4, "knew")         # applied, right: shown, never carried
+        mark("Acme", 5, "knew")         # company card, right: never carried
+
+    def nimbus(self):
+        return registry.run("flashcards.get", {"company": "Nimbus", "step": "Technical interview"})
+
+    def test_fresh_foundation_cards_count_until_answered_here(self):
+        d = self.nimbus()
+        cards = {c["question"]: c for c in d["cards"]}
+        self.assertTrue(cards[self.deck[0]["question"]]["credited"])
+        self.assertEqual(cards[self.deck[0]["question"]]["elsewhere"]["company"], "Acme")
+        self.assertEqual(cards[self.deck[1]["question"]]["elsewhere"]["state"], "weak")
+        self.assertFalse(cards[self.deck[1]["question"]]["credited"])
+        self.assertIsNone(cards[self.deck[3]["question"]]["elsewhere"])         # applied: about the other company
+        self.assertIsNone(cards[self.deck[4]["question"]]["elsewhere"])
+        self.assertFalse(cards[self.deck[4]["question"]]["credited"])
+        self.assertIsNone(cards[self.deck[2]["question"]]["elsewhere"])
+        r = d["readiness"]
+        self.assertEqual((r["carried"], r["reviewed"], r["score"]), (1, 0, 20))  # 1 of 5 cards, none answered here
+        self.assertEqual((r["qualified"]["carried"], r["qualified"]["score"]), (1, 33))
+        self.assertEqual(r["fit"]["carried"], 0)
+        summary = flashcards.summary(companies.resolve("Nimbus").id, d["step"])
+        self.assertEqual((summary["score"], summary["carried"]), (20, 1))
+        d = registry.run("flashcards.mark", {"company": "Nimbus", "step": "Technical interview", "card": "1",
+                                             "verdict": "missed"})
+        self.assertEqual((d["readiness"]["carried"], d["readiness"]["score"]), (0, 0))   # this deck's answer wins
+
+    def test_an_old_right_answer_needs_a_recheck(self):
+        with flashcards.store.transaction() as book:
+            for r in book.reviews:
+                r.at = "2026-01-01T10:00:00"
+        d = self.nimbus()
+        first = d["cards"][0]
+        self.assertEqual((first["elsewhere"]["state"], first["elsewhere"]["fresh"], first["credited"]),
+                         ("learnt", False, False))
+        self.assertEqual(d["readiness"]["carried"], 0)
+
+    def test_a_saved_card_not_due_yet_stays_fresh(self):
+        mark("Acme", 1, "knew")         # answered twice: saved, next review in 7 days
+        with flashcards.store.transaction() as book:
+            for r in book.reviews:
+                r.at = "2026-01-01T10:00:00"
+        self.assertTrue(self.nimbus()["cards"][0]["credited"])
+
+    def test_another_interview_of_the_same_company_counts(self):
+        registry.run("process.add_step", {"company": "Acme", "name": "Onsite", "state": "planned"})
+        prep.save_step("Acme", "Onsite", dict(STEP, flashcards=self.deck[:1]), "test")
+        onsite = registry.run("flashcards.get", {"company": "Acme", "step": "Onsite"})["cards"][0]
+        self.assertTrue(onsite["credited"])
+        self.assertTrue(onsite["elsewhere"]["same_company"])
+        self.assertEqual(onsite["elsewhere"]["step_name"], "Technical interview")
+
+    def test_the_map_is_cached_until_something_changes(self):
+        with mock.patch.object(card_index, "_build", wraps=card_index._build) as build:
+            self.nimbus()
+            self.nimbus()
+            self.assertEqual(build.call_count, 0)                    # built when setUp's last answer returned
+            mark("Acme", 3, "knew")                                  # (its deck): rebuilt once for the new answer
+            self.assertTrue(self.nimbus()["cards"][2]["credited"])
+            self.assertEqual(build.call_count, 1)
+
+    def test_the_deck_opens_if_the_index_fails(self):
+        with mock.patch.object(card_index, "elsewhere", side_effect=RuntimeError("boom")):
+            d = self.nimbus()
+        self.assertEqual((d["readiness"]["carried"], d["cards"][0]["elsewhere"]), (0, None))

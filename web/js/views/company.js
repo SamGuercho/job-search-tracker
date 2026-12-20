@@ -359,7 +359,8 @@ export async function renderCompany(root, id) {
       h("span", { class: "spacer" }),
       s.state === "done" ? h("span", { class: "chip" }, "done")
         : s.running ? h("span", { class: "chip" }, "preparing…")
-          : s.readiness ? h("span", { class: `chip ${cls[s.readiness.level] || ""}`, title: `${s.readiness.reviewed} / ${s.readiness.total} cards answered` }, `ready ${s.readiness.score}%`)
+          : s.readiness ? h("span", { class: `chip ${cls[s.readiness.level] || ""}`, title: `${s.readiness.reviewed} / ${s.readiness.total} cards answered` +
+            (s.readiness.carried ? `, ${s.readiness.carried} carried over from other decks` : "") }, `ready ${s.readiness.score}%`)
             : s.prep === "done" ? h("span", { class: "chip ok" }, "prepared") : h("span", { class: "chip unknown" }, "not prepared"));
     return h("div", { class: "card stack-tight" },
       h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview prep"), h("span", { class: "spacer" }),

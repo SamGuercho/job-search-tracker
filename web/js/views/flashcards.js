@@ -1,6 +1,7 @@
 // Flashcards (one interview's deck, written with its prep): flip a card to see the expected answer and mark it
 // yourself (knew it / partly / missed), or quiz yourself one card at a time, type your answer and let the AI check
-// it. The readiness score is the share of the deck known: unanswered cards count as not known.
+// it. The readiness score is the share of the deck known: unanswered cards count as not known, except foundation
+// cards whose concept you answered right in another deck recently ("carried over", until you answer them here).
 import { call } from "../api.js";
 import { attempt, confirmSheet, formatDate, h, markdown, modal, mount, toast } from "../ui.js";
 
@@ -84,7 +85,20 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
       onclick: () => thumbsDown(c) }, "👎"));
   const flagged = (c) => c.rating?.rating === "down";
 
-  const toReview = (c) => !c.review || c.review.verdict !== "knew";
+  const toReview = (c) => (c.review ? c.review.verdict !== "knew" : !c.credited);
+  // where the same concept was answered: the other company, or the other interview of this one
+  const where = (e) => (e.same_company ? e.step_name || "another interview" : e.company);
+  const elsewhereChip = (c) => {
+    const e = c.elsewhere;
+    if (!e || c.review) return null;   // answered here: this deck's answer counts
+    const when = `${e.same_company ? "In" : "At"} ${where(e)}, ${formatDate(e.at)}: “${e.question}”`;
+    if (c.credited) return h("span", { class: "chip ok", title: `${when} — answered right, so it counts as known until you answer it here` }, `✓ known · ${where(e)}`);
+    if (e.state === "learnt") {
+      return h("span", { class: "chip unknown", title: `${when} — answered right${e.fresh ? "" : " a while ago"}; ${c.layer === "foundation" ? "worth a quick recheck" : "this card is about this company, so it doesn't carry over"}` },
+        `known · ${where(e)}`);
+    }
+    return h("span", { class: "chip warn", title: `${when} — not known yet there` }, `weak · ${where(e)}`);
+  };
   const shown = () => deck.cards.filter((c) => (topic === "all" || c.topic === topic) && (!onlyToReview || toReview(c)));
 
   // ---------------------------------------------------------------- score
@@ -102,10 +116,15 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
         h("span", { class: "fc-big", title: "Share of the deck you know: knew = 1, partly = ½, missed or not answered = 0. Aim for 80%." }, `${r.score}%`),
         h("div", { style: "flex:1;min-width:0" },
           h("div", { class: "row small" }, h("span", { class: `chip ${cls}` }, label),
-            h("span", { class: "muted" }, `${r.reviewed} / ${r.total} answered`)),
+            h("span", { class: "muted" }, `${r.reviewed} / ${r.total} answered`),
+            r.carried > 0 && h("span", { class: "muted", title: "Foundation cards you answered right in another deck recently: they count as known until you answer them here" },
+              `· ${r.carried} carried over`)),
           bar(r.score)),
-        !quiz && h("button", { class: "small", title: "One card at a time, the weakest first; type your answer and let the AI check it",
-          onclick: startQuiz }, topic === "all" ? "Quiz me" : `Quiz me on ${topic}`)),
+        !quiz && h("div", { class: "stack-tight" },
+          h("button", { class: "small", title: "One card at a time, the weakest first; type your answer and let the AI check it",
+            onclick: () => startQuiz() }, topic === "all" ? "Quiz me" : `Quiz me on ${topic}`),
+          r.carried > 0 && h("button", { class: "small", title: "Only the cards carried over from other decks: a quick check that you still know them",
+            onclick: () => startQuiz((c) => c.credited) }, `Recheck ${r.carried} carried over`))),
       h("div", { class: "small muted" }, split, weak));
   };
 
@@ -123,6 +142,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
           c.layer === "foundation" && h("span", { class: "small muted", title: "The field's general knowledge, whatever the company" }, "foundation"),
           h("span", { class: "spacer" }),
           flagged(c) && h("span", { class: "chip bad", title: "You flagged it: it doesn't count in the score" }, "👎 flagged"),
+          !flagged(c) && elsewhereChip(c),
           !flagged(c) && c.review && h("span", { class: `chip ${vCls}`, title: c.review.by === "ai" ? "Checked by the AI" : "Marked by you" },
             vLabel + (c.review.by === "ai" ? " · AI" : ""))),
         h("div", { class: "fc-q", dir: "auto" }, c.question)),
@@ -140,11 +160,14 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
   };
 
   // ----------------------------------------------------------------- quiz
-  const startQuiz = () => {
-    // the funnel: weakest first, and within each, the field's foundations before this company's applied cards
-    const order = { missed: 0, undefined: 1, partly: 2, knew: 3 };
-    const rank = (c) => order[c.review?.verdict] * 2 + (c.layer === "foundation" ? 0 : 1);
-    const queue = shown().filter((c) => !flagged(c)).sort((a, b) => rank(a) - rank(b) || a.n - b.n).map((c) => c.n);
+  const startQuiz = (only = null) => {
+    // the funnel: weakest first (cards carried over from another deck after the ones never answered), and within
+    // each, the field's foundations before this company's applied cards
+    const order = { missed: 0, undefined: 1, partly: 2, knew: 4 };
+    const rank = (c) => (c.credited ? 3 : order[c.review?.verdict]) * 2 + (c.layer === "foundation" ? 0 : 1);
+    const pool = only ? deck.cards.filter((c) => topic === "all" || c.topic === topic) : shown();  // a recheck ignores "to review"
+    const queue = pool.filter((c) => !flagged(c) && (!only || only(c)))
+      .sort((a, b) => rank(a) - rank(b) || a.n - b.n).map((c) => c.n);
     if (!queue.length) return toast("No card to quiz in this view", true);
     quiz = { queue, i: 0, answer: "", revealed: false, review: null };
     draw();
@@ -201,7 +224,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     }
     // categories (the domains, then the company, role and behavioral themes), each with how many cards are known
     const topics = [...new Set(deck.cards.map((c) => c.topic))];
-    const known = (cards) => cards.filter((c) => c.review?.verdict === "knew").length;
+    const known = (cards) => cards.filter((c) => c.review?.verdict === "knew" || (!c.review && c.credited)).length;
     const tab = (id, label, all) => {
       const cards = all.filter((c) => !flagged(c));  // flagged cards don't count
       return h("button", { class: `small chip${topic === id ? " on" : ""}`, onclick: () => { topic = id; draw(); } },

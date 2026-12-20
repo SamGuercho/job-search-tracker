@@ -4,7 +4,10 @@ interview: the company and its product, the role, the technical notions the job 
 For each card the user either marks themself (knew it, partly, missed), or types an answer and lets the cheap model
 check it against the expected answer and its key points. The latest answer per card counts. The readiness score of
 the interview is the share of the deck known: knew = 1, partly = 0.5, missed or not answered yet = 0, so it only
-rises by going through the deck. A card the user flagged 👎 (irrelevant, wrong answer…) leaves the score, and goes
+rises by going through the deck. One exception, `carried`: a foundation card not answered here whose concept the
+user answered right in another deck, recently (card_index.elsewhere: under 14 days, or its saved card not due for
+review yet), counts as known until it is answered here; company, role, behavioral and applied cards never do, as
+they are about this company. A card the user flagged 👎 (irrelevant, wrong answer…) leaves the score, and goes
 to the review queue as a flag. It is split like the deck itself, a funnel: `qualified` is the score on the
 foundation cards (the field's general knowledge: am I qualified for the role?), `fit` on the applied ones (the field
 in this company's situation, the company, the role: do I fit it?).
@@ -16,6 +19,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from .. import telemetry
+from ..logs import log
 from ..models import Flashcard, FlashcardBook, FlashcardRating, FlashcardReview
 from ..storage import UserDocument
 from . import companies, interviews, llm, prep
@@ -73,14 +77,25 @@ def _card(cards: list[Flashcard], ref: str | int) -> Flashcard:
     return found
 
 
-def readiness(cards: list[Flashcard], latest: dict[str, FlashcardReview]) -> dict:
-    """The share of the deck known (0-100), overall, per area and per topic."""
+def credited(card: Flashcard, latest: dict[str, FlashcardReview], elsewhere: dict[str, dict]) -> bool:
+    """A foundation card not answered in this deck whose concept was answered right elsewhere, recently enough
+    (card_index.elsewhere): it counts as known until it is answered here."""
+    key = _key(card.question)
+    return card.layer == "foundation" and key not in latest and bool(elsewhere.get(key, {}).get("fresh"))
+
+
+def readiness(cards: list[Flashcard], latest: dict[str, FlashcardReview], elsewhere: dict[str, dict] | None = None) -> dict:
+    """The share of the deck known (0-100), overall, per area and per topic. `carried`: foundation cards counted as
+    known from another deck (`credited`)."""
+    elsewhere = elsewhere or {}
+
     def score(group: list[Flashcard]) -> dict:
         seen = [latest[_key(c.question)] for c in group if _key(c.question) in latest]
-        pts = sum(POINTS[r.verdict] for r in seen)
+        carried = sum(credited(c, latest, elsewhere) for c in group)
+        pts = sum(POINTS[r.verdict] for r in seen) + carried
         return {"score": round(100 * pts / len(group)) if group else 0, "total": len(group), "reviewed": len(seen),
                 "knew": sum(r.verdict == "knew" for r in seen), "partly": sum(r.verdict == "partly" for r in seen),
-                "missed": sum(r.verdict == "missed" for r in seen)}
+                "missed": sum(r.verdict == "missed" for r in seen), "carried": carried}
     overall = score(cards)
     overall["level"] = ("none" if not cards else "ready" if overall["score"] >= READY
                         else "close" if overall["score"] >= CLOSE else "not_yet")
@@ -100,6 +115,7 @@ def deck(company: str, step: str) -> dict:
     c = companies.resolve(company)
     node = interviews.step_node(c, step)
     cards, latest, ratings = _cards(c.id, node.id), _latest(c.id, node.id), _ratings(c.id, node.id)
+    seen_elsewhere = _elsewhere(c.id, node.id)
     p = prep.get(c.id, step=node.id)
     domains = list(p.step_result.domains) if p and p.status == "done" and p.step_result else []
     from . import research
@@ -116,9 +132,20 @@ def deck(company: str, step: str) -> dict:
     return {"company_id": c.id, "step": node.id, "step_name": node.name,
             "domains": [d.model_dump(mode="json") for d in domains],
             "cards": [{"n": i, **card.model_dump(mode="json"), "review": review(card), "rating": rating(card),
-                       "asked": _key(card.question) in asked}
+                       "asked": _key(card.question) in asked, "elsewhere": seen_elsewhere.get(_key(card.question)),
+                       "credited": credited(card, latest, seen_elsewhere)}
                       for i, card in enumerate(cards, 1)],
-            "readiness": readiness(_kept(cards, ratings), latest)}
+            "readiness": readiness(_kept(cards, ratings), latest, seen_elsewhere)}
+
+
+def _elsewhere(company_id: str, step_id: str) -> dict[str, dict]:
+    """card_index.elsewhere, or nothing if it fails (the deck still opens, scored on its own answers)."""
+    from . import card_index  # it reads the decks
+    try:
+        return card_index.elsewhere(company_id, step_id)
+    except Exception as e:
+        log.warning("Cards answered elsewhere unavailable: %s", e)
+        return {}
 
 
 def summary(company_id: str, step_id: str) -> dict | None:
@@ -126,8 +153,8 @@ def summary(company_id: str, step_id: str) -> dict | None:
     cards = _kept(_cards(company_id, step_id), _ratings(company_id, step_id))
     if not cards:
         return None
-    r = readiness(cards, _latest(company_id, step_id))
-    return {**{k: r[k] for k in ("score", "level", "total", "reviewed", "review_first")},
+    r = readiness(cards, _latest(company_id, step_id), _elsewhere(company_id, step_id))
+    return {**{k: r[k] for k in ("score", "level", "total", "reviewed", "carried", "review_first")},
             "qualified": r["qualified"] and r["qualified"]["score"], "fit": r["fit"] and r["fit"]["score"]}
 
 

@@ -70,7 +70,9 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
             h("span", { class: `chip ${LEVEL_CLS[r.level] || ""}` }, `ready ${r.score}%`),
             r.qualified != null && [h("span", { title: "Foundation cards: the field's general knowledge" }, `Qualified ${r.qualified}%`), "·",
               h("span", { title: "Applied cards: this company's situation, the company and the role" }, `Fit ${r.fit}%`)],
-            h("span", { class: "muted" }, `${r.reviewed} / ${r.total} cards answered`)),
+            h("span", { class: "muted" }, `${r.reviewed} / ${r.total} cards answered`),
+            r.carried > 0 && h("span", { class: "muted", title: "Foundation cards you answered right in another deck recently: they count as known until you answer them here" },
+              `· ${r.carried} carried over`)),
           r.reviewed > 0 && r.review_first?.length > 0 && h("div", { class: "small muted" }, "Review first: ", r.review_first.slice(0, 3).join(", "))]
             : h("div", { class: "small muted", style: "margin-top:6px" }, next.prep === "done"
               ? "No flashcards in this prep yet: prepare it again to get a deck and a readiness score."

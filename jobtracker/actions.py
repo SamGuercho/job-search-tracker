@@ -291,9 +291,12 @@ def flashcards_get(company: str, step: str):
     role, technical, behavioral), `topic`, `question`, expected `answer`, `key_points`, `basis` (where the answer
     comes from; "guess" = an assumption) and its latest `review` (verdict knew / partly / missed, by self or ai).
     `readiness`: how ready the user is for this interview (score 0-100 = share of the deck known, per area and
-    topic, `review_first`: the weakest topics). To quiz the user: ask one card's question at a time (weakest topics
-    and unanswered cards first), wait for their answer, then flashcards.check it (or flashcards.mark if they say
-    they knew it or not), show the expected answer and the feedback."""
+    topic, `review_first`: the weakest topics; `carried`: cards counted as known from another deck). Each card's
+    `elsewhere`: the latest answer to the same concept in another deck (state, fresh, company or step_name, at), and
+    `credited`: a foundation card counted as known from it until answered here. To quiz the user: ask one card's
+    question at a time (weakest topics and unanswered cards first, credited cards last), wait for their answer, then
+    flashcards.check it (or flashcards.mark if they say they knew it or not), show the expected answer and the
+    feedback."""
     return flashcards.deck(company, step)
 
 
