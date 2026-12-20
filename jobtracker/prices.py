@@ -18,6 +18,9 @@ PRICES: dict[str, dict[str, float]] = {
     "openai/gpt-5.4-mini": {"input": 0.75, "cached_input": 0.075, "output": 4.50},
     # (short context: requests above 272K input tokens cost 2x input, 1.5x output; checked 2026-12-19)
     "openai/gpt-5.4": {"input": 2.50, "cached_input": 0.25, "output": 15.00},
+    # OpenAI embeddings (input only; checked 2026-12-20)
+    "openai/text-embedding-3-large": {"input": 0.13, "output": 0},
+    "openai/text-embedding-3-small": {"input": 0.02, "output": 0},
     # OpenAI transcription (estimated per minute of audio, as listed by OpenAI)
     "openai/gpt-4o-transcribe-diarize": {"per_minute": 0.006},
     "openai/gpt-transcribe": {"per_minute": 0.0045},
