@@ -11,9 +11,9 @@ The plan follows the results:
 - other subjects the job needs: the user can ask for a rehearsal on each, found or written the same way.
 Nothing is added, skipped or written before the user says so.
 
-The user picks every slot: slots() proposes them in order (study hours of the Profile, a night between two sessions,
-before the interview), schedule() books the choice. The app can't read the user's calendar: it only avoids their
-working hours, their interviews and the sessions planned here.
+The user picks every slot: slots() proposes them in order (free hours of the Profile, a night between two sessions,
+before the interview), schedule() books the choice. The app can't read the user's calendar: it only uses the
+hours they left free, and avoids their interviews and the sessions planned here.
 """
 from __future__ import annotations
 
@@ -45,8 +45,8 @@ MAX_OPTIONS = 10       # slots offered per session (at most 2 a day)
 QUESTIONS = {"live_coding": (1, 2), "system_design": (1, 1), "case_study": (1, 1), "take_home": (1, 1)}
 CONVERSATION = (2, 6)  # the other formats
 
-CALENDAR_NOTE = ("Ezri can't see your calendar: it only avoids your working hours, your interviews and the sessions "
-                 "planned here.")
+CALENDAR_NOTE = ("Ezri can't see your calendar: it only uses the free hours of your Profile, and avoids your "
+                 "interviews and the sessions planned here.")
 PASSED = "yes"
 
 

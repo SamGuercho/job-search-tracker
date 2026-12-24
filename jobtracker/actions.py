@@ -1230,9 +1230,9 @@ def profile_update(first_name: Optional[str] = None, last_name: Optional[str] = 
     last_name), greeting name,
     what they look for (target roles, seniority, locations, work models, max commute: jobs outside get a
     warning), salary expectation (default for new applications), notice period, available from (YYYY-MM-DD),
-    interview prep language, weekly goals (applications, practice answers), and `study`: working hours (never
-    used for study), study hours on work days, weekend days (Python weekdays, Monday = 0; default Friday and
-    Saturday), whether they're free to study on weekends and when, and the most study per day (minutes)."""
+    interview prep language, weekly goals (applications, practice answers), and `study`: `free`, the hours
+    they can study on each day of the week, {"mon": ["07:00-08:30", "19:00-22:00"], ..., "sun": []} (only the days
+    given change; [] = never that day; any other hour is never proposed), and `max_per_day_min`."""
     return profile.update(first_name=first_name, last_name=last_name, name=name, linkedin=linkedin,
                           github=github, website=website, email=email, phone=phone, location=location,
                           preferred_name=preferred_name, target_roles=target_roles,

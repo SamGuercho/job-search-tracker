@@ -124,8 +124,9 @@ PLAYBOOKS: dict[str, Playbook] = {
   check, another interview on the subject not passed) and offer them; training.add_interview and training.skip only
   once the user agrees. "Schedule the exercises" or one topic to learn -> learning.propose, show the slots (day, time,
   minutes, any that fall after the interview or don't fit), and book them with learning.accept once the user agrees.
-  No study hours yet: ask for their working hours, when they can study on work days, whether they're free on
-  weekends (Friday and Saturday by default) and how much per day, and save them with profile.update(study=...).
+  No free hours yet: ask when they can study on each day of the week (days can differ) and how much per day at most,
+  and save it with profile.update(study={"free": {"mon": ["19:00-22:00"], ...}}). They can also paint their week on the
+  Profile page.
   "Start my study session <id>" -> learning.session and follow its `instructions` exactly; log the answer with
   practice.record and its `session` id. A check NEVER reuses the exercise: new questions that must cover the
   points missed last time. After any practice.record, read its `learning` field and tell the user what comes next

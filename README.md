@@ -310,8 +310,8 @@ Once an interview has its flashcards, **📅 Schedule my prep** (its *Schedule* 
 3. **Flashcards check**: the length of session 1 + 30 minutes to go over what is still missed.
 
 Ezri proposes the dates in order, at least a night apart, in your study hours, and you choose each slot (or type
-another time); the later sessions follow. It can't see your calendar: it only avoids your working hours, your
-interviews and what is already planned in Ezri. Booked sessions show on Today and in the calendar feed. A missed
+another time); the later sessions follow. It can't see your calendar: it only uses the free hours of your
+Profile, and avoids your interviews and what is already planned in Ezri. Booked sessions show on Today and in the calendar feed. A missed
 one asks for a new slot. Today also offers **📅 Schedule my prep** for an interview that has flashcards but no plan,
 and lists the sessions still without a slot. **Add to calendar**, under the booked sessions, gives one `.ics` file with
 all of them, or a Google Calendar link for each.
@@ -337,9 +337,9 @@ days later, and **check 2** three or four days after check 1. A 3rd check is add
 7/10 or drops 2 points below check 1. Checks ask new questions, never the exercise again, and must cover the
 rubric points you missed last time.
 
-Slots are proposed between now and the interview, only in your study hours (**Profile → Working and study
-hours**: working hours, weekend days, Friday and Saturday by default, whether you study on weekends, and the most
-per day), never in working hours or around interviews. You accept them (untick what you don't want); they then
+Slots are proposed between now and the interview, only in your free hours (**Profile → When you can study**: a
+grid of the week where you paint, day by day, the hours you are free; the others are never proposed), at most so many
+minutes a day, and never around interviews. You accept them (untick what you don't want); they then
 show on Today with **Start** (opens the session with the assistant) and **Move**, and in the calendar feed. A
 missed session moves to the next free slot by itself. Practice answers that show a notion new to you (a first
 score below 7, or a first 7+ after low scores) suggest two checks on Today.

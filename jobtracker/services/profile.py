@@ -4,8 +4,8 @@ Name, email, phone, location, LinkedIn, GitHub and website are edited here (the 
 CV's header: they are stored on the master CV profile, so the CV reads them from one place. Everything else lives in
 profile.json: the greeting name, target roles, places and work models (jobs outside them get a warning, see
 fit()), salary expectation (the default for new applications), notice period and start date, the default
-language of interview preps, weekly goals (shown on Today), and working and study hours (study sessions are
-planned in them, services/learning.py). The assistant gets a short summary (context()).
+language of interview preps, weekly goals (shown on Today), and the free hours of each day of the week (study sessions
+are planned in them, services/learning.py). The assistant gets a short summary (context()).
 """
 from __future__ import annotations
 
@@ -67,10 +67,12 @@ def update(name: str | None = None, linkedin: str | None = None, first_name: str
                     v = v.model_copy(update={g: max(0, min(getattr(v, g), 100))
                                              for g in ("applications", "practice_answers")})
                 elif k == "study":
-                    given = v.model_dump(exclude_unset=True) if hasattr(v, "model_dump") else v
+                    v = v if isinstance(v, StudyHours) else StudyHours.model_validate(v)
+                    given = v.model_dump(exclude_unset=True)
+                    if "free" in given:   # only the days sent change (an empty list clears a day)
+                        given["free"] = {**data["study"]["free"], **given["free"]}
                     v = StudyHours.model_validate({**data["study"], **given})
-                    v = v.model_copy(update={"max_per_day_min": max(15, min(v.max_per_day_min, 600)),
-                                             "weekend_days": sorted({d for d in v.weekend_days if 0 <= d <= 6})})
+                    v = v.model_copy(update={"max_per_day_min": max(15, min(v.max_per_day_min, 600))})
                 elif k == "max_commute_min":
                     v = max(0, int(v)) or None
                 data[k] = v if k in ("goals", "study") else _clean(v)

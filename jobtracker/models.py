@@ -1,6 +1,7 @@
 """Data models shared by storage, services, API and CLI."""
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Literal
 
@@ -271,20 +272,73 @@ class WeeklyGoals(BaseModel):
     practice_answers: int = 0    # practice answers per week
 
 
-HHMM = r"^(([01]\d|2[0-3]):[0-5]\d)?$"  # "19:30", or "" for not set
+WEEK = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")   # in the order of Python's weekday()
+
+
+def _minutes(hhmm: str) -> int:
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", hhmm.strip())
+    minutes = int(m[1]) * 60 + int(m[2]) if m and int(m[2]) < 60 else -1
+    if not 0 <= minutes <= 24 * 60:
+        raise ValueError(f"{hhmm!r} is not a time: use HH:MM, up to 24:00.")
+    return minutes
+
+
+def _free_ranges(ranges: list[str]) -> list[str]:
+    """Ranges sorted and merged, kept to quarter hours ("19:10-22:00" -> "19:15-22:00")."""
+    spans = []
+    for r in ranges:
+        start, dash, end = r.partition("-")
+        if not dash:
+            raise ValueError(f"{r!r} is not a range: use HH:MM-HH:MM.")
+        a, b = -(-_minutes(start) // 15) * 15, _minutes(end) // 15 * 15
+        if _minutes(end) <= _minutes(start):
+            raise ValueError(f"{r!r} ends before it starts: split a range that passes midnight between two days.")
+        if b > a:
+            spans.append((a, b))
+    out: list[list[int]] = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [f"{a // 60:02d}:{a % 60:02d}-{b // 60:02d}:{b % 60:02d}" for a, b in out]
 
 
 class StudyHours(BaseModel):
-    """When study sessions can be planned (services/learning.py). Times are local, "HH:MM"."""
-    work_start: str = Field("", pattern=HHMM)   # working hours on work days ("" = not working): never used for study
-    work_end: str = Field("", pattern=HHMM)
-    weekend_days: list[int] = [4, 5]            # Python weekdays (Monday = 0): Friday and Saturday
-    study_start: str = Field("", pattern=HHMM)  # when you can study on work days ("" = not set)
-    study_end: str = Field("", pattern=HHMM)
-    weekend_free: bool = False                  # you can also study on weekend days
-    weekend_start: str = Field("10:00", pattern=HHMM)
-    weekend_end: str = Field("14:00", pattern=HHMM)
-    max_per_day_min: int = 90                   # at most this much study a day
+    """When study sessions can be planned (services/learning.py): the free hours of each day of the week, local time.
+    Any other hour is never proposed."""
+    free: dict[str, list[str]] = {}   # "mon".."sun" -> ["07:00-08:30", "19:00-22:00"] (a day left out: not free)
+    max_per_day_min: int = 90         # at most this much study a day
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_work_and_weekend_hours(cls, data):
+        """Before the hours were per day: working hours, one range on work days and one on weekend days."""
+        if not isinstance(data, dict) or "free" in data or not ({"study_start", "weekend_free"} & data.keys()):
+            return data
+        def span(start, end):
+            return [f"{start}-{end}"] if start and end and end > start else []
+        week = {}
+        for n, day in enumerate(WEEK):
+            if n in data.get("weekend_days", [4, 5]):
+                week[day] = (span(data.get("weekend_start", "10:00"), data.get("weekend_end", "14:00"))
+                             if data.get("weekend_free") else [])
+                continue
+            start, end = data.get("study_start", ""), data.get("study_end", "")
+            work = data.get("work_start", ""), data.get("work_end", "")
+            if start and work[0] and work[1] > work[0] and start < work[1] and end > work[0]:   # work is cut out
+                week[day] = span(start, work[0]) + span(work[1], end)
+            else:
+                week[day] = span(start, end)
+        return {**data, "free": week}
+
+    @field_validator("free")
+    @classmethod
+    def _tidy(cls, free):
+        unknown = free.keys() - set(WEEK)
+        if unknown:
+            raise ValueError(f"Unknown day {sorted(unknown)[0]!r}: use {', '.join(WEEK)}.")
+        return {day: _free_ranges(free[day]) for day in WEEK if day in free}
 
 
 class UserProfile(BaseModel):

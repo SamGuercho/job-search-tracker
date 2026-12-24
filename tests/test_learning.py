@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from unittest import mock
 
 from jobtracker import registry
-from jobtracker.models import StudyHours
+from jobtracker.models import WEEK, StudyHours
 from jobtracker.services import calendar, companies, learning, prep, profile
 from tests.test_core import reset  # sets the temp data/output env vars first
 from tests.test_prep import EXERCISE, RESULT
@@ -12,8 +12,7 @@ from tests.test_prep import EXERCISE, RESULT
 SECOND = dict(EXERCISE, title="Design a metrics pipeline", topic="data pipelines", difficulty="hard",
               estimated_min=50)
 NOW = datetime.combine(date.today(), datetime.min.time()).replace(hour=7)
-EVENINGS = {"work_start": "09:00", "work_end": "18:00", "study_start": "19:00", "study_end": "22:00",
-            "weekend_days": [], "max_per_day_min": 90}
+EVENINGS = {"free": {day: ["19:00-22:00"] for day in WEEK}, "max_per_day_min": 90}
 
 
 class FixedNow(datetime):
@@ -27,20 +26,39 @@ def at(s):
 
 
 class HoursTests(unittest.TestCase):
-    def test_working_hours_are_cut_out_and_weekends_are_friday_saturday(self):
-        h = StudyHours(work_start="09:00", work_end="18:00", study_start="08:00", study_end="22:00")
-        sunday, friday = date(2026, 11, 22), date(2026, 11, 27)
-        self.assertEqual([(s.hour, e.hour) for s, e in learning.windows(sunday, h)], [(8, 9), (18, 22)])
-        self.assertEqual(learning.windows(friday, h), [])
-        h.weekend_free = True
-        self.assertEqual([(s.hour, e.hour) for s, e in learning.windows(friday, h)], [(10, 14)])
+    def test_each_day_has_its_own_free_hours(self):
+        h = StudyHours(free={"sun": ["18:00-24:00", "07:30-09:00"], "mon": [], "fri": ["10:00-12:00", "11:00-14:00"]})
+        sunday = date(2026, 11, 22)
+        self.assertEqual([(s.isoformat()[5:16], e.isoformat()[5:16]) for s, e in learning.windows(sunday, h)],
+                         [("11-22T07:30", "11-22T09:00"), ("11-22T18:00", "11-23T00:00")])
+        self.assertEqual([learning.windows(sunday + timedelta(days=d), h) for d in (1, 2)], [[], []])   # cleared, not set
+        self.assertEqual(h.free["fri"], ["10:00-14:00"])   # overlapping ranges are merged
+        self.assertTrue(learning.hours_set(h))
+        self.assertFalse(learning.hours_set(StudyHours(free={"mon": []})))
 
-    def test_profile_keeps_the_hours_not_given(self):
+    def test_ranges_are_checked_and_kept_to_quarter_hours(self):
+        self.assertEqual(StudyHours(free={"tue": ["19:10-21:50"]}).free, {"tue": ["19:15-21:45"]})
+        for bad in ({"tue": ["22:00-07:00"]}, {"tue": ["9-10"]}, {"tue": ["10:00-25:00"]}, {"tuesday": ["10:00-11:00"]}):
+            with self.assertRaises(ValueError):
+                StudyHours(free=bad)
+
+    def test_hours_saved_before_they_were_per_day_are_converted(self):
+        old = {"work_start": "09:00", "work_end": "18:00", "weekend_days": [4, 5], "study_start": "08:00",
+               "study_end": "22:00", "weekend_free": True, "weekend_start": "10:00", "weekend_end": "14:00",
+               "max_per_day_min": 120}
+        h = StudyHours.model_validate(old)
+        self.assertEqual((h.free["sun"], h.free["fri"], h.max_per_day_min),
+                         (["08:00-09:00", "18:00-22:00"], ["10:00-14:00"], 120))
+        self.assertEqual(StudyHours.model_validate({**old, "weekend_free": False}).free["sat"], [])
+        self.assertFalse(learning.hours_set(StudyHours.model_validate({**old, "study_start": "", "weekend_free": False})))
+        self.assertEqual(StudyHours.model_validate(h.model_dump()), h)   # saved again as it is
+
+    def test_profile_keeps_the_days_not_given(self):
         reset()
-        profile.update(study={"study_start": "20:00", "study_end": "22:30"})
-        profile.update(study={"weekend_free": True})
+        profile.update(study={"free": {"mon": ["20:00-22:30"], "tue": ["20:00-22:30"]}, "max_per_day_min": 60})
+        profile.update(study={"free": {"tue": []}})
         s = profile.settings().study
-        self.assertEqual((s.study_start, s.weekend_free, s.weekend_days), ("20:00", True, [4, 5]))
+        self.assertEqual((s.free, s.max_per_day_min), ({"mon": ["20:00-22:30"], "tue": []}, 60))
 
 
 class CourseTests(unittest.TestCase):
@@ -89,10 +107,10 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(learning.agenda()["today"] + learning.agenda()["upcoming"], [])  # nothing booked yet
 
     def test_no_room_says_so(self):
-        self.hours(study_start="19:00", study_end="19:30")
+        self.hours(free={day: ["19:00-19:30"] for day in WEEK})
         r = registry.run("learning.propose", {"company": "Nimbus"})
         self.assertGreater(r["unplaced"], 0)
-        self.assertIn("weekends are off", r["note"])
+        self.assertIn("free more hours", r["note"])
 
     def test_accept_books_and_feeds_the_calendar(self):
         self.propose()

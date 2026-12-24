@@ -652,7 +652,21 @@ body.is-offline main { padding-top: 8px; }
 .training-proposal { border-left: 3px solid var(--accent); }
 .rehearsal-run { border-top: 1px solid var(--border); padding-top: 10px; }
 @media (max-width: 760px) { .slot-pick .chip.pick { padding: 7px 12px; } }
-.day-picks { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The free hours of the week (Profile): a column per day, painted by dragging */
+.week-grid { display: grid; grid-template-columns: 46px repeat(7, minmax(0, 1fr)); gap: 2px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.week-grid button { min-width: 0; min-height: 0; border: 0; padding: 0; font: inherit; font-size: 12px; }
+.week-head { background: none; color: var(--text); font-weight: 600 !important; height: 28px; justify-content: center; text-align: center; }
+.week-hour { background: none; color: var(--muted); justify-content: flex-end; text-align: end; padding-inline-end: 6px !important; line-height: 1; }
+.week-head:hover, .week-hour:hover { color: var(--accent); }
+.week-grid .week-cell { height: 26px; }
+.week-grid.half .week-cell { height: 20px; }
+.week-cell { border-radius: 4px; cursor: pointer; background: repeating-linear-gradient(135deg, var(--grey-soft) 0 5px, var(--surface-2) 5px 8px); }
+.week-cell[data-s="on"] { background: var(--green); }
+.week-cell[data-s="part"] { background: linear-gradient(135deg, var(--green) 50%, var(--grey-soft) 50%); }
+.week-grid .week-cell:hover { filter: brightness(.93); }
+.week-grid .week-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.week-key { display: inline-flex; align-items: center; gap: 5px; }
+.week-key .week-cell { width: 16px; height: 16px; cursor: default; }
 
 /* "How did you hear?" after entering news, and the missed-email sheet */
 .heard-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; margin: 0 0 8px; border-radius: 8px; background: var(--accent-soft); }

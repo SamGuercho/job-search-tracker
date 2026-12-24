@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from jobtracker import registry
 from jobtracker.api import app
-from jobtracker.models import JobMatch, MockInterview, MockInterviewResult, Requirement
+from jobtracker.models import WEEK, JobMatch, MockInterview, MockInterviewResult, Requirement
 from jobtracker.services import calendar, companies, flashcards, learning, prep, profile, training
 from tests.test_core import reset  # sets the temp data/output env vars first
 from tests.test_flashcards import card
@@ -17,8 +17,7 @@ from tests.test_prep import EXERCISE
 
 STEP_NAME = "Technical interview"
 NOW = datetime.combine(date.today(), datetime.min.time()).replace(hour=7)
-EVENINGS = {"work_start": "09:00", "work_end": "18:00", "study_start": "19:00", "study_end": "22:00",
-            "weekend_days": [], "max_per_day_min": 90}
+EVENINGS = {"free": {day: ["19:00-22:00"] for day in WEEK}, "max_per_day_min": 90}
 DOMAINS = [{"name": n, "priority": p, "why": "the job", "syllabus": s} for n, p, s in [
     ("Payroll law", "must", ["overtime rules", "leave accrual"]), ("Spreadsheets", "important", ["lookup formulas"]),
     ("Tax filing", "must", ["withholding"])]]
@@ -216,7 +215,7 @@ class TrainingTests(unittest.TestCase):
         self.assertTrue(check["after_interview"] or check["same_day"])
 
     def test_without_study_hours_the_user_types_the_times(self):
-        reset_hours = dict(EVENINGS, study_start="", study_end="")
+        reset_hours = dict(EVENINGS, free=dict.fromkeys(WEEK, []))
         profile.update(study=reset_hours)
         r = self.run_("slots")
         self.assertEqual((r["hours_set"], r["unplaced"]), (False, 3))

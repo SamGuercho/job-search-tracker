@@ -15,16 +15,15 @@ missed. Checks may fall after the interview when there is no room before (before
 New notions: a practice answer on a topic never practised that scores below 7, or the first score of 7+ after
 lower ones, makes a *suggested* course: the practice counts as the teach, and checks are offered.
 
-Free slots: your study hours (Profile), minus working hours, interviews (with a margin) and sessions already
-planned, at most `max_per_day_min` of study a day. Weekend days are the profile's (Friday and Saturday by
-default). A session that was missed moves itself to the next free slot (reflow()).
+Free slots: the free hours of each day of the week (Profile), minus interviews (with a margin) and sessions already
+planned, at most `max_per_day_min` of study a day. A session that was missed moves itself to the next free slot (reflow()).
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 
-from ..models import Course, LearningBook, PracticeAttempt, StudyHours, StudySession
+from ..models import WEEK, Course, LearningBook, PracticeAttempt, StudyHours, StudySession
 from ..storage import UserDocument
 from . import calendar, companies, practice, prep, profile, stories
 
@@ -82,7 +81,7 @@ def estimate(exercise) -> int:
 
 
 def hours_set(h: StudyHours) -> bool:
-    return bool(h.study_start and h.study_end) or h.weekend_free
+    return any(h.free.values())
 
 
 def next_interview(company_id: str) -> tuple[str | None, str]:
@@ -96,19 +95,12 @@ def next_interview(company_id: str) -> tuple[str | None, str]:
 # ------------------------------------------------------------------ planner
 
 def windows(day: date, h: StudyHours) -> list[tuple[datetime, datetime]]:
-    """When you can study that day: the study hours (weekend ones on weekend days), minus working hours."""
-    if day.weekday() in h.weekend_days:
-        if not h.weekend_free:
-            return []
-        start, end, work = h.weekend_start, h.weekend_end, None
-    else:
-        start, end = h.study_start, h.study_end
-        work = (h.work_start, h.work_end) if h.work_start and h.work_end else None
-    if not (start and end) or end <= start:
-        return []
-    out = [(_hm(day, start), _hm(day, end))]
-    if work and work[1] > work[0]:
-        out = _subtract(out, [(_hm(day, work[0]), _hm(day, work[1]))])
+    """When you can study that day: the free hours of that day of the week."""
+    midnight = datetime.combine(day, time(0))
+    out = []
+    for r in h.free.get(WEEK[day.weekday()], []):
+        start, end = (timedelta(hours=int(t[:2]), minutes=int(t[3:])) for t in r.split("-"))   # (the end may be 24:00)
+        out.append((midnight + start, midnight + end))
     return out
 
 
@@ -281,7 +273,7 @@ def _find_course(book: LearningBook, course_id: str) -> Course:
 def _need_hours() -> StudyHours:
     h = profile.settings().study
     if not hours_set(h):
-        raise ValueError("Set your working and study hours on the Profile page first: sessions are planned in them.")
+        raise ValueError("Choose your free hours on the Profile page first: sessions are planned in them.")
     return h
 
 
@@ -329,7 +321,7 @@ def propose(company: str, exercises: list[str] | None = None) -> dict:
     note = ""
     if unplaced:
         note = (f"{unplaced} session(s) don't fit before {'the interview' if due else 'the next 30 days'}: add study "
-                f"time{'' if h.weekend_free else ' (weekends are off)'} or raise the daily maximum on your Profile.")
+                f"time: free more hours or raise the daily maximum on your Profile.")
     elif after:
         note = f"{after} check(s) fall after the interview: there is no room before it (before is better)."
     return {"company": c.name, "company_id": c.id, "due": due, "due_step": step, "courses": views,
