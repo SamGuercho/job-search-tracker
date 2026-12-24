@@ -44,11 +44,12 @@ New-NetFirewallRule -DisplayName "JobSearch llama-server" -Direction Inbound -Pr
 # 3. The model server: at boot, as SYSTEM (no login needed), restarted if the script itself dies
 $here = $PSScriptRoot
 Copy-Item (Join-Path $here "start-llama.ps1"), (Join-Path $here "keep-awake.ps1") $Dir -Force
+# (-DontStopIfGoingOnBatteries: else Windows ends the tasks for good when a laptop is unplugged, even for a second)
 $ps = "powershell.exe"
 $serverAction = New-ScheduledTaskAction -Execute $ps -Argument ("-NoProfile -ExecutionPolicy Bypass -File " +
     "`"$Dir\start-llama.ps1`" -Dir `"$Dir`" -Base `"$Base`" -Adapter `"$Adapter`" -Port $Port")
 $serverSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
-    -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries
+    -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName "JobSearch llama-server" -Force -Action $serverAction `
     -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $serverSettings `
     -Principal (New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest) | Out-Null
@@ -57,7 +58,7 @@ Register-ScheduledTask -TaskName "JobSearch llama-server" -Force -Action $server
 $awakeAction = New-ScheduledTaskAction -Execute $ps -Argument ("-NoProfile -ExecutionPolicy Bypass -File " +
     "`"$Dir\keep-awake.ps1`" -From $AwakeFrom -Until $AwakeUntil")
 $awakeSettings = New-ScheduledTaskSettingsSet -WakeToRun -ExecutionTimeLimit ([TimeSpan]::Zero) `
-    -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries
+    -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 $triggers = @((New-ScheduledTaskTrigger -Daily -At ("{0:D2}:00" -f $AwakeFrom)), (New-ScheduledTaskTrigger -AtStartup))
 Register-ScheduledTask -TaskName "JobSearch awake hours" -Force -Action $awakeAction -Trigger $triggers `
     -Settings $awakeSettings -Principal (New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest) | Out-Null
