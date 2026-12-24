@@ -316,8 +316,9 @@ one asks for a new slot. Today also offers **📅 Schedule my prep** for an inte
 and lists the sessions still without a slot. **Add to calendar**, under the booked sessions, gives one `.ics` file with
 all of them, or a Google Calendar link for each.
 
-Flashcards come in a random order, in a session as in **Quiz me**. Tap a category to leave it out or take it back,
-before or during the quiz: the cards of the others stay shuffled. In a session, the cards you leave out count as not
+Flashcards come in a random order, in session 1 as in **Quiz me**; the check asks the weakest first (missed, not
+answered, partly, then known), at random among equals. Tap a category to leave it out or take it back,
+before or during the quiz. In a session, the cards you leave out count as not
 known when you finish it.
 
 The plan then follows your results:

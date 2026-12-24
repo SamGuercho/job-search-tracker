@@ -51,11 +51,11 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
   let showFilter = false;   // the categories, unfolded during a quiz
   const flipped = new Set();
   // A training session on this deck (services/training.py): every card once, resumed where it was left
-  let run = null;    // {label, left: Set(n), total}
+  let run = null;    // {label, weakestFirst, left: Set(n), total}
   const beginRun = async () => {
     const r = await attempt(() => call("training.start", { session }));
     if (!r) { session = ""; return draw(); }
-    run = { label: r.label, left: new Set(r.todo), total: r.total };
+    run = { label: r.label, weakestFirst: r.kind === "check", left: new Set(r.todo), total: r.total };
     if (!run.left.size) return finishRun();
     startQuiz((c) => run.left.has(c.n));
   };
@@ -197,11 +197,18 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
   };
 
   // ----------------------------------------------------------------- quiz
+  // The check (the last session) starts with what you know least, by your last answers; random among equals
+  const WEAKNESS = { missed: 0, undefined: 1, partly: 2, knew: 4 };
+  const weakness = (n) => {
+    const c = deck.cards.find((x) => x.n === n);
+    return c.credited ? 3 : WEAKNESS[c.review?.verdict];
+  };
+  const ordered = (cards) => (run?.weakestFirst ? shuffled(cards).sort((a, b) => weakness(a) - weakness(b)) : shuffled(cards));
   // Cards come in a random order, among the categories kept. `only` narrows it further (a recheck, a training
   // session's cards left) and ignores "only to review".
   const candidates = (only) => (only ? deck.cards.filter((c) => inTopic(c) && only(c)) : shown()).filter((c) => !flagged(c)).map((c) => c.n);
   const startQuiz = (only = null) => {
-    const queue = shuffled(candidates(only));
+    const queue = ordered(candidates(only));
     if (!queue.length) return toast("No card to quiz in this view", true);
     quiz = { queue, i: 0, only, answer: "", revealed: false, review: null };
     draw();
@@ -211,7 +218,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     const seen = quiz.queue.slice(0, quiz.i);
     const current = deck.cards.find((c) => c.n === quiz.queue[quiz.i]);
     const keep = current && inTopic(current) ? [current.n] : [];
-    const rest = shuffled(candidates(quiz.only).filter((n) => !seen.includes(n) && !keep.includes(n)));
+    const rest = ordered(candidates(quiz.only).filter((n) => !seen.includes(n) && !keep.includes(n)));
     quiz = { ...quiz, queue: [...seen, ...keep, ...rest], ...(keep.length ? {} : { answer: "", revealed: false, review: null }) };
   };
   const quizBlock = () => {
