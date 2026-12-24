@@ -298,17 +298,41 @@ export function usd(v) {
   return `$${v < 0.1 ? v.toFixed(3) : v.toFixed(2)}`;
 }
 
+/** The link that opens an event of the server (title, start, end, all_day, location, description) in Google Calendar. */
+function googleEvent(e, details) {
+  const compact = (v) => v.replace(/[-:]/g, "");  // 2026-12-01T14:30 -> 20261201T1430(00)
+  const dates = e.all_day ? `${compact(e.start)}/${compact(e.end)}` : `${compact(e.start)}00/${compact(e.end)}00`;
+  return "https://calendar.google.com/calendar/render?action=TEMPLATE"
+    + `&text=${encodeURIComponent(e.title)}&dates=${dates}&details=${encodeURIComponent(details)}`
+    + `&location=${encodeURIComponent(e.location || "")}`;
+}
+
+/** "Add to calendar" sheet for the sessions booked to prepare an interview: one file with all of them, or each one in
+ *  Google Calendar (its links hold one event). */
+export async function addSessionsToCalendar(companyId, stepId) {
+  const { call } = await import("./api.js");
+  let events;
+  try { events = await call("training.calendar", { company: companyId, step: stepId }); } catch (err) { return toast(err.message, true); }
+  if (!events.length) return toast("No session to add: choose their slots first", true);
+  const page = `${location.origin}/#/company/${companyId}/prep/${stepId}?tab=plan`;
+  const close = modal("Add to calendar", h("div", { class: "more-list" },
+    h("a", { href: `/api/calendar/training.ics?company=${encodeURIComponent(companyId)}&step=${encodeURIComponent(stepId)}`, onclick: () => setTimeout(() => close(), 300) },
+      h("b", {}, "Apple Calendar, Outlook, other"), h("span", { class: "small muted" }, `Downloads ${events.length === 1 ? "the session" : `all ${events.length} sessions`} in one file (.ics)`)),
+    events.map((e) => {
+      const added = h("span", { class: "small muted" }, formatSlot(e.start));
+      return h("a", { href: googleEvent(e, `${e.description}\n\nStart it here: ${page}`), target: "_blank", rel: "noopener",
+        onclick: () => { added.textContent = `${formatSlot(e.start)} · opened`; } },
+        h("b", { dir: "auto" }, `Google Calendar: ${e.title}`), added);
+    }),
+    h("p", { class: "small muted" }, "If you change a slot later, add it again: the file updates the event in most calendars; in Google Calendar, delete the old one.")));
+}
+
 /** "Add to calendar" sheet for a scheduled step: Google Calendar, or an .ics file (Apple Calendar, Outlook…). */
 export async function addToCalendar(companyId, stepId) {
   const { call } = await import("./api.js");
   let e;
   try { e = await call("calendar.event", { company: companyId, step: stepId }); } catch (err) { return toast(err.message, true); }
-  const compact = (v) => v.replace(/[-:]/g, "");  // 2026-12-01T14:30 -> 20261201T1430(00)
-  const dates = e.all_day ? `${compact(e.start)}/${compact(e.end)}` : `${compact(e.start)}00/${compact(e.end)}00`;
-  const details = `${e.description}\n\nApplication, prep and notes: ${location.origin}/#/company/${companyId}`;
-  const google = "https://calendar.google.com/calendar/render?action=TEMPLATE"
-    + `&text=${encodeURIComponent(e.title)}&dates=${dates}&details=${encodeURIComponent(details)}`
-    + `&location=${encodeURIComponent(e.location || "")}`;
+  const google = googleEvent(e, `${e.description}\n\nApplication, prep and notes: ${location.origin}/#/company/${companyId}`);
   const ics = `/api/calendar/step.ics?company=${encodeURIComponent(companyId)}&step=${encodeURIComponent(stepId)}`;
   const when = e.all_day ? e.start : e.start.replace("T", " at ");
   const close = modal("Add to calendar", h("div", { class: "more-list" },

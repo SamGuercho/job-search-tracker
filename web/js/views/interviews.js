@@ -24,7 +24,7 @@ export const INTERVIEW_TABS = [["prep", "Prep"], ["plan", "Schedule"], ["cards",
 
 /** `step`: the interview's step id. `tab`: the tab to open first (default: Prep, or After once it is done);
  *  `onTab(key)` is told when the user switches; `onChange()` when its prep, notes or readiness changed. */
-export function interviewPanel(company, info, step, { language = () => "English", tab = null, quiz = false, session = "", review = false, onTab = () => {}, onChange = () => {} } = {}) {
+export function interviewPanel(company, info, step, { language = () => "English", tab = null, quiz = false, session = "", review = false, slots = false, onTab = () => {}, onChange = () => {} } = {}) {
   const root = h("div", { class: "interview-panel stack-tight" });
   const id = company.id;
   const path = location.hash.split("?")[0];
@@ -198,7 +198,7 @@ export function interviewPanel(company, info, step, { language = () => "English"
   };
 
   // ------------------------------------------------------------ sessions
-  const planBlock = (s) => plan ??= trainingBlock(company, s.step, { language, onChange });
+  const planBlock = (s) => plan ??= trainingBlock(company, s.step, { language, onChange, slots });
 
   // ------------------------------------------------------------ rehearsal
   const rehearseBlock = (s) => {

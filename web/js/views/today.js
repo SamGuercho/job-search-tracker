@@ -67,8 +67,9 @@ export async function renderToday(root) {
         i.prep.ready
           ? h("a", { class: "btn small primary", href: practiseHref(i) }, "Practise")
           : h("a", { class: "btn small", href: `#/company/${i.company_id}/prep/${i.step_id}` }, info.premium && i.prep.status !== "running" ? "Prepare" : "Open"),
+        i.to_schedule && h("a", { class: "btn small", href: `#/company/${i.company_id}/prep/${i.step_id}?tab=plan&slots=1` }, "📅 Schedule my prep"),
         i.prep.ready && h("a", { class: "btn small", href: `#/company/${i.company_id}/prep/${i.step_id}` }, "Review prep"),
-        h("button", { class: "small", onclick: () => addToCalendar(i.company_id, i.step_id) }, "📅"))));
+        h("button", { class: "small", title: "Add to calendar", onclick: () => addToCalendar(i.company_id, i.step_id) }, "📅"))));
 
   const trainFirst = (f) => f && h("a", { class: `card train-first ${f.readiness.level}`, href: f.prep.ready ? practiseHref(f) : `#/company/${f.company_id}/prep` },
     h("div", { class: "today-main" },
@@ -102,16 +103,18 @@ export async function renderToday(root) {
           } }, "No thanks"))));
   };
   // The sessions that prepare an interview (flashcards, rehearsal, check), and what their results call for
-  const training = { today: [], upcoming: [], missed: [], proposals: [], ...(study.training || {}) };
+  const training = { today: [], upcoming: [], missed: [], unscheduled: [], proposals: [], ...(study.training || {}) };
   const planHref = (s) => `#/company/${s.company_id}/prep/${s.step}?tab=plan`;
-  const trainingRow = (s, note, action) => h("div", { class: "study-row" },
+  const slotsHref = (s) => `${planHref(s)}&slots=1`;
+  const trainingRow = (s, note, action, href = planHref(s)) => h("div", { class: "study-row" },
     h("span", { class: "chip on" }, "Prep"),
     h("div", { class: "today-main" }, h("b", { dir: "auto" }, s.label || s.step_name),
       h("div", { class: "small muted", dir: "auto" }, note)),
-    h("div", { class: "row today-actions" }, h("a", { class: "btn small primary", href: planHref(s) }, action)));
+    h("div", { class: "row today-actions" }, h("a", { class: "btn small primary", href }, action)));
   const trainingRows = () => [
-    ...training.missed.map((s) => trainingRow(s, `Missed (${formatSlot(s.start)}) · ${s.company}`, "New slot")),
+    ...training.missed.map((s) => trainingRow(s, `Missed (${formatSlot(s.start)}) · ${s.company}`, "New slot", slotsHref(s))),
     ...training.today.map((s) => trainingRow(s, `${s.start.slice(11, 16)} · ${s.duration_min} min · ${s.company}`, "Open")),
+    ...training.unscheduled.map((s) => trainingRow({ ...s, label: s.labels.join(", ") }, `No slot yet · ${s.company}`, "Choose a slot", slotsHref(s))),
     ...training.proposals.map((p) => trainingRow({ ...p, label: "" }, `${p.company} · ${proposalText(p)}`, "See")),
     !training.today.length && training.upcoming[0] && h("div", { class: "small muted" }, "Next prep session: ",
       h("a", { href: planHref(training.upcoming[0]) }, `${training.upcoming[0].label} · ${training.upcoming[0].company}`), `, ${formatSlot(training.upcoming[0].start)}`),

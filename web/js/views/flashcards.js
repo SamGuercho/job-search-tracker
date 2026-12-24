@@ -15,6 +15,16 @@ const VERDICT_CHIP = { knew: ["✓ knew", "ok"], partly: ["~ partly", "warn"], m
 
 const PRIORITY = { must: ["must-have", "on"], important: ["important", ""], nice: ["nice to have", "unknown"] };
 
+/** A copy of the list in a random order (Fisher-Yates). */
+function shuffled(list) {
+  const out = [...list];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
 /** What the job needs: the domain map (each field, its priority, why, its syllabus), with the deck's score per
  *  domain when given (`scores`: topic -> {score, reviewed}). */
 export function domainList(domains, scores = null) {
@@ -32,9 +42,13 @@ export function domainList(domains, scores = null) {
 export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz = false, session = "", review = false } = {}) {
   const root = h("div", { class: "flashcards stack-tight" });
   let deck = null;
-  let topic = "all";
+  const out = new Set();   // the categories (card topics) left out
+  const topics = () => [...new Set(deck.cards.map((c) => c.topic))];
+  const kept = () => topics().filter((t) => !out.has(t));
+  const inTopic = (c) => !out.has(c.topic);
   let onlyToReview = review;
-  let quiz = null;   // {queue: [n…], i, answer, revealed, review}
+  let quiz = null;   // {queue: [n…], i, only, answer, revealed, review}
+  let showFilter = false;   // the categories, unfolded during a quiz
   const flipped = new Set();
   // A training session on this deck (services/training.py): every card once, resumed where it was left
   let run = null;    // {label, left: Set(n), total}
@@ -49,10 +63,15 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     if (await attempt(() => call("training.complete", { session }))) location.hash = `#/company/${companyId}/prep/${step}?tab=plan`;
     else draw();
   };
-  const runBar = () => run && !quiz && h("div", { class: "result card row wrap" },
-    h("span", { class: "small", style: "flex:1;min-width:180px" }, h("b", {}, run.label), ` · ${run.total - run.left.size} of ${run.total} cards answered. Finishing now counts the others as not known.`),
-    h("button", { class: "small primary", onclick: () => startQuiz((c) => run.left.has(c.n)) }, "Continue"),
+  const runBar = () => {
+    if (!run || quiz) return null;
+    const left = deck.cards.filter((c) => run.left.has(c.n) && !flagged(c));
+    const here = left.filter(inTopic).length;
+    return h("div", { class: "result card row wrap" },
+    h("span", { class: "small", style: "flex:1;min-width:180px" }, h("b", {}, run.label), ` · ${run.total - run.left.size} of ${run.total} cards answered. Finishing now counts the others as not known${here < left.length ? `, ${left.length - here} of them in the categories you left out` : ""}.`),
+    left.length > 0 && h("button", { class: "small primary", onclick: () => { if (!here) out.clear(); startQuiz((c) => run.left.has(c.n)); } }, here ? "Continue" : "Continue with all categories"),
     run.left.size < run.total && h("button", { class: "small", onclick: finishRun }, "Finish"));
+  };
 
   const set = (d) => { deck = d; onScore(d.readiness); draw(); };
   const load = async () => {
@@ -117,7 +136,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     }
     return h("span", { class: "chip warn", title: `${when} — not known yet there` }, `weak · ${where(e)}`);
   };
-  const shown = () => deck.cards.filter((c) => (topic === "all" || c.topic === topic) && (!onlyToReview || toReview(c)));
+  const shown = () => deck.cards.filter((c) => inTopic(c) && (!onlyToReview || toReview(c)));
 
   // ---------------------------------------------------------------- score
   const bar = (score) => h("div", { class: "fc-bar" }, h("div", { style: `width:${score}%` }));
@@ -139,8 +158,8 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
               `· ${r.carried} carried over`)),
           bar(r.score)),
         !quiz && h("div", { class: "stack-tight" },
-          h("button", { class: "small", title: "One card at a time, the weakest first; type your answer and let the AI check it",
-            onclick: () => startQuiz() }, topic === "all" ? "Quiz me" : `Quiz me on ${topic}`),
+          h("button", { class: "small", title: "One card at a time, in a random order; type your answer and let the AI check it",
+            onclick: () => startQuiz() }, !out.size || !kept().length ? "Quiz me" : `Quiz me on ${kept().length === 1 ? kept()[0] : `${kept().length} categories`}`),
           r.carried > 0 && h("button", { class: "small", title: "Only the cards carried over from other decks: a quick check that you still know them",
             onclick: () => startQuiz((c) => c.credited) }, `Recheck ${r.carried} carried over`))),
       h("div", { class: "small muted" }, split, weak));
@@ -156,7 +175,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     const guess = /guess/i.test(c.basis);
     el.append(h("div", { class: "fc-inner" },
       h("div", { class: "fc-face fc-front" },
-        h("div", { class: "row" }, topic === "all" && h("span", { class: `fc-tag area-${c.area}` }, c.topic),
+        h("div", { class: "row" }, kept().length !== 1 && h("span", { class: `fc-tag area-${c.area}` }, c.topic),
           c.layer === "foundation" && h("span", { class: "small muted", title: "The field's general knowledge, whatever the company" }, "foundation"),
           h("span", { class: "spacer" }),
           flagged(c) && h("span", { class: "chip bad", title: "You flagged it: it doesn't count in the score" }, "👎 flagged"),
@@ -178,20 +197,30 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
   };
 
   // ----------------------------------------------------------------- quiz
+  // Cards come in a random order, among the categories kept. `only` narrows it further (a recheck, a training
+  // session's cards left) and ignores "only to review".
+  const candidates = (only) => (only ? deck.cards.filter((c) => inTopic(c) && only(c)) : shown()).filter((c) => !flagged(c)).map((c) => c.n);
   const startQuiz = (only = null) => {
-    // the funnel: weakest first (cards carried over from another deck after the ones never answered), and within
-    // each, the field's foundations before this company's applied cards
-    const order = { missed: 0, undefined: 1, partly: 2, knew: 4 };
-    const rank = (c) => (c.credited ? 3 : order[c.review?.verdict]) * 2 + (c.layer === "foundation" ? 0 : 1);
-    const pool = only ? deck.cards.filter((c) => topic === "all" || c.topic === topic) : shown();  // a recheck ignores "to review"
-    const queue = pool.filter((c) => !flagged(c) && (!only || only(c)))
-      .sort((a, b) => rank(a) - rank(b) || a.n - b.n).map((c) => c.n);
+    const queue = shuffled(candidates(only));
     if (!queue.length) return toast("No card to quiz in this view", true);
-    quiz = { queue, i: 0, answer: "", revealed: false, review: null };
+    quiz = { queue, i: 0, only, answer: "", revealed: false, review: null };
     draw();
+  };
+  // The categories changed during a quiz: keep the card on screen when it still fits, and draw the next ones again
+  const requeue = () => {
+    const seen = quiz.queue.slice(0, quiz.i);
+    const current = deck.cards.find((c) => c.n === quiz.queue[quiz.i]);
+    const keep = current && inTopic(current) ? [current.n] : [];
+    const rest = shuffled(candidates(quiz.only).filter((n) => !seen.includes(n) && !keep.includes(n)));
+    quiz = { ...quiz, queue: [...seen, ...keep, ...rest], ...(keep.length ? {} : { answer: "", revealed: false, review: null }) };
   };
   const quizBlock = () => {
     const c = deck.cards.find((x) => x.n === quiz.queue[quiz.i]);
+    if (!c) {   // every card left is in a category left out
+      return h("div", { class: "fc-quiz stack-tight" }, h("div", { class: "row" },
+        h("span", { class: "small muted" }, "No card left in these categories."), h("span", { class: "spacer" }),
+        h("button", { class: "small", onclick: () => { quiz = null; draw(); } }, "Stop")));
+    }
     const area = h("textarea", { rows: 4, placeholder: "Your answer, as you would say it (optional: you can just reveal and mark yourself)" });
     area.value = quiz.answer;
     area.addEventListener("input", () => { quiz.answer = area.value; });
@@ -244,14 +273,20 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
       return mount(root, h("p", { class: "small muted" },
         "No flashcards yet: prepare this interview again to get its deck (the questions to check yourself on, with the expected answers)."));
     }
-    // categories (the domains, then the company, role and behavioral themes), each with how many cards are known
-    const topics = [...new Set(deck.cards.map((c) => c.topic))];
+    // categories (the domains, then the company, role and behavioral themes), each with how many cards are known.
+    // Tap one to leave it out or take it back, in the cards below and in the quiz.
+    const all = topics();
     const known = (cards) => cards.filter((c) => c.review?.verdict === "knew" || (!c.review && c.credited)).length;
-    const tab = (id, label, all) => {
-      const cards = all.filter((c) => !flagged(c));  // flagged cards don't count
-      return h("button", { class: `small chip${topic === id ? " on" : ""}`, onclick: () => { topic = id; draw(); } },
-        label, h("span", { class: "muted" }, ` ${known(cards)}/${cards.length}`));
+    const refilter = (change) => { change(); if (quiz) requeue(); draw(); };
+    const tab = (t) => {
+      const cards = deck.cards.filter((c) => c.topic === t && !flagged(c));  // flagged cards don't count
+      return h("button", { class: `small chip${out.has(t) ? "" : " on"}`, "aria-pressed": String(!out.has(t)),
+        title: out.has(t) ? "Left out: tap to take it back" : "Tap to leave it out",
+        onclick: () => refilter(() => (out.has(t) ? out.delete(t) : out.add(t))) },
+        t, h("span", { class: "muted" }, ` ${known(cards)}/${cards.length}`));
     };
+    const tabs = () => h("div", { class: "row wrap fc-tabs" }, all.map(tab),
+      link("All", () => refilter(() => out.clear())), link("None", () => refilter(() => all.forEach((t) => out.add(t)))));
     const link = (label, onclick) => h("button", { class: "link small", onclick }, label);
     mount(root,
       runBar(),
@@ -261,10 +296,10 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
         domainList(deck.domains, deck.readiness.by_topic),
         h("div", { class: "small", style: "margin-top:6px" }, "A field missing, or one you don't master? ",
           h("a", { href: `#/company/${companyId}/prep/research` }, "Research a new domain ›"))),
+      quiz && all.length > 1 && h("details", { open: showFilter, ontoggle: (e) => { showFilter = e.target.open; } },
+        h("summary", { class: "small" }, out.size ? `Categories: ${kept().length} of ${all.length}` : "Categories: all"), tabs()),
       quiz ? quizBlock() : [
-        topics.length > 1 && h("div", { class: "row wrap fc-tabs" },
-          tab("all", "All", deck.cards),
-          topics.map((t) => tab(t, t, deck.cards.filter((c) => c.topic === t)))),
+        all.length > 1 && tabs(),
         h("div", { class: "row small" },
           h("span", { class: "muted" }, "Tap a card to see the answer, then mark it."),
           h("label", { class: "fc-filter muted" }, h("input", { type: "checkbox", checked: onlyToReview,
@@ -281,7 +316,8 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
             if (d) set(d);
           })),
         shown().length ? h("div", { class: "fc-grid" }, shown().map(cardEl))
-          : h("p", { class: "small muted" }, "Every card here is known: untick “only to review” to see them all.")]);
+          : h("p", { class: "small muted" }, kept().length ? "Every card here is known: untick “only to review” to see them all."
+            : "No category chosen: tap the ones you want.")]);
   };
 
   draw();

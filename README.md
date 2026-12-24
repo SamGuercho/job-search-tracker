@@ -312,7 +312,13 @@ Once an interview has its flashcards, **📅 Schedule my prep** (its *Schedule* 
 Ezri proposes the dates in order, at least a night apart, in your study hours, and you choose each slot (or type
 another time); the later sessions follow. It can't see your calendar: it only avoids your working hours, your
 interviews and what is already planned in Ezri. Booked sessions show on Today and in the calendar feed. A missed
-one asks for a new slot.
+one asks for a new slot. Today also offers **📅 Schedule my prep** for an interview that has flashcards but no plan,
+and lists the sessions still without a slot. **Add to calendar**, under the booked sessions, gives one `.ics` file with
+all of them, or a Google Calendar link for each.
+
+Flashcards come in a random order, in a session as in **Quiz me**. Tap a category to leave it out or take it back,
+before or during the quiz: the cards of the others stay shuffled. In a session, the cards you leave out count as not
+known when you finish it.
 
 The plan then follows your results:
 

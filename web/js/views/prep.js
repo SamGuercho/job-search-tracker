@@ -309,7 +309,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
   const interviewSection = () => {
     const s = list.find((x) => x.step === current);
     panel ??= interviewPanel(company, info, current, {
-      language: () => prepLanguage, tab: tab || null, quiz: params.get("quiz") === "1", session: params.get("session") || "", review: params.get("review") === "1", onTab: setTab,
+      language: () => prepLanguage, tab: tab || null, quiz: params.get("quiz") === "1", session: params.get("session") || "", review: params.get("review") === "1", slots: params.get("slots") === "1", onTab: setTab,
       onChange: async () => {  // a prep finished, notes saved, a card answered: the banner and the nav follow
         list = await call("interview.list", { company: id }).catch(() => list);
         mountChrome();

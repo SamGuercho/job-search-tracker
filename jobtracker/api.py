@@ -27,7 +27,20 @@ from . import (
     registry,
     users,
 )
-from .services import assistant, calendar, keyword_trends, linkedin, llm, logos, mail, pdf, recordings, reminders, usage
+from .services import (
+    assistant,
+    calendar,
+    keyword_trends,
+    linkedin,
+    llm,
+    logos,
+    mail,
+    pdf,
+    recordings,
+    reminders,
+    training,
+    usage,
+)
 from .services.companies import NotFound
 from .services.cv_import import SUPPORTED
 from .services.llm import LLMUnavailable
@@ -213,6 +226,19 @@ def calendar_step(request: Request, company: str, step: str):
     safe = "".join(ch if ch.isalnum() or ch in " -_." else "_" for ch in name)
     return Response(text, media_type="text/calendar; charset=utf-8",
                     headers={"Content-Disposition": f'inline; filename="{safe}"'})
+
+
+@app.get("/api/calendar/training.ics")
+def calendar_training(request: Request, company: str, step: str):
+    """The sessions booked to prepare one interview, as calendar events in one file."""
+    try:
+        events = training.calendar_events(company, step, str(request.base_url))
+    except NotFound as e:
+        raise HTTPException(404, str(e)) from e
+    if not events:
+        raise HTTPException(400, "No session to add: choose their slots first.")
+    return Response(calendar.ics(events), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": 'inline; filename="Prep sessions.ics"'})
 
 
 @app.get("/api/calendar/interviews.ics")

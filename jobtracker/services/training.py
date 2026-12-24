@@ -715,6 +715,13 @@ def summary(company_id: str, step_id: str) -> dict | None:
     return {"left": len(left), "done": sum(1 for s in plan.sessions if s.state == "done"), "next": following}
 
 
+def to_schedule(company_id: str, node) -> bool:
+    """Whether to offer planning this interview: it has flashcards, is still to come, and has no plan yet."""
+    due = _due(node)
+    return (_find(store.load(), company_id, node.id) is None and not (due and due < datetime.now())
+            and bool(_deck(company_id, node.id)))
+
+
 def _open_plans() -> list[tuple[TrainingPlan, object, object]]:
     """(plan, company, step) of the applications still open."""
     known = {c.id: c for c in companies.list_companies() if c.status != "Rejected"}
@@ -728,10 +735,10 @@ def _open_plans() -> list[tuple[TrainingPlan, object, object]]:
 
 
 def agenda(days: int = 7) -> dict:
-    """For Today: the sessions booked in the coming days, those missed (to give a new slot), and what the results
-    call for."""
+    """For Today: the sessions booked in the coming days, those missed (to give a new slot), the interviews with
+    sessions that have no slot yet (`unscheduled`), and what the results call for."""
     now = datetime.now()
-    sessions, missed, proposals = [], [], []
+    sessions, missed, unscheduled, proposals = [], [], [], []
     for p, c, node in _open_plans():
         base = {"company_id": c.id, "company": c.name, "step": node.id, "step_name": node.name}
         for s in p.sessions:
@@ -745,11 +752,23 @@ def agenda(days: int = 7) -> dict:
         domains = _domains(c.id, node.id)
         due = _due(node)
         if not (due and due < now):
+            waiting = [_label(s) for s in p.sessions if s.state == "planned" and not s.start]
+            if waiting:
+                unscheduled.append({**base, "labels": waiting})
             proposals += [{**base, **x} for x in _proposals(c, node, p, domains, _subjects(c, node, p, domains))]
     sessions.sort(key=lambda s: s["start"])
     today = now.date().isoformat()
     return {"today": [s for s in sessions if s["start"][:10] <= today],
-            "upcoming": [s for s in sessions if s["start"][:10] > today], "missed": missed, "proposals": proposals}
+            "upcoming": [s for s in sessions if s["start"][:10] > today], "missed": missed,
+            "unscheduled": unscheduled, "proposals": proposals}
+
+
+def _event(s: TrainingSession, c, node, app_url: str = "") -> dict:
+    icon = "🎤" if s.kind == "rehearsal" else "🃏"
+    link = f" Start it here: {app_url.rstrip('/')}/#/company/{c.id}/prep/{node.id}?tab=plan" if app_url else ""
+    return {"uid": f"training-{s.id}@ezri", "title": f"{icon} {_label(s)} ({c.name})", "start": s.start,
+            "end": learning._fmt(_end(s)), "all_day": False, "location": "", "alarms": ["-PT10M"],
+            "description": f"To prepare: {node.name} at {c.name}.{link}"}
 
 
 def events(app_url: str = "") -> list[dict]:
@@ -760,13 +779,17 @@ def events(app_url: str = "") -> list[dict]:
             begin = learning._dt(s.start)
             if s.state != "planned" or not begin or begin < datetime.now() - timedelta(days=7):
                 continue
-            icon = "🎤" if s.kind == "rehearsal" else "🃏"
-            out.append({"uid": f"training-{s.id}@ezri", "title": f"{icon} {_label(s)} ({c.name})", "start": s.start,
-                        "end": learning._fmt(_end(s)), "all_day": False, "location": "", "alarms": ["-PT10M"],
-                        "description": f"To prepare: {node.name} at {c.name}."
-                                       + (f" Start it here: {app_url.rstrip('/')}/#/company/{c.id}/prep/{node.id}?tab=plan"
-                                          if app_url else "")})
+            out.append(_event(s, c, node, app_url))
     return out
+
+
+def calendar_events(company: str, step: str, app_url: str = "") -> list[dict]:
+    """One interview's booked sessions still to come, as calendar events, soonest first."""
+    c, node = _interview(company, step)
+    plan = _find(store.load(), c.id, node.id)
+    now = datetime.now()
+    coming = [s for s in plan.sessions if s.state == "planned" and s.start and _end(s) > now] if plan else []
+    return [_event(s, c, node, app_url) for s in sorted(coming, key=lambda s: s.start)]
 
 
 def rehearsal_focus(session: str) -> str:

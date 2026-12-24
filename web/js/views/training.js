@@ -3,7 +3,7 @@
 // the plan follows the results: skip the last session, rehearse again, rehearse another subject. The rules and the
 // lengths are in services/training.py.
 import { call } from "../api.js";
-import { attempt, chatHref, confirmSheet, formatDate, formatSlot, h, mount, toast } from "../ui.js";
+import { addSessionsToCalendar, attempt, chatHref, confirmSheet, formatDate, formatSlot, h, mount, toast } from "../ui.js";
 
 const VERDICTS = [["yes", "Yes"], ["maybe", "Maybe"], ["no", "No"]];
 const VERDICT_CHIP = { yes: ["passed", "ok"], maybe: ["not a clear pass", "warn"], no: ["not passed", "bad"] };
@@ -17,7 +17,7 @@ export function proposalText(p) {
   return `The rehearsal ${p.verdict === "no" ? "wasn't passed" : "wasn't a clear pass"}: do one more interview on ${p.subject}.`;
 }
 
-export function trainingBlock(company, step, { language = () => "English", onChange = () => {} } = {}) {
+export function trainingBlock(company, step, { language = () => "English", onChange = () => {}, slots = false } = {}) {
   const root = h("div", { class: "stack-tight training" });
   const place = { company: company.id, step };
   const path = location.hash.split("?")[0];
@@ -58,7 +58,7 @@ export function trainingBlock(company, step, { language = () => "English", onCha
   const book = async () => {
     const starts = Object.fromEntries(picking.slots.sessions.filter((s) => s.start).map((s) => [s.id, s.start]));
     if (!Object.keys(starts).length) return toast("Choose at least one slot", true);
-    await run("training.schedule", { ...place, starts }, "Booked: it's on Today and in your calendar feed");
+    await run("training.schedule", { ...place, starts }, "Booked: it's on Today. Add it to your calendar below");
   };
   const slotPicker = () => {
     const { slots, picks } = picking;
@@ -222,7 +222,8 @@ export function trainingBlock(company, step, { language = () => "English", onCha
         plan.sessions.map(sessionRow),
         interview.past ? h("p", { class: "small muted" }, "This interview is past.")
           : todo.length > 0 && h("div", { class: "row wrap" }, h("span", { class: "small muted", style: "flex:1;min-width:200px" }, plan.note),
-            h("button", { class: waiting ? "primary" : "small", onclick: () => choose() }, waiting ? "📅 Choose the slots" : "Change the slots")),
+            h("button", { class: waiting ? "primary" : "small", onclick: () => choose() }, waiting ? "📅 Choose the slots" : "Change the slots"),
+            plan.saved && todo.some((s) => s.start && !s.late) && h("button", { class: waiting ? "small" : "small primary", onclick: () => addSessionsToCalendar(company.id, step) }, "Add to calendar")),
         subjectsBlock(),
         plan.saved && h("div", { class: "row" }, h("span", { class: "spacer" }), h("button", { class: "link small", onclick: async () => {
           if (await confirmSheet("Its slots and results are deleted. Your flashcard answers stay.", { title: "Delete this plan?", ok: "Delete", danger: true })) run("training.cancel", place);
@@ -230,7 +231,9 @@ export function trainingBlock(company, step, { language = () => "English", onCha
   };
 
   draw();
-  load();
+  load().then(() => {   // asked to choose the slots: straight to them, when some are missing
+    if (slots && !plan?.interview?.past && plan?.sessions.some((s) => s.state === "planned" && (!s.start || s.late))) choose();
+  });
   root.refresh = load;
   return root;
 }

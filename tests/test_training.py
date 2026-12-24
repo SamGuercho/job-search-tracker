@@ -4,7 +4,10 @@ import unittest
 from datetime import date, datetime, timedelta
 from unittest import mock
 
+from fastapi.testclient import TestClient
+
 from jobtracker import registry
+from jobtracker.api import app
 from jobtracker.models import JobMatch, MockInterview, MockInterviewResult, Requirement
 from jobtracker.services import calendar, companies, flashcards, learning, prep, profile, training
 from tests.test_core import reset  # sets the temp data/output env vars first
@@ -147,6 +150,40 @@ class TrainingTests(unittest.TestCase):
         self.assertIn((first, first + timedelta(minutes=15)), learning.Planner(profile.settings().study).busy)
         listed = next(s for s in registry.run("interview.list", {"company": "Nimbus"}) if s["name"] == STEP_NAME)
         self.assertEqual(listed["training"]["next"]["label"], "Flashcards")
+
+    def test_today_offers_to_schedule_then_reminds_of_the_sessions_without_a_slot(self):
+        def offered():
+            return [i["to_schedule"] for i in registry.run("today.get", {})["interviews"]]
+        self.assertEqual((offered(), training.agenda()["unscheduled"]), ([True], []))
+        first = self.run_("slots")["sessions"][0]
+        plan = self.run_("schedule", starts={first["id"]: first["start"]})
+        self.assertEqual(offered(), [False])
+        waiting, = training.agenda()["unscheduled"]
+        self.assertEqual(waiting["labels"], ["Rehearsal", "Flashcards check"])
+        for s in plan["sessions"][1:]:
+            registry.run("training.skip", {"session": s["id"]})
+        self.assertEqual(training.agenda()["unscheduled"], [])
+
+    def test_today_offers_nothing_without_flashcards_or_once_past(self):
+        node = next(n for n in companies.find_by_name("Nimbus").process.nodes if n.name == STEP_NAME)
+        with mock.patch.object(training, "_deck", return_value=[]):
+            self.assertFalse(training.to_schedule(companies.find_by_name("Nimbus").id, node))
+        Clock.at = NOW + timedelta(days=11)
+        self.assertFalse(training.to_schedule(companies.find_by_name("Nimbus").id, node))
+
+    def test_the_booked_sessions_go_to_the_calendar(self):
+        client = TestClient(app)
+        place = {"company": "Nimbus", "step": STEP_NAME}
+        self.assertEqual(client.get("/api/calendar/training.ics", params=place).status_code, 400)   # nothing booked
+        self.assertEqual(client.get("/api/calendar/training.ics", params={**place, "company": "Nobody"}).status_code, 404)
+        plan = self.book()
+        events = self.run_("calendar")
+        self.assertEqual([e["start"] for e in events], [s["start"] for s in plan["sessions"]])
+        r = client.get("/api/calendar/training.ics", params=place)
+        self.assertEqual((r.status_code, r.text.count("BEGIN:VEVENT")), (200, 3))
+        self.assertIn("?tab=plan", r.text.replace("\r\n ", ""))
+        Clock.at = at(events[0]["end"]) + timedelta(minutes=1)
+        self.assertEqual(len(self.run_("calendar")), 2)   # a session already over is left out
 
     def test_moving_a_booked_session_moves_the_next_ones(self):
         plan = self.book()

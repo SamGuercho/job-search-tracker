@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta
 
 from .. import maintenance
 from . import calendar, companies, learning, mail, practice, prep, profile, recordings, rules
+from .training import to_schedule
 
 RECENT_DAYS = 3
 
@@ -58,7 +59,8 @@ def summary(days_ahead: int = 14) -> dict:
             "date": n.date[:10], "time": n.time, "duration_min": n.duration_min, "location": n.location,
             "days": (date.fromisoformat(n.date[:10]) - today).days, "prep": _prep_state(c.id),
             "practice_answers": len(scores), "practice_average": round(sum(scores) / len(scores), 1) if scores else None,
-            "type": n.type(), "readiness": rules.readiness(c.id, attempts, exercises, training["needs_work"]),
+            "type": n.type(), "to_schedule": to_schedule(c.id, n),
+            "readiness": rules.readiness(c.id, attempts, exercises, training["needs_work"]),
         })
     silence = rules.nudges(apps, today)
 

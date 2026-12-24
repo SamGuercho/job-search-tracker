@@ -612,7 +612,8 @@ def story_delete(story: str):
 def learning_agenda(days: int = 7):
     """Study sessions planned from now to `days` ahead (today's, then upcoming), checks suggested for new
     notions, and sessions just moved because they were missed (they move to the next free slot by themselves).
-    `training`: the sessions booked to prepare an interview, those missed, and proposals to offer (training.get)."""
+    `training`: the sessions booked to prepare an interview, those missed, those with no slot yet
+    (`unscheduled`: training.slots), and proposals to offer (training.get)."""
     return learning.agenda(days)
 
 
@@ -692,6 +693,13 @@ def training_schedule(company: str, step: str, starts: dict[str, str]):
     """Book the slots the user chose: `starts` is session id -> start (YYYY-MM-DDTHH:MM, local time; any time, also
     outside the study hours). Also moves a session already booked. They show on Today and in the calendar feed."""
     return training.schedule(company, step, starts)
+
+
+@action("training.calendar")
+def training_calendar(company: str, step: str):
+    """An interview's booked training sessions still to come, as calendar events (title, start/end, description), to
+    add to the user's calendar. The app offers Google Calendar and .ics (Apple, Outlook) links on its Schedule tab."""
+    return training.calendar_events(company, step)
 
 
 @action("training.start")
@@ -880,10 +888,11 @@ def recording_delete(id: str):
 
 @action("today.get")
 def today_get():
-    """What to do now: interviews in the next 14 days (with prep status and readiness 0-100) and the one to
-    train for first, applications not applied yet (oldest first), follow-ups due and "probably no answer"
-    (rules by stage: see services/rules.py), interviews to debrief, recordings waiting for the user, what came
-    back recently, what to review, the week in numbers."""
+    """What to do now: interviews in the next 14 days (with prep status, readiness 0-100, and `to_schedule`: has
+    flashcards but no training planned, offer training.slots) and the one to train for first, applications not
+    applied yet (oldest first), follow-ups due and "probably no answer" (rules by stage: see services/rules.py),
+    interviews to debrief, recordings waiting for the user, what came back recently, what to review, the week in
+    numbers."""
     return today.summary()
 
 
