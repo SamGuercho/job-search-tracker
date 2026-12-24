@@ -144,6 +144,15 @@ class VariantKeywordTests(unittest.TestCase):
         self.assertEqual(len(r["drafts"]), 1)  # the 5 comes from the parts: not invented
 
 
+    def test_the_users_facts_reach_the_fact_check(self):
+        fake = wording.llm.structured = Scripted({"drafts": [
+            draft("Built a GPT-based assistant on Kubernetes used by 200 analysts.", evidence="deployed on Kubernetes")]})
+        r = registry.run("cv.variant.draft", {"bullet_id": self.b.id, "keywords": ["Kubernetes"],
+                                              "facts": "deployed on Kubernetes"})
+        self.assertEqual(len(r["drafts"]), 1)
+        self.assertIn("true facts from the user: deployed on Kubernetes", fake.checked[0])
+
+
 class PartsTests(unittest.TestCase):
     def setUp(self):
         reset()

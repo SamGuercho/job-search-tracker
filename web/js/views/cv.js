@@ -2,6 +2,7 @@
 import { call, fileUrl } from "../api.js";
 import { diffLegend, draftCard, draftsFeedback } from "../diff.js";
 import { attempt, debounce, field, h, keywordPattern, matchPanel, modal, mount, sendPdfButton, toast } from "../ui.js";
+import { keywordVariantSheet } from "../keyword-variant.js";
 import { whrPanel } from "../whr.js";
 
 export async function renderCvBuilder(root, params) {
@@ -15,6 +16,7 @@ export async function renderCvBuilder(root, params) {
     preview: null,
     suggestions: {},   // typed keyword not in the CV -> closest CV terms
     required: [],      // must-have keywords from the job match (weigh double)
+    jobWords: [],      // the matched job's words the CV doesn't say, offered by "Include keyword"
     include: [...(preselected?.cv_include || [])],  // achievements forced in (saved on the application if one is chosen)
   };
 
@@ -76,6 +78,7 @@ export async function renderCvBuilder(root, params) {
     matchBtn.textContent = "Find matching keywords";
     if (!r) return;
     state.required = r.required || [];
+    state.jobWords = [...(r.reword || []), ...r.gaps].map((m) => m.jd_term);
     setKeywords([...state.keywords, ...r.keywords]);
     drawAnalysis(r);
     checkVariants(r);
@@ -277,6 +280,20 @@ export async function renderCvBuilder(root, params) {
     return parts;
   };
 
+  // A wording of this bullet with a keyword the user picks. The keyword joins the CV's keywords, so the new wording
+  // is the one chosen here; a bullet that was cut is also forced in.
+  const includeKeyword = (b, cut = false) => keywordVariantSheet(b, {
+    suggestions: [...state.jobWords, ...(state.preview?.unmatched_keywords || []), ...state.keywords], vocabulary,
+    keepLabel: cut ? "Keep and include" : "Keep",
+    onKept: async (covers) => {
+      if (cut) await setInclude(b.id, true);
+      setKeywords([...state.keywords, ...covers.filter((k) => !state.keywords.some((x) => x.toLowerCase() === k.toLowerCase()))]);
+    },
+  });
+  const keywordBtn = (b, cut) => info.llm_available && h("button", {
+    class: `${cut ? "" : "ghost "}small`, title: "Write a wording of this bullet that uses a keyword you choose", onclick: () => includeKeyword(b, cut),
+  }, "+ Include keyword");
+
   const drawPreview = () => {
     const p = state.preview;
     if (!p) return mount(previewBox, h("p", { class: "muted" }, "Add keywords to see which bullet points will be used."));
@@ -306,9 +323,11 @@ export async function renderCvBuilder(root, params) {
           (b.matched.length > 0 || b.wordings > 1 || (b.unique || []).length > 0) && h("div", { class: "small muted" },
             [b.matched.length && `matches: ${b.matched.join(", ")}`,
              b.unique && b.unique.length > 0 && `kept: only this project proves ${b.unique.join(", ")}`,
-             b.wordings > 1 && `wording ${b.variant_id ? "variant" : "main"} of ${b.wordings} (best for this job)`].filter(Boolean).join(" · ")))),
+             b.wordings > 1 && `wording ${b.variant_id ? "variant" : "main"} of ${b.wordings} (best for this job)`].filter(Boolean).join(" · ")),
+          keywordBtn(b))),
         p.removed.filter((b) => b.experience_id === e.id).map((b) => h("div", { class: "bullet cut" },
-          h("span", { class: "cut-text" }, b.text), h("button", { class: "small", title: "Always keep this bullet in this CV, even if another one is cut", onclick: () => setInclude(b.id, true) }, "Include anyway"))))),
+          h("span", { class: "cut-text" }, b.text), h("button", { class: "small", title: "Always keep this bullet in this CV, even if another one is cut", onclick: () => setInclude(b.id, true) }, "Include anyway"),
+          keywordBtn(b, true))))),
     );
   };
 

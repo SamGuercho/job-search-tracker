@@ -290,7 +290,10 @@ def draft_for(bullet, keywords: list[str], count: int = 3, facts: str = "", inst
         notes = [d.pop("_note", "") for d in found]
         if not (keywords and found):
             return found, []
-        verdicts = fact_check(original, keywords, [(d["evidence"], f"{d['lead']} {d['text']}".strip()) for d in found],
+        # the user's own facts back a keyword as much as the original does: the checker must see them
+        true_facts = "; ".join(x for x in (parts_text, facts.strip()) if x)
+        source = original + (f"\n(ALSO PART OF THE ORIGINAL, true facts from the user: {true_facts})" if true_facts else "")
+        verdicts = fact_check(source, keywords, [(d["evidence"], f"{d['lead']} {d['text']}".strip()) for d in found],
                               notes)
         kept, notes = [], []
         for d, v in zip(found, verdicts, strict=True):

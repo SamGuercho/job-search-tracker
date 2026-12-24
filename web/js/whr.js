@@ -3,7 +3,7 @@
 // page (per achievement, and for a new one) and in the CV builder's "Create a bullet" for a job's gaps.
 import { call } from "./api.js";
 import { draftCard, diffLegend, draftsFeedback } from "./diff.js";
-import { attempt, h, mount } from "./ui.js";
+import { attempt, field, h, mount, splitList } from "./ui.js";
 
 const FIELDS = [
   {
@@ -62,12 +62,14 @@ export function whrFields(parts = {}, { keywords = [] } = {}) {
 
 /**
  * Fields + "Write it" + drafts.
- *   parts, lead, keywords, ownerId (or a function returning it): what to start from
+ *   keywords: the job's words; with none, a field asks which to include
+ *   parts, lead, ownerId (or a function returning it): what to start from
  *   original: the current text (drafts then show what changes), or "" for a new achievement
  *   actions(parts) -> [{label, primary?, onclick(draft)}] for each draft
  */
 export function whrPanel({ parts = null, lead = "", keywords = [], ownerId = "", original = "", actions, onClose, intro }) {
   const fields = whrFields(parts || {}, { keywords });
+  const kwInput = !keywords.length && h("input", { placeholder: "e.g. SQL, Leadership… (comma separated)" });
   const out = h("div", { class: "stack-tight" });
   const go = h("button", {
     class: "primary small", onclick: async () => {
@@ -75,14 +77,15 @@ export function whrPanel({ parts = null, lead = "", keywords = [], ownerId = "",
       if (!p.what) return fields.el.querySelector("[name=what]").focus();
       go.disabled = true;
       go.textContent = "Writing…";
+      const words = kwInput ? splitList(kwInput.value) : keywords;
       const owner = typeof ownerId === "function" ? ownerId() : ownerId;
-      const r = await attempt(() => call("cv.bullet.compose", { ...p, lead, keywords, owner_id: owner }));
+      const r = await attempt(() => call("cv.bullet.compose", { ...p, lead, keywords: words, owner_id: owner }));
       go.disabled = false;
       go.textContent = "Write again";
       if (!r) return;
       mount(out,
         r.drafts.length > 0 && diffLegend(),
-        r.drafts.map((d) => draftCard(original, d, { keywords, actions: actions(r.parts) })),
+        r.drafts.map((d) => draftCard(original, d, { keywords: words, actions: actions(r.parts) })),
         !r.drafts.length && h("p", { class: "small muted" }, "No usable draft: add a detail to How or Result, then write again."),
         r.rejected.length > 0 && h("details", { class: "small muted" }, h("summary", {}, `${r.rejected.length} draft(s) rejected automatically`),
           r.rejected.map((x) => h("div", {}, `“${x.text}”: ${x.reason}`))),
@@ -92,6 +95,7 @@ export function whrPanel({ parts = null, lead = "", keywords = [], ownerId = "",
   return h("div", { class: "whr" },
     h("div", { class: "small muted" }, intro || "Fill what you did, how, and what it achieved: the AI turns it into one strong sentence, using only your words and numbers. Tap ? for an example."),
     fields.el,
+    kwInput && field("Include keyword (optional)", kwInput),
     h("div", { class: "row" }, go, onClose && h("button", { class: "ghost small", onclick: onClose }, "Close")),
     out);
 }

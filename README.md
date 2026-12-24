@@ -149,7 +149,8 @@ Your whole career, as **achievements** (one fact each) with keywords. An achieve
 **wordings** (same facts, different keywords); a CV uses at most one wording per achievement, so nothing
 is repeated. Keywords only count when they are written in the text (✓/✗ shown live).
 **✨ Draft wordings with AI** proposes rewordings that never add facts or numbers; nothing is saved until
-you click *Keep*. **📄 Create general CV** makes a CV for no job in particular (headhunters, networking),
+you click *Keep*. **+ Include keyword** (here, and on every bullet of the CV builder's preview) asks which keyword
+you want and writes a wording of that achievement with it. **📄 Create general CV** makes a CV for no job in particular (headhunters, networking),
 saved in a `Master CV` folder. Also: education, skills, languages, synonyms, extra keywords to watch.
 
 ### CV builder (a CV for one job)

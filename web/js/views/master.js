@@ -3,6 +3,7 @@
 import { call, fileUrl } from "../api.js";
 import { attempt, confirmSheet, field, h, joinList, keywordPattern, mount, promptSheet, readForm, sendPdfButton, splitList } from "../ui.js";
 import { draftCard, diffLegend, draftsFeedback } from "../diff.js";
+import { keywordVariantSheet } from "../keyword-variant.js";
 import { whrPanel } from "../whr.js";
 import { openImport } from "./import.js";
 
@@ -319,6 +320,12 @@ export async function renderMasterCv(root) {
           onclick: () => toggleWhr(!whrBox.firstChild),
         }, b.parts ? "✍ What · How · Result ✓" : "✍ What · How · Result"),
         h("button", { class: "ghost small", onclick: () => addVariant(b) }, "+ Add wording"),
+        h("button", {
+          class: "ghost small", disabled: !info.llm_available, title: "Write a wording of this achievement that uses a keyword you choose",
+          onclick: () => keywordVariantSheet(b, {
+            suggestions: (asked?.keywords || []).filter((r) => !r.in_cv).map((r) => r.keyword), vocabulary, onKept: reload,
+          }),
+        }, "+ Include keyword"),
         h("button", {
           class: "ghost small", disabled: !info.llm_available, title: info.llm_available ? "" : "Needs OPENAI_API_KEY in .env",
           onclick: () => mount(drafts, draftPanel(b, drafts)),
