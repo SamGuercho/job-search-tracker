@@ -39,7 +39,7 @@ READ_ONLY = {
     "mail.inbox",
     "recording.list", "recording.get", "recording.transcript", "usage.report", "usage.averages",
     "calendar.event", "calendar.upcoming", "today.get",
-    "learning.agenda", "learning.courses", "learning.session",
+    "learning.agenda", "learning.courses", "learning.session", "training.get", "training.slots",
     "linkedin.status", "linkedin.contacts", "linkedin.find", "linkedin.profile", "linkedin.check",
 }
 OPEN_WORLD = {"job.fetch_url"}  # reaches outside the app

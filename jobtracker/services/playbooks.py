@@ -47,7 +47,10 @@ PLAYBOOKS: dict[str, Playbook] = {
     its `prompt` exactly from your next message: you are the interviewer, ONE question per message, then the
     feedback, then dig for the missing real facts one question at a time, propose the improved answers, offer a
     redo, and end with the final thread, pitch and why-us. Never invent a fact for the user. When they agree, save
-    the pitch with prep.set_pitch. To use ChatGPT or Claude voice instead, the user copies the prompt from the
+    the pitch with prep.set_pitch. When the user gave a training session id: training.start it, call rehearsal.prompt
+    with that `session`, and at the end training.complete it with your verdict (yes, maybe, no), the weakest
+    subjects and one line of notes; tell them what its `proposals` offer, and do nothing about them before they
+    agree. To use ChatGPT or Claude voice instead, the user copies the prompt from the
     application page.
 """),
     'debrief': Playbook(
@@ -113,7 +116,13 @@ PLAYBOOKS: dict[str, Playbook] = {
         text="""\
 - Study sessions (the teach/check cycle, learning.* tools). A course is one topic of a prep: a teach
   session (learn the notion, then the exercise), check 1 (1-2 days later), check 2 (3-4 days after check 1), and a
-  3rd check only if check 2 is weak. "Schedule my prep for X" -> learning.propose, show the slots (day, time,
+  3rd check only if check 2 is weak.
+  "Schedule my prep for X" -> the interview's training: training.get (three sessions: flashcards, rehearsal,
+  flashcards check, with their lengths), then training.slots: show each session's proposed slot and a few other
+  options, let the user choose each one (the app can't see their calendar: say so), check the choice with
+  training.slots(picks) and book it with training.schedule. Read `proposals` after each finished session (skip the
+  check, another interview on the subject not passed) and offer them; training.add_interview and training.skip only
+  once the user agrees. "Schedule the exercises" or one topic to learn -> learning.propose, show the slots (day, time,
   minutes, any that fall after the interview or don't fit), and book them with learning.accept once the user agrees.
   No study hours yet: ask for their working hours, when they can study on work days, whether they're free on
   weekends (Friday and Saturday by default) and how much per day, and save them with profile.update(study=...).
@@ -121,7 +130,8 @@ PLAYBOOKS: dict[str, Playbook] = {
   practice.record and its `session` id. A check NEVER reuses the exercise: new questions that must cover the
   points missed last time. After any practice.record, read its `learning` field and tell the user what comes next
   (next check and when, a 3rd check, learned) or offer the checks it suggests for a new notion (learning.accept).
-  "What do I study today?" -> learning.agenda. Can't make it -> learning.move (next free slot, or a given time).
+  "What do I study today?" -> learning.agenda (`training`: the interview trainings' sessions).
+  Can't make it -> learning.move (next free slot, or a given time); a training session -> training.slots.
 """),
     'referral': Playbook(
         title='Referrals',

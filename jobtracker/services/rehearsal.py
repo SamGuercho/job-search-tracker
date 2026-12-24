@@ -67,7 +67,7 @@ Drop the role. Be warm in tone and strict in substance: a softer review than the
 Speak like a person on a call: short sentences, no lists, no markdown, one question per turn under 40 words. Give
 the feedback in speech (verdict and the top three fixes), then offer to write it in full.
 
-# The techniques to judge and coach with
+{focus}# The techniques to judge and coach with
 {guide}
 
 # The job
@@ -147,8 +147,8 @@ def _prep_text(company_id: str, step_id: str) -> str:
     return "\n\n".join(out) or "No prep yet: infer from the job and the CV."
 
 
-def prompt(company: str, step: str, channel: str = "voice", language: str = "") -> dict:
-    """The rehearsal prompt for one interview, filled in."""
+def prompt(company: str, step: str, channel: str = "voice", language: str = "", session: str = "") -> dict:
+    """The rehearsal prompt for one interview, filled in. `session`: the training session it is for (training.py)."""
     c = companies.resolve(company)
     node = interviews.step_node(c, step)
     job = (c.job_description or "").strip()[:12_000] or f"{c.position} at {c.name} (no job description saved)"
@@ -156,8 +156,10 @@ def prompt(company: str, step: str, channel: str = "voice", language: str = "") 
                                 f"the candidate's expectation: {c.salary_expectation}" if c.salary_expectation else ""] if x)
     if pay:
         job += f"\n\nSalary ({pay})"
+    from . import training  # (it reads the preps)
     from .prep import _default_language
     text = TEMPLATE.format(
+        focus=training.rehearsal_focus(session) if session else "",
         company=c.name, role=f"{c.position or 'unknown'}" + (f" ({c.seniority})" if c.seniority else ""),
         step=node.name, persona=PERSONAS[node.format()], minutes=node.duration_min or 30,
         language=language.strip() or _default_language(), channel=channel, guide=guides.read("pitch"),

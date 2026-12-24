@@ -2,7 +2,7 @@
 // next interview. On the left, "Company & role" (the shared prep: research, what the job needs, exercises) and each
 // interview (its own prep, flashcards, rehearsal and notes). One section and one tab at a time.
 import { call, fileUrl } from "../api.js";
-import { attempt, chatHref, clamp, companyLogo, confirmSheet, factTiles, formatDate, h, markdown, mount, studyRow } from "../ui.js";
+import { attempt, chatHref, clamp, companyLogo, confirmSheet, factTiles, formatDate, formatSlot, h, markdown, mount, studyRow } from "../ui.js";
 import { domainList } from "./flashcards.js";
 import { interviewPanel } from "./interviews.js";
 import { researchSection } from "./research.js";
@@ -76,9 +76,12 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
           r.reviewed > 0 && r.review_first?.length > 0 && h("div", { class: "small muted" }, "Review first: ", r.review_first.slice(0, 3).join(", "))]
             : h("div", { class: "small muted", style: "margin-top:6px" }, next.prep === "done"
               ? "No flashcards in this prep yet: prepare it again to get a deck and a readiness score."
-              : "Not prepared yet: its prep writes the pitch, the likely questions and the flashcards.")),
+              : "Not prepared yet: its prep writes the pitch, the likely questions and the flashcards."),
+          next.training?.next && h("div", { class: "small", style: "margin-top:4px" }, next.training.next.late ? "Session missed: " : "Next session: ",
+            h("b", {}, next.training.next.label), ` · ${formatSlot(next.training.next.start)}`)),
         h("div", { class: "row", style: "flex:none" },
-          r ? h("a", { class: "btn primary", href: go("cards") }, "Flashcards")
+          r && h("a", { class: "btn primary", href: go("plan") }, next.training ? "My sessions" : "📅 Schedule my prep"),
+          r ? h("a", { class: "btn", href: go("cards") }, "Flashcards")
             : h("a", { class: "btn", href: go("prep") }, "Open"))));
   };
 
@@ -292,11 +295,12 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
       c.sessions.map((s) => studyRow(s, { onMove: move, showCompany: false, showTopic: false })))));
 
     return h("section", { class: "prep-block stack-tight" },
-      h("div", { class: "row" }, h("h3", { style: "margin:0" }, "Study plan"), h("span", { class: "spacer" }),
-        !proposal && h("button", { class: active.length ? "small" : "small primary", onclick: schedule }, active.length ? "Schedule the rest" : "📅 Schedule my prep")),
+      h("div", { class: "row" }, h("h3", { style: "margin:0" }, "Study topic by topic"), h("span", { class: "spacer" }),
+        !proposal && h("button", { class: "small", onclick: schedule }, active.length ? "Schedule the rest" : "Schedule these exercises")),
       !proposal && !active.length && h("p", { class: "small muted" },
         "Each technical exercise becomes a topic to learn: a learn session, then check 1 a day or two later and check 2 three to four days after it, in your free study time",
-        due ? " before the interview." : ".", " ", h("a", { href: "#/profile" }, "Your hours ›")),
+        due ? " before the interview." : ".", " ", h("a", { href: "#/profile" }, "Your hours ›"),
+        next && [" To get ready for a whole interview (flashcards, rehearsal, check): ", h("a", { href: `#/company/${id}/prep/${next.step}?tab=plan` }, "schedule my prep ›")]),
       proposed, booked);
   };
 
@@ -305,7 +309,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
   const interviewSection = () => {
     const s = list.find((x) => x.step === current);
     panel ??= interviewPanel(company, info, current, {
-      language: () => prepLanguage, tab: tab || null, quiz: params.get("quiz") === "1", onTab: setTab,
+      language: () => prepLanguage, tab: tab || null, quiz: params.get("quiz") === "1", session: params.get("session") || "", review: params.get("review") === "1", onTab: setTab,
       onChange: async () => {  // a prep finished, notes saved, a card answered: the banner and the nav follow
         list = await call("interview.list", { company: id }).catch(() => list);
         mountChrome();

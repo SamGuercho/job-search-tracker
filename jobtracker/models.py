@@ -874,6 +874,65 @@ class LearningBook(BaseModel):
     courses: list[Course] = []
 
 
+# Interview training: the series of sessions that prepares one interview (services/training.py).
+
+class MockInterviewResult(BaseModel):
+    """A mock interview on one subject, as Codex writes it."""
+    title: str
+    exercises: list[Exercise]
+
+
+class MockInterview(BaseModel):
+    """The questions of one rehearsal on a given subject: exercises already written in a prep and never practised, or a
+    new set written by Codex in the background."""
+    id: str = Field(default_factory=new_id)
+    company_id: str             # the application it was put together for
+    subject: str                # the domain ("Time series forecasting") or keyword it covers
+    title: str = ""
+    source: Literal["prep", "codex"] = "codex"
+    origin: str = ""            # source "prep": the company whose prep the exercises come from
+    status: ResearchStatus = "done"
+    progress: dict = {}         # background.Progress
+    error: str = ""
+    requested_at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    finished_at: str | None = None
+    exercises: list[Exercise] = []
+
+
+class TrainingSession(BaseModel):
+    id: str = Field(default_factory=new_id)
+    kind: Literal["shock", "rehearsal", "check"]   # flashcards, mock interview, flashcards again
+    subject: str = ""           # rehearsal: the domain it is on ("" = the whole interview)
+    mock_id: str = ""           # rehearsal on another subject, or a second one: its questions ("" = the interview's prep)
+    because: str = ""           # the rehearsal not passed that led to this one (its session id)
+    start: str | None = None    # "YYYY-MM-DDTHH:MM" local time, chosen by the user (None = not scheduled)
+    duration_min: int = 0       # fixed when scheduled (0 = computed)
+    state: Literal["planned", "done", "skipped"] = "planned"
+    started_at: str | None = None
+    done_at: str | None = None
+    score: int | None = None    # flashcards: % of the deck known in this session
+    answered: int = 0
+    total: int = 0
+    verdict: Literal["", "yes", "maybe", "no"] = ""   # rehearsal: would this interviewer pass you?
+    weak: list[str] = []        # the topics to work on: from the cards, or named after the rehearsal
+    notes: str = ""
+
+
+class TrainingPlan(BaseModel):
+    company_id: str
+    company: str = ""
+    step: str
+    step_name: str = ""
+    created_at: str = Field(default_factory=lambda: datetime.now().isoformat(timespec="seconds"))
+    sessions: list[TrainingSession] = []
+    dismissed: list[str] = []   # proposals the user turned down (their keys)
+
+
+class TrainingBook(BaseModel):
+    plans: list[TrainingPlan] = []
+    mocks: list[MockInterview] = []
+
+
 # ------------------------------------------------------------------- usage
 # One AI call (or Codex run, or audio transcription) and what it cost, from the usage the provider reported.
 

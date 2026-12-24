@@ -642,6 +642,16 @@ body.is-offline main { padding-top: 8px; }
 .course-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .course-head input[type="checkbox"] { width: auto; margin: 0; flex: none; }
 .course .study-row { align-items: center; padding: 6px 0; }
+/* Interview training: the sessions, their slots, what the results call for */
+.training-row { display: grid; gap: 6px; }
+.training-row.done, .training-row.skipped { background: var(--surface-2); }
+.training-row.skipped .course-head b { text-decoration: line-through; }
+.training-n { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; flex: none; }
+.slot-pick { display: grid; gap: 8px; }
+.slot-pick input { width: auto; }
+.training-proposal { border-left: 3px solid var(--accent); }
+.rehearsal-run { border-top: 1px solid var(--border); padding-top: 10px; }
+@media (max-width: 760px) { .slot-pick .chip.pick { padding: 7px 12px; } }
 .day-picks { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* "How did you hear?" after entering news, and the missed-email sheet */
@@ -833,6 +843,7 @@ button.link:hover { text-decoration: underline; }
 @media (max-width: 760px) {
   .prep-layout { grid-template-columns: minmax(0, 1fr); }
   .prep-banner > .row { flex-wrap: wrap !important; }
+  .prep-banner > .row > :first-child { flex-basis: 100% !important; }
   .prep-nav-item .chip { display: none; }
   .prep-nav { flex-direction: row; overflow-x: auto; position: static; gap: 6px; scrollbar-width: none; }
   .prep-nav-label { display: none; }

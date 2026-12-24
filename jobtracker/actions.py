@@ -75,6 +75,7 @@ from .services import (
     saved_cards,
     stories,
     today,
+    training,
     usage,
     wording,
 )
@@ -242,7 +243,7 @@ def interview_list(company: str):
     """An application's interviews (process steps), in order: date, state, whether each has its own prep and
     notes, how many of its assumptions are still unchecked or were wrong, and `readiness` (the flashcard score: score
     0-100, level ready / close / not_yet, cards reviewed of total, qualified and fit scores, review_first topics;
-    null without a deck)."""
+    null without a deck), `training` (its sessions left and the next one: training.get; null when not scheduled)."""
     c = companies.resolve(company)
     out = []
     for n in interviews.interview_steps(c):
@@ -255,7 +256,7 @@ def interview_list(company: str):
                     "has_notes": bool(note["notes"] or note["interviewers"]),
                     "unchecked": sum(1 for x in note["checks"] if x["verdict"] == "unchecked"),
                     "wrong": sum(1 for x in note["checks"] if x["verdict"] == "wrong"),
-                    "readiness": flashcards.summary(c.id, n.id)})
+                    "readiness": flashcards.summary(c.id, n.id), "training": training.summary(c.id, n.id)})
     return out
 
 
@@ -444,13 +445,15 @@ def flashcards_reset(company: str, step: str):
 
 
 @action("rehearsal.prompt")
-def rehearsal_prompt(company: str, step: str, channel: Literal["voice", "text"] = "text", language: str = ""):
+def rehearsal_prompt(company: str, step: str, channel: Literal["voice", "text"] = "text", language: str = "",
+                     session: str = ""):
     """A mock-interview prompt for one interview (e.g. a phone screen with a recruiter), filled with the job, the
     CV, the stories, the preps and what earlier interviews showed. Paste it in ChatGPT or Claude (voice or text);
     the assistant can also run it itself in the chat: play the interviewer, then give the feedback, dig for the
     missing real facts, propose a redo, and end with the final thread, pitch and why-us (save the pitch with
-    prep.set_pitch once the user agrees)."""
-    return rehearsal.prompt(company, step, channel, language)
+    prep.set_pitch once the user agrees). `session`: the training session it is for (training.get): its subject and
+    questions are used, and the feedback names the weakest subjects for training.complete."""
+    return rehearsal.prompt(company, step, channel, language, session)
 
 
 @action("practice.record")
@@ -608,7 +611,8 @@ def story_delete(story: str):
 @action("learning.agenda")
 def learning_agenda(days: int = 7):
     """Study sessions planned from now to `days` ahead (today's, then upcoming), checks suggested for new
-    notions, and sessions just moved because they were missed (they move to the next free slot by themselves)."""
+    notions, and sessions just moved because they were missed (they move to the next free slot by themselves).
+    `training`: the sessions booked to prepare an interview, those missed, and proposals to offer (training.get)."""
     return learning.agenda(days)
 
 
@@ -661,6 +665,83 @@ def learning_complete(session: str, score: int, missed: list[str] = []):
     """Mark a study session done without a practice answer (practice.record with `session` does it by itself):
     score /10 and the rubric points missed."""
     return learning.complete(session, score, missed)
+
+
+# ================================================================== training
+
+@action("training.get")
+def training_get(company: str, step: str):
+    """The series of sessions that prepares one interview: flashcards (kind shock), a rehearsal, then flashcards
+    again (check), with the length of each, its slot and its result. `proposals`: what the results call for
+    (skip_check: session 1 was almost perfect; another_interview: a rehearsal wasn't passed; `existing` names the
+    interview already available on the subject, "" = Codex has to write it). `subjects`: what else the job needs that
+    no rehearsal is on. Before it is scheduled, the ids of the three sessions are shock, rehearsal and check."""
+    return training.get(company, step)
+
+
+@action("training.slots")
+def training_slots(company: str, step: str, picks: dict[str, str] = {}):
+    """Slots for each session still to do, in order, in the user's study hours before the interview: `start` (the one
+    proposed) and `options`. `picks`: session id -> start (YYYY-MM-DDTHH:MM) the user already chose; the sessions
+    after it follow, and `changed` says why a pick didn't fit. Books nothing. The app can't see the user's calendar."""
+    return training.slots(company, step, picks)
+
+
+@action("training.schedule")
+def training_schedule(company: str, step: str, starts: dict[str, str]):
+    """Book the slots the user chose: `starts` is session id -> start (YYYY-MM-DDTHH:MM, local time; any time, also
+    outside the study hours). Also moves a session already booked. They show on Today and in the calendar feed."""
+    return training.schedule(company, step, starts)
+
+
+@action("training.start")
+def training_start(session: str):
+    """Start or resume a training session. Flashcards: `todo` gives the numbers of the cards left to ask
+    (flashcards.get, then flashcards.check or flashcards.mark each one). Rehearsal: call rehearsal.prompt with this
+    `session`. Then training.complete."""
+    return training.start(session)
+
+
+@action("training.complete")
+def training_complete(session: str, verdict: Literal["", "yes", "maybe", "no"] = "", weak: list[str] = [], notes: str = ""):
+    """Finish a training session. Flashcards: scored from the answers given in it (a card not answered counts as not
+    known). Rehearsal: `verdict`, would this interviewer pass the user (yes, maybe, no), the `weak` subjects, worst
+    first, and `notes` in a line or two. Returns the plan: tell the user what its `proposals` offer."""
+    return training.complete(session, verdict, weak, notes)
+
+
+@action("training.add_interview")
+def training_add_interview(company: str, step: str, subject: str, because: str = "", instead_of: str = ""):
+    """Add a rehearsal on one subject (a domain or a keyword of the job) to an interview's training, to schedule next.
+    Uses an interview on it the user hasn't had yet; when there is none, Codex writes one in the background (premium;
+    often 5-15 min). Only when the user asks or agrees. `because`: the id of the rehearsal not passed that led to it.
+    `instead_of`: the id of a session it replaces (the check, when session 1 was almost perfect)."""
+    return training.add_interview(company, step, subject, because, instead_of)
+
+
+@action("training.rewrite")
+def training_rewrite(session: str):
+    """Have Codex write new questions for a rehearsal on a subject, still to do: the last run failed, or the user
+    wants other questions (premium, in the background)."""
+    return training.rewrite(session)
+
+
+@action("training.skip")
+def training_skip(session: str, skipped: bool = True):
+    """Skip a training session still to do, freeing its slot (skipped: false brings it back, to schedule again)."""
+    return training.skip(session, skipped)
+
+
+@action("training.dismiss")
+def training_dismiss(company: str, step: str, proposal: str):
+    """Turn down a proposal of training.get (its `key`): it isn't shown again."""
+    return training.dismiss(company, step, proposal)
+
+
+@action("training.cancel", confirm=True)
+def training_cancel(company: str, step: str):
+    """Delete an interview's training plan: its slots and its results (the flashcard answers stay)."""
+    return training.cancel(company, step)
 
 
 @action("practice.capabilities")

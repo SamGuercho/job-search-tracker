@@ -29,24 +29,42 @@ export function domainList(domains, scores = null) {
   }));
 }
 
-export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz = false } = {}) {
+export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz = false, session = "", review = false } = {}) {
   const root = h("div", { class: "flashcards stack-tight" });
   let deck = null;
   let topic = "all";
-  let onlyToReview = false;
+  let onlyToReview = review;
   let quiz = null;   // {queue: [n…], i, answer, revealed, review}
   const flipped = new Set();
+  // A training session on this deck (services/training.py): every card once, resumed where it was left
+  let run = null;    // {label, left: Set(n), total}
+  const beginRun = async () => {
+    const r = await attempt(() => call("training.start", { session }));
+    if (!r) { session = ""; return draw(); }
+    run = { label: r.label, left: new Set(r.todo), total: r.total };
+    if (!run.left.size) return finishRun();
+    startQuiz((c) => run.left.has(c.n));
+  };
+  const finishRun = async () => {
+    if (await attempt(() => call("training.complete", { session }))) location.hash = `#/company/${companyId}/prep/${step}?tab=plan`;
+    else draw();
+  };
+  const runBar = () => run && !quiz && h("div", { class: "result card row wrap" },
+    h("span", { class: "small", style: "flex:1;min-width:180px" }, h("b", {}, run.label), ` · ${run.total - run.left.size} of ${run.total} cards answered. Finishing now counts the others as not known.`),
+    h("button", { class: "small primary", onclick: () => startQuiz((c) => run.left.has(c.n)) }, "Continue"),
+    run.left.size < run.total && h("button", { class: "small", onclick: finishRun }, "Finish"));
 
   const set = (d) => { deck = d; onScore(d.readiness); draw(); };
   const load = async () => {
     const d = await attempt(() => call("flashcards.get", { company: companyId, step }));
     if (!d) return;
     set(d);
+    if (session && d.cards.length) return beginRun();  // opened from the interview's sessions
     if (autoQuiz && d.cards.length) { autoQuiz = false; startQuiz(); }  // opened from "Quiz me"
   };
   const mark = async (n, verdict) => {
     const d = await attempt(() => call("flashcards.mark", { company: companyId, step, card: String(n), verdict }));
-    if (d) set(d);
+    if (d) { run?.left.delete(n); set(d); }
     return d;
   };
   // 👍 / 👎 on the card itself: a 👎 takes it out of the score and sends it to the review queue
@@ -178,7 +196,10 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     area.value = quiz.answer;
     area.addEventListener("input", () => { quiz.answer = area.value; });
     const next = () => {
-      if (quiz.i + 1 >= quiz.queue.length) { quiz = null; toast(`Deck done: readiness ${deck.readiness.score}%`); }
+      if (quiz.i + 1 >= quiz.queue.length && run) {
+        quiz = null;
+        if (!run.left.size) return finishRun();   // skipped cards: the bar offers to continue or finish
+      } else if (quiz.i + 1 >= quiz.queue.length) { quiz = null; toast(`Deck done: readiness ${deck.readiness.score}%`); }
       else quiz = { ...quiz, i: quiz.i + 1, answer: "", revealed: false, review: null };
       draw();
     };
@@ -189,6 +210,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
       const r = await attempt(() => call("flashcards.check", { company: companyId, step, card: String(c.n), answer: area.value }));
       if (!r) { e.target.disabled = false; e.target.textContent = "✨ Check with AI"; return; }
       quiz.review = r.review;
+      run?.left.delete(c.n);
       quiz.revealed = true;
       set(r.deck);
     };
@@ -232,6 +254,7 @@ export function flashcardsBlock(companyId, step, { onScore = () => {}, autoQuiz 
     };
     const link = (label, onclick) => h("button", { class: "link small", onclick }, label);
     mount(root,
+      runBar(),
       scoreBlock(),
       !quiz && deck.domains?.length > 0 && h("details", {},
         h("summary", { class: "small" }, `What this job needs (${deck.domains.length} domains)`),

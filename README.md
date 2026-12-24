@@ -301,8 +301,30 @@ prep pack: likely interview process, topics, your angle, exercises with solution
 to ask (also saved as `Interview_Prep.md`). **Practice with the assistant** then quizzes you and grades your
 answers with the rubrics. Codex runs with your ChatGPT plan, not API billing: setup in the home-server guide.
 
-### Study plan: learn, then check
-Under the prep, **📅 Schedule my prep** turns each technical exercise into a topic to learn, with an estimated time: a
+### Schedule my prep: flashcards, rehearsal, check
+Once an interview has its flashcards, **📅 Schedule my prep** (its *Schedule* tab) plans three sessions before it:
+
+1. **Flashcards**, to see what you don't know: 30 s per general card and 60 s per company card, rounded up to
+   5 minutes, 10 minutes at least.
+2. **Rehearsal**, a mock interview: the length of the real one + 30 minutes to go over it.
+3. **Flashcards check**: the length of session 1 + 30 minutes to go over what is still missed.
+
+Ezri proposes the dates in order, at least a night apart, in your study hours, and you choose each slot (or type
+another time); the later sessions follow. It can't see your calendar: it only avoids your working hours, your
+interviews and what is already planned in Ezri. Booked sessions show on Today and in the calendar feed. A missed
+one asks for a new slot.
+
+The plan then follows your results:
+
+- **90% or more on the first flashcards**: it proposes to skip the check and rehearse another subject instead.
+- **Rehearsal not passed** (*Maybe* or *No*): it proposes another interview on the weak subject, from exercises
+  you haven't practised yet; when there are none, Codex writes one.
+- **Rehearse other subjects** lists what else the job needs: add an interview on any of them.
+
+The times and limits are the constants at the top of `jobtracker/services/training.py`.
+
+### Study topic by topic: learn, then check
+Under the shared prep, **Schedule these exercises** turns each technical exercise into a topic to learn, with an estimated time: a
 **learn** session (the assistant teaches the notion, then gives the exercise and grades it), **check 1** one or two
 days later, and **check 2** three or four days after check 1. A 3rd check is added only when check 2 scores below
 7/10 or drops 2 points below check 1. Checks ask new questions, never the exercise again, and must cover the

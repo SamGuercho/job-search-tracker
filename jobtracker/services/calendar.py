@@ -126,6 +126,8 @@ def step_ics(company_ref: str, step: str, app_url: str = "") -> tuple[str, str]:
 
 
 def feed_ics(app_url: str = "") -> str:
-    """Upcoming interviews and the study sessions you accepted (services/learning.py)."""
-    from . import learning  # (imports calendar)
-    return ics([event(c, n, app_url) for c, n in upcoming()] + learning.events(app_url), name="Job interviews")
+    """Upcoming interviews, the sessions booked to prepare them (services/training.py) and the study sessions you
+    accepted (services/learning.py)."""
+    from . import learning, training  # (they import calendar)
+    return ics([event(c, n, app_url) for c, n in upcoming()] + training.events(app_url) + learning.events(app_url),
+               name="Job interviews")

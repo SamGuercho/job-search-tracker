@@ -5,6 +5,7 @@
 import { call, fileUrl } from "../api.js";
 import { attempt, chatHref, clamp, confirmSheet, factTiles, h, markdown, mount, toast } from "../ui.js";
 import { flashcardsBlock } from "./flashcards.js";
+import { trainingBlock } from "./training.js";
 
 const VERDICTS = [["right", "✓ Right"], ["wrong", "✗ Wrong"], ["unclear", "? Partly"]];
 const FORMAT_BLURB = {
@@ -19,11 +20,11 @@ const FORMAT_BLURB = {
 
 const DEEP = new Set(["live_coding", "system_design", "take_home", "case_study"]);  // rounds that test the work itself
 
-export const INTERVIEW_TABS = [["prep", "Prep"], ["cards", "Flashcards"], ["rehearse", "Rehearse"], ["after", "After the interview"]];
+export const INTERVIEW_TABS = [["prep", "Prep"], ["plan", "Schedule"], ["cards", "Flashcards"], ["rehearse", "Rehearse"], ["after", "After the interview"]];
 
 /** `step`: the interview's step id. `tab`: the tab to open first (default: Prep, or After once it is done);
  *  `onTab(key)` is told when the user switches; `onChange()` when its prep, notes or readiness changed. */
-export function interviewPanel(company, info, step, { language = () => "English", tab = null, quiz = false, onTab = () => {}, onChange = () => {} } = {}) {
+export function interviewPanel(company, info, step, { language = () => "English", tab = null, quiz = false, session = "", review = false, onTab = () => {}, onChange = () => {} } = {}) {
   const root = h("div", { class: "interview-panel stack-tight" });
   const id = company.id;
   const path = location.hash.split("?")[0];
@@ -31,6 +32,7 @@ export function interviewPanel(company, info, step, { language = () => "English"
   const preps = {};   // step id -> prep.get(step) result
   const notes = {};   // step id -> interview.notes.get result
   const tabs = tab ? { [step]: tab } : {};
+  let plan = null;    // the training sessions, kept across redraws (the slots being chosen)
   const decks = {};   // step id -> {key, el}: the flashcard block, kept across redraws (its flips, tab, quiz)
   let loaded = false;
 
@@ -184,7 +186,7 @@ export function interviewPanel(company, info, step, { language = () => "English"
     }
     const key = `${p.id}`;
     if (decks[s.step]?.key !== key) {
-      const el = flashcardsBlock(id, s.step, { autoQuiz: quiz, onScore: (r) => {
+      const el = flashcardsBlock(id, s.step, { autoQuiz: quiz, session, review, onScore: (r) => {
         s.readiness = { score: r.score, level: r.level, total: r.total, reviewed: r.reviewed };
         document.querySelectorAll(`[data-ready="${s.step}"]`).forEach((x) => mount(x, chip(s.readiness)));
         if (list[0] === s) draw();  // the tab's score
@@ -194,6 +196,9 @@ export function interviewPanel(company, info, step, { language = () => "English"
     }
     return decks[s.step].el;
   };
+
+  // ------------------------------------------------------------ sessions
+  const planBlock = (s) => plan ??= trainingBlock(company, s.step, { language, onChange });
 
   // ------------------------------------------------------------ rehearsal
   const rehearseBlock = (s) => {
@@ -276,7 +281,7 @@ export function interviewPanel(company, info, step, { language = () => "English"
     if (!s) return mount(root, h("p", { class: "muted" }, "This interview is no longer in the process."));
     const p = preps[s.step];
     const current = tabs[s.step] || (s.state === "done" ? "after" : "prep");
-    const body = { prep: prepBlock, cards: flashBlock, rehearse: rehearseBlock, after: notesBlock }[current](s);
+    const body = { prep: prepBlock, plan: planBlock, cards: flashBlock, rehearse: rehearseBlock, after: notesBlock }[current](s);
     const extra = {
       prep: p?.status === "done" ? null : s.running ? " ⏳" : null,
       cards: s.readiness && h("span", { class: "small muted" }, ` ${s.readiness.score}%`),

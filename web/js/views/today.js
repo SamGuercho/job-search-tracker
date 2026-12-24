@@ -2,6 +2,7 @@
 // interviews (with readiness), interviews to debrief, applications to send (positions fill fast), follow-ups and
 // "probably no answer", then what's waiting, what came back and what to review. The rules are in services/rules.py.
 import { call } from "../api.js";
+import { proposalText } from "./training.js";
 import { addToCalendar, attempt, chatHref, companyLogo, formatSlot, h, mount, promptSheet, studyRow, toast } from "../ui.js";
 
 const chat = (q) => chatHref(q);
@@ -100,9 +101,25 @@ export async function renderToday(root) {
             if (await attempt(() => call("learning.decline", { courses: [c.id] }))) reload();
           } }, "No thanks"))));
   };
+  // The sessions that prepare an interview (flashcards, rehearsal, check), and what their results call for
+  const training = { today: [], upcoming: [], missed: [], proposals: [], ...(study.training || {}) };
+  const planHref = (s) => `#/company/${s.company_id}/prep/${s.step}?tab=plan`;
+  const trainingRow = (s, note, action) => h("div", { class: "study-row" },
+    h("span", { class: "chip on" }, "Prep"),
+    h("div", { class: "today-main" }, h("b", { dir: "auto" }, s.label || s.step_name),
+      h("div", { class: "small muted", dir: "auto" }, note)),
+    h("div", { class: "row today-actions" }, h("a", { class: "btn small primary", href: planHref(s) }, action)));
+  const trainingRows = () => [
+    ...training.missed.map((s) => trainingRow(s, `Missed (${formatSlot(s.start)}) · ${s.company}`, "New slot")),
+    ...training.today.map((s) => trainingRow(s, `${s.start.slice(11, 16)} · ${s.duration_min} min · ${s.company}`, "Open")),
+    ...training.proposals.map((p) => trainingRow({ ...p, label: "" }, `${p.company} · ${proposalText(p)}`, "See")),
+    !training.today.length && training.upcoming[0] && h("div", { class: "small muted" }, "Next prep session: ",
+      h("a", { href: planHref(training.upcoming[0]) }, `${training.upcoming[0].label} · ${training.upcoming[0].company}`), `, ${formatSlot(training.upcoming[0].start)}`),
+  ];
   const studyCard = () => {
     const next = study.upcoming[0];
     const rows = [
+      ...trainingRows(),
       ...study.today.map((s) => studyRow(s, { onMove: moveSession })),
       !study.today.length && next && h("div", { class: "small muted" }, "Nothing today. Next: ", h("b", {}, `${next.label} · ${next.topic}`), `, ${formatSlot(next.start)}`),
       ...study.moved.map((s) => h("div", { class: "small muted" }, `Missed, moved: ${s.label} · ${s.topic} → ${s.start ? formatSlot(s.start) : "no free slot"}`)),
@@ -295,7 +312,8 @@ export async function renderToday(root) {
   };
   const debriefs = t.debriefs.map(debrief).filter(Boolean);
   const nothing = !t.interviews.length && !t.follow_ups.length && !t.no_answer.length && !t.to_apply.length && !debriefs.length
-    && !t.waiting.length && !(t.mail || []).length && !t.recent.length && !t.practice.to_review.length && !study.today.length && !study.upcoming.length && !study.suggested.length;
+    && !t.waiting.length && !(t.mail || []).length && !t.recent.length && !t.practice.to_review.length && !study.today.length && !study.upcoming.length && !study.suggested.length
+    && !trainingRows().some(Boolean);
   const date = new Date(`${t.date}T00:00:00`).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   const urgentApply = t.to_apply.filter((a) => a.level !== "new").length;
   const withReferee = t.to_apply.filter((a) => a.referee);

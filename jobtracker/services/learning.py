@@ -132,7 +132,8 @@ def _subtract(spans, busy):
 
 
 class Planner:
-    """Free slots for new sessions, given what is already planned (sessions of accepted courses, interviews)."""
+    """Free slots for new sessions, given what is already planned (sessions of accepted courses, the interview
+    trainings' sessions, interviews)."""
 
     def __init__(self, hours: StudyHours, now: datetime | None = None, ignore: set[str] = frozenset()):
         self.h = hours
@@ -145,6 +146,9 @@ class Planner:
             for s in c.sessions:
                 if s.state == "planned" and s.start and s.id not in ignore:
                     self.book(_dt(s.start), s.duration_min)
+        from . import training  # (it plans with this class)
+        for start, minutes in training.busy(ignore):
+            self.book(start, minutes)
         for _c, n in calendar.upcoming(days_back=0):
             if n.time:
                 start = _hm(date.fromisoformat(n.date[:10]), n.time)
@@ -573,7 +577,9 @@ def courses(company: str | None = None, include_done: bool = True) -> list[dict]
 
 
 def agenda(days: int = 7) -> dict:
-    """Planned sessions from now to `days` ahead (missed ones are moved first), and suggested checks."""
+    """Planned sessions from now to `days` ahead (missed ones are moved first), suggested checks, and the interview
+    trainings' agenda (`training`)."""
+    from . import training  # (it imports this module)
     moved = reflow()
     now = datetime.now()
     until = now + timedelta(days=days)
@@ -591,7 +597,7 @@ def agenda(days: int = 7) -> dict:
     return {"today": [s for s in sessions if s["start"][:10] == today],
             "upcoming": [s for s in sessions if s["start"][:10] > today],
             "suggested": [course_view(c) for c in store.load().courses if c.state == "suggested"],
-            "moved": moved,
+            "moved": moved, "training": training.agenda(days),
             "hours_set": hours_set(profile.settings().study)}
 
 
