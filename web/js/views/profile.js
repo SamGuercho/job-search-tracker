@@ -1,13 +1,12 @@
 // Profile: who you are for the app and what you're looking for. Name and LinkedIn are your master CV's (one place,
 // also on your CV header). The rest is used: greetings, referral messages, warnings on jobs that don't fit,
-// the default salary of new applications, the default language of preps, weekly goals on Today, and the hours
-// of the week study sessions can be planned in.
+// the default salary of new applications, the language the AI writes in, weekly
+// goals on Today, and the hours of the week study sessions can be planned in.
 import { call, upload } from "../api.js";
-import { attempt, chatHref, confirmSheet, field, formatDate, h, joinList, mount, splitList, toast } from "../ui.js";
+import { attempt, chatHref, confirmSheet, copyLinkButton, field, formatDate, h, joinList, LANGUAGES, mount, splitList, toast } from "../ui.js";
 import { weekGrid } from "./week-grid.js";
 
 const WORK_MODELS = ["On-site", "Hybrid", "Remote"];
-const LANGUAGES = [["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French"]];
 
 export async function renderProfile(root) {
   const [p, li, mailStatus] = await Promise.all([call("profile.get"), call("linkedin.status"), call("mail.status").catch(() => null)]);
@@ -31,7 +30,10 @@ export async function renderProfile(root) {
   const salary = input(p.salary_expectation, { placeholder: "e.g. 38k ILS/month" });
   const notice = input(p.notice_period, { placeholder: "e.g. 1 month, immediately" });
   const from = input(p.available_from, { type: "date" });
-  const language = h("select", {}, LANGUAGES.map(([v, label]) => h("option", { value: v, selected: v === p.interview_language }, label)));
+  const options = (list, value) => list.map(([v, label]) => h("option", { value: v, selected: v === value }, label));
+  const language = h("select", {}, options(LANGUAGES, p.language));
+  const prepLanguage = h("select", {}, options([["", "Same as above"], ...LANGUAGES], p.interview_language));
+  const link = (label, box, name) => h("div", { class: "field wide link-field" }, field(label, box), copyLinkButton(box, name));
   const goalApps = input(p.goals.applications || "", { type: "number", min: 0, max: 100, placeholder: "0 = no goal" });
   const goalPractice = input(p.goals.practice_answers || "", { type: "number", min: 0, max: 100, placeholder: "0 = no goal" });
 
@@ -46,7 +48,7 @@ export async function renderProfile(root) {
       target_roles: splitList(roles.value), seniority: seniority.value, locations: splitList(areas.value),
       work_models: models.map((l) => l.querySelector("input")).filter((c) => c.checked).map((c) => c.value),
       max_commute_min: Number(commute.value) || 0, salary_expectation: salary.value, notice_period: notice.value,
-      available_from: from.value, interview_language: language.value,
+      available_from: from.value, language: language.value, interview_language: prepLanguage.value,
       goals: { applications: Number(goalApps.value) || 0, practice_answers: Number(goalPractice.value) || 0 },
       study: {
         free: freeHours.value(),
@@ -68,9 +70,12 @@ export async function renderProfile(root) {
         + "Your CV files are named first-last-position-company (e.g. Dana-Levi-Data-Scientist-Wix.pdf).",
       h("div", { class: "form-grid" }, field("First name", firstName), field("Last name", lastName), field("Greet me as", first),
         field("Email", email), field("Phone", phone), field("Where you live (on your CV)", home),
-        field("LinkedIn profile", linkedin, "wide"), field("GitHub", github, "wide"), field("Personal website", website, "wide")),
+        link("LinkedIn profile", linkedin, "LinkedIn"), link("GitHub", github, "GitHub"), link("Personal website", website, "website")),
       h("p", { class: "small muted" }, "Your LinkedIn goes into the referral messages the assistant drafts. ",
         p.linkedin && h("a", { href: p.linkedin, target: "_blank", rel: "noopener" }, "Open your profile ↗"))),
+      section("Language", "Everything the AI writes for you comes back in this language, even when the interview, the email or the web page is in another one. "
+        + "What you send to others (CVs, thank-you emails, messages) stays in their language. The app's own menus and buttons are in English.",
+      h("div", { class: "form-grid" }, field("The AI writes to me in", language), field("Interview preps and rehearsals in", prepLanguage))),
       linkedinSection(li, section, () => renderProfile(root)),
       mailStatus && mailSection(mailStatus, section, () => renderProfile(root)),
       section("What you're looking for", "Jobs outside it get a warning on Today, and the assistant points it out. Separate several with commas.",
@@ -78,10 +83,9 @@ export async function renderProfile(root) {
           field("Target roles", roles, "wide"), field("Seniority", seniority), field("Max commute (min)", commute),
           field("Areas", areas, "wide"),
           h("div", { class: "field wide" }, "Work models you accept", h("div", { class: "row" }, models)))),
-      section("Practical", "Your salary expectation fills new applications; the language is the default for interview preps.",
+      section("Practical", "Your salary expectation fills new applications.",
         h("div", { class: "form-grid" },
-          field("Salary expectation", salary), field("Notice period", notice), field("Available from", from),
-          field("Interview prep language", language))),
+          field("Salary expectation", salary), field("Notice period", notice), field("Available from", from))),
       section("When you can study", "Prep and study sessions are only proposed in your free hours, never around interviews. Tap or drag to free hours or block them; tap a day or an hour for the whole column or row. On a phone, hold then drag.",
         freeHours.el,
         h("div", { class: "row wrap", style: "align-items:flex-end" }, field("At most per day (minutes)", maxPerDay), h("span", { class: "spacer" }),

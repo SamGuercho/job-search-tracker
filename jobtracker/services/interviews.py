@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from ..models import AssumptionCheck, InterviewNote, InterviewNoteBook
 from ..process import Node
 from ..storage import UserDocument
-from . import companies, llm
+from . import companies, llm, profile
 
 store = UserDocument("interview_notes.json", InterviewNoteBook)
 
@@ -175,7 +175,8 @@ For each assumption, return it unchanged in `claim` with a verdict:
 - wrong: the notes contradict it; `correction` says what was actually true, in one sentence, from the notes only;
 - unclear: partly right, or the notes are ambiguous; `correction` says what is known;
 - unchecked: the notes don't say.
-Use only what the notes say; never guess. `correction` is "" for right and unchecked."""
+Use only what the notes say; never guess. `correction` is "" for right and unchecked.
+Write `correction` in {language}, whatever language the notes are in."""
 
 
 def _recording_text(company_id: str, step_id: str) -> str:
@@ -209,7 +210,7 @@ def suggest(company: str, step: str) -> dict:
     if not open_:
         return current
     text = "Assumptions:\n" + "\n".join(f"- {x['claim']}" for x in open_) + f"\n\nThe interview ({node.name}):\n{told}"
-    out = llm.structured(SUGGEST_INSTRUCTIONS, text, _Verdicts)
+    out = llm.structured(SUGGEST_INSTRUCTIONS.format(language=profile.language()), text, _Verdicts)
     with store.transaction() as book:
         note = next((n for n in book.notes if n.company_id == c.id and n.step == node.id), None)
         if note is None:

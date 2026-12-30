@@ -100,6 +100,24 @@ class BrowserRecordingTests(unittest.TestCase):
             config.FFPROBE_BIN, config.FFMPEG_BIN = old
 
 
+class AppIconTests(unittest.TestCase):
+    def test_app_icons_have_no_transparent_corner(self):
+        """A phone's launcher fills transparent corners with white and clips the rest: every installed icon is opaque."""
+        from PIL import Image
+        web = config.WEB_DIR
+        icons = json.loads((web / "manifest.webmanifest").read_text(encoding="utf-8"))["icons"]
+        self.assertEqual({i["purpose"] for i in icons}, {"any", "maskable"})
+        for path, size in [(i["src"].split("?")[0], i["sizes"]) for i in icons] + [("/apple-touch-icon.png", "180x180")]:
+            with Image.open(web / path.lstrip("/")) as image:
+                self.assertEqual((path, f"{image.width}x{image.height}"), (path, size))
+                pixels = image.convert("RGBA")
+                edge = image.width - 1
+                for corner in ((0, 0), (edge, 0), (0, edge), (edge, edge)):
+                    r, g, b, alpha = pixels.getpixel(corner)
+                    self.assertEqual(alpha, 255, path)
+                    self.assertLess(r + g + b, 400, path)  # the logo's indigo, not white
+
+
 class PushTests(unittest.TestCase):
     def setUp(self):
         reset()

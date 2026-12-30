@@ -650,7 +650,7 @@ def auto_start(company) -> bool:
 
 def _default_language() -> str:
     from . import profile
-    return profile.settings().interview_language or "English"
+    return profile.prep_language()
 
 
 def start(ref: str, exercises: int = 5, language: str = "", story_questions: int = STORY_QUESTIONS,

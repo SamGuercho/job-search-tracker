@@ -1,9 +1,10 @@
 """Profile (greeting name, LinkedIn) and referral tracking on "To apply"."""
 import unittest
 from datetime import date, datetime, timedelta
+from unittest import mock
 
 from jobtracker import registry
-from jobtracker.models import Chat
+from jobtracker.models import Chat, UserProfile
 from jobtracker.services import assistant, companies, master_cv, prep, profile, rules
 from tests.test_core import reset  # sets the temp data/output env vars first
 
@@ -124,6 +125,55 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(registry.run("today.get", {})["goals"]["applications"]["done"], 1)
         registry.run("profile.update", {"goals": {"applications": 0, "practice_answers": 0}})
         self.assertIsNone(registry.run("today.get", {})["goals"])
+
+    def test_the_ai_writes_in_the_profile_language(self):
+        self.assertEqual((profile.language(), profile.prep_language()), ("English", "English"))
+        registry.run("profile.update", {"language": "French"})
+        self.assertEqual((profile.language(), profile.prep_language()), ("French", "French"))
+        companies.create_company(name="New")
+        self.assertIn("Write all the text in French", prep.brief("New")["instructions"])
+        self.assertIn(" in French (profile.update language)", assistant._instructions(Chat()))
+        registry.run("profile.update", {"interview_language": "Hebrew"})  # preps can differ, and go back
+        self.assertEqual((profile.language(), profile.prep_language()), ("French", "Hebrew"))
+        registry.run("profile.update", {"interview_language": ""})
+        self.assertEqual(profile.prep_language(), "French")
+
+    def test_every_prompt_that_writes_to_the_user_names_the_language(self):
+        from types import SimpleNamespace
+
+        from jobtracker.services import browser, flashcards, interviews, llm, mail, summary
+        registry.run("profile.update", {"language": "French"})
+        c = companies.create_company(name="New", position="Analyst", job_description="SQL")
+        sent = []
+
+        class Stop(Exception):
+            pass
+
+        def structured(instructions, *a, **k):
+            sent.append(instructions)
+            raise Stop
+        card = SimpleNamespace(question="Q", answer="A", key_points=[])
+        node = SimpleNamespace(id="s", name="Call")
+        note = {"interviewers": "", "notes": "It went well", "checks": [{"claim": "x", "verdict": "unchecked", "suggested": False}]}
+        email = {"sender": "a", "subject": "b", "received_at": "", "text": "c"}
+        with mock.patch.object(llm, "structured", structured), mock.patch.object(flashcards, "_cards", lambda *a: []), \
+                mock.patch.object(flashcards, "_card", lambda *a: card), mock.patch.object(interviews, "step_node", lambda *a: node), \
+                mock.patch.object(interviews, "get", lambda *a: note):
+            for call in (lambda: flashcards.check("New", "s", 1, "answer"), lambda: interviews.suggest("New", "s"),
+                         lambda: mail.classify(email, [c]), lambda: browser.company_facts("text", "https://x.example", "New"),
+                         lambda: browser.answers("New", ["Why us?"]), lambda: summary.review_summary("New")):
+                with self.assertRaises(Stop):
+                    call()
+        self.assertEqual(len(sent), 6)
+        for instructions in sent:
+            self.assertIn("in French", instructions)
+
+    def test_a_profile_from_before_the_language_setting(self):
+        old = UserProfile.model_validate({"interview_language": "English"})  # it was only the default
+        self.assertEqual((old.language, old.interview_language), ("English", ""))
+        self.assertEqual(UserProfile.model_validate({"interview_language": "Hebrew"}).interview_language, "Hebrew")
+        chosen = UserProfile.model_validate({"language": "French", "interview_language": "English"})
+        self.assertEqual(chosen.interview_language, "English")
 
 
 if __name__ == "__main__":

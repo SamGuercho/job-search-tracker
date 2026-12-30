@@ -42,7 +42,7 @@ from ..logs import log
 from ..models import Company, MailAccount, MailBook, MailEvent, MailKind, NewsReport
 from ..process import Node
 from ..storage import UserDocument
-from . import companies, llm, master_cv, outlook, push, usage, web
+from . import companies, llm, master_cv, outlook, profile, push, usage, web
 
 store = UserDocument("mail.json", MailBook)
 
@@ -460,7 +460,8 @@ The email may be about one of the user's applications listed below (CANDIDATES),
    link), offer, recruiter_message (a recruiter writes about the role, anything else that needs a reply), other
    (about the application but nothing to act on), unrelated (company_id "").
    person: for referred, the name of who referred the user when the email says it; "" otherwise.
-3. summary: one short line for a notification, in the email's language, with what matters (e.g. "Technical
+3. summary: one short line for a notification, in {language} whatever the email's language, with what matters
+   (e.g. "Technical
    interview Tue 3 Dec 10:00 with Dana, Zoom link inside" or "Not moving forward after the HR call").
 4. For an interview_invite: step_name as the hiring process would call it ("HR interview", "Technical interview",
    "Home assignment", "Final interview"), date "YYYY-MM-DD", time "HH:MM" (24 h) converted to the user's time zone
@@ -482,7 +483,8 @@ def classify(email: dict, options: list[Company]) -> _Verdict:
                        f"stage {c.process.stage() or 'none'}" for c in options)
     text = (f"From: {email['sender']}\nSubject: {email['subject']}\nDate: {email['received_at']}\n\n"
             f"{email['text'][:BODY_CHARS]}")
-    instructions = INSTRUCTIONS.format(tz=_timezone(), today=datetime.now().date().isoformat(), candidates=listed)
+    instructions = INSTRUCTIONS.format(tz=_timezone(), language=profile.language(),
+                                       today=datetime.now().date().isoformat(), candidates=listed)
     verdict = llm.structured(instructions, text, _Verdict)
     if verdict.company_id not in {c.id for c in options}:
         verdict.company_id, verdict.kind = "", "unrelated"

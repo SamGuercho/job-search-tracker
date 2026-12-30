@@ -22,7 +22,7 @@ from .. import telemetry
 from ..logs import log
 from ..models import Flashcard, FlashcardBook, FlashcardRating, FlashcardReview
 from ..storage import UserDocument
-from . import companies, interviews, llm, prep
+from . import companies, interviews, llm, prep, profile
 
 store = UserDocument("flashcards.json", FlashcardBook)
 
@@ -192,8 +192,8 @@ CHECK_INSTRUCTIONS = """Check a candidate's answer to a question against the exp
 - partly: some key points are there, or it is vague or imprecise, with nothing seriously wrong;
 - missed: empty, wrong, or most key points are missing.
 `missed`: the key points the answer does not cover, copied exactly from the list ([] if none).
-`feedback`: one or two short sentences to the candidate: what was good, then what to add or fix. Same language as
-the question. Judge the substance, not the style or the length."""
+`feedback`: one or two short sentences to the candidate: what was good, then what to add or fix, in {language}
+whatever language the question and the answer are in. Judge the substance, not the style or the length."""
 
 
 def check(company: str, step: str, card: str | int, answer: str) -> dict:
@@ -206,7 +206,7 @@ def check(company: str, step: str, card: str | int, answer: str) -> dict:
     found = _card(_cards(c.id, node.id), card)
     text = (f"Question: {found.question}\n\nExpected answer: {found.answer}\n\nKey points:\n"
             + "\n".join(f"- {k}" for k in found.key_points) + f"\n\nCandidate's answer:\n{answer.strip()[:4_000]}")
-    out = llm.structured(CHECK_INSTRUCTIONS, text, _Check)
+    out = llm.structured(CHECK_INSTRUCTIONS.format(language=profile.language()), text, _Check)
     keys = {_key(k): k for k in found.key_points}
     review = FlashcardReview(company_id=c.id, step=node.id, question=found.question, verdict=out.verdict, by="ai",
                              answer=answer.strip(), feedback=out.feedback.strip(),

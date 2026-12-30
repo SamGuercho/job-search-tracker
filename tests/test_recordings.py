@@ -222,6 +222,23 @@ class RecordingTests(unittest.TestCase):
             wait(rec_id)
             self.assertEqual(asked, schemas)
 
+    def test_the_debrief_is_in_the_users_language_whatever_the_interviews(self):
+        rec = Recording(company_id="x", file="a.m4a")
+        self.assertEqual(recordings.language(rec), "English")
+        registry.run("profile.update", {"language": "French"})
+        self.assertEqual(recordings.language(rec), "French")
+        self.assertEqual(recordings.language(rec.model_copy(update={"language": "Hebrew"})), "Hebrew")  # chosen for this one
+        self.assertEqual(recordings.language(rec.model_copy(update={"language": "interview"})), "the language of the interview")
+        rec_id = self.upload().json()["result"]["id"]
+        recordings._update(rec_id, status="choose_speaker", diarized=True, segments=[
+            TranscriptSegment(speaker="A", start=0, end=4, text="Pourquoi ?"), TranscriptSegment(speaker="B", start=4, end=9, text="Parce que.")])
+        sent = []
+        llm.structured = lambda instructions, text, schema, effort="": sent.append(instructions) or answer(instructions, text, schema)
+        registry.run("recording.choose_speaker", {"id": rec_id, "me": "B"})
+        self.assertEqual(wait(rec_id).flow_language, "French")
+        self.assertIn("Write everything else in French", sent[0])
+        self.assertIn("Write the text in French", sent[1])
+
     def test_steps_without_voices_or_times(self):
         rec_id = self.upload().json()["result"]["id"]
         recordings._update(rec_id, status="done", debrief=DEBRIEF, segments=[TranscriptSegment(text="Hello")])

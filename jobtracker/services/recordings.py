@@ -39,7 +39,7 @@ from .. import config, prices, telemetry, users
 from ..logs import log
 from ..models import Debrief, Flow, PracticeAttempt, Recording, RecordingBook, TranscriptPart, TranscriptSegment
 from ..storage import UserDocument
-from . import companies, files, llm, practice, push, usage
+from . import companies, files, llm, practice, profile, push, usage
 
 store = UserDocument("recordings.json", RecordingBook)
 AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".mp4", ".mpeg", ".mpga", ".flac", ".aac",
@@ -86,8 +86,10 @@ Write the debrief:
   about the people and the role, stories with something at stake, owning results and mistakes. Give a score /10, the
   impression left, the moments that show it (each with its time), and suggestions to connect better. Judge from the
   words only: the tone of voice can't be heard in a transcript, so never describe it.
-- thank_you_email: a short, warm, specific thank-you email from the candidate to the interviewer(s).
-Write the text in {language}; keep the JSON field names, `kind` and `capability` in English. The transcript may
+- thank_you_email: a short, warm, specific thank-you email from the candidate to the interviewer(s), in the language
+  the interview was held in.
+Write everything else in {language}, whatever language the transcript is in; keep the JSON field names, `kind` and
+`capability` in English. The transcript may
 contain recognition errors: interpret them sensibly. Never invent what was not said."""
 
 
@@ -117,7 +119,8 @@ Map the conversation: the subjects discussed, in order, and which subject brough
     ("you mentioned…", "going back to…"). It works both ways: the candidate can pick up the interviewer's words, to
     ask a question or offer an idea.
   Following another subject is not a link. When you can't point to the words, it is a new idea.
-Write the text in {language}; keep `brought_by` in English. Write to the candidate: "you" is the candidate. The
+Write the text in {language}, whatever language the transcript is in; keep `brought_by` in English. Write to
+the candidate: "you" is the candidate. The
 transcript may contain recognition errors: interpret them sensibly. Never invent what was not said."""
 
 
@@ -260,6 +263,11 @@ def upload(company: str, filename: str, content, step: str = "") -> Recording:
 
 
 # ------------------------------------------------------------- all the steps
+
+def language(rec: Recording) -> str:
+    """The language its debrief and map are written in: the app's, unless another one was chosen for it."""
+    return {"": profile.language(), "interview": "the language of the interview"}.get(rec.language, rec.language)
+
 
 def _timed(rec: Recording) -> bool:
     """Recordings transcribed before the text-only model had times can't be mapped."""
@@ -680,14 +688,14 @@ def map_flow(recording_id: str) -> Recording:
 def _map_flow(recording_id: str) -> None:
     rec = get(recording_id)
     instructions = FLOW.format(speakers=_speakers(rec), count=max(5, min(round(rec.duration_s / 300), 20)),
-                               language=rec.language or "the language of the interview")
+                               language=language(rec))
     asked = "\n".join((f"- [{q.at.strip(' []')}] " if q.at else "- ") + q.question for q in rec.debrief.questions)
     text = f"Questions:\n{asked or '- none'}\n\nTranscript:\n{transcript_text(rec)}"
     with usage.tally() as spent:
         found = llm.structured(instructions, text, Flow, effort="medium")  # links far apart need it
     if not flow(rec.model_copy(update={"flow": found})):
         raise RecordingUnavailable("No subject could be placed in time: try again.")
-    _update(recording_id, flow=found, flow_status="", flow_language=rec.language,
+    _update(recording_id, flow=found, flow_status="", flow_language=language(rec),
             cost_usd={**get(recording_id).cost_usd, "flow": usage.sum_cost(spent)})
 
 
@@ -736,7 +744,7 @@ def _analyze(recording_id: str) -> None:
     instructions = ANALYSIS.format(delivery=measured, position=c.position or "the role", company=c.name,
                                    stage=rec.step_name or "unknown", speakers=_speakers(rec),
                                    capabilities=", ".join(practice.known_capabilities()),
-                                   language=rec.language or "the language of the interview")
+                                   language=language(rec))
     with usage.tally() as spent:
         debrief = llm.structured(instructions, transcript_text(rec), Debrief)
     if debrief.overall_score is not None:
@@ -765,7 +773,7 @@ def _analyze(recording_id: str) -> None:
     # the map comes next, unless there is already one in this language; the page never sees a gap between the two
     now = get(recording_id)
     to_map = _timed(now) and now.flow_status != "running" and (
-        now.flow is None or now.flow_status == "error" or now.flow_language != now.language)
+        now.flow is None or now.flow_status == "error" or now.flow_language != language(now))
     done = _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
                    cost_usd={**now.cost_usd, "analysis": usage.sum_cost(spent)},
                    **({"flow_status": "running", "flow_error": ""} if to_map else {}))
@@ -850,6 +858,7 @@ def view(rec: Recording) -> dict:
     data["flow"] = flow(rec)
     data["score"] = score(rec.debrief) if rec.debrief else None
     data["steps"] = steps(rec)
+    data["app_language"] = profile.language()
     data["estimate_usd"]["flow"] = flow_estimate(rec)
     return data
 

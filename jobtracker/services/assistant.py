@@ -530,6 +530,9 @@ def _instructions(chat: Chat) -> str:
     if about:  # what the user is looking for: warn when a job is outside it, use it for salary/notice questions
         text += f"\nWhat {name} is looking for (profile.get; change with profile.update): {about}. Point out when " \
                 "a job doesn't fit it (role, place, work model), without refusing to help.\n"
+    text += (f"\nWrite to {name} in {profile.language()} (profile.update language), whatever language a transcript, "
+             "an email or a page is in, unless they write to you in another language. What is meant for someone else "
+             "(an email, a message, a CV) is in that person's language.\n")
     if chat.summary:  # after compacting: what came before, in short (appended after format: it may contain braces)
         text += ("\nSummary of the earlier part of this conversation (its messages are no longer in your context; "
                  "use tools or ask the user for details it doesn't give):\n" + chat.summary + "\n")

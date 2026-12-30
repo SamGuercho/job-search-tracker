@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlsplit
 from pydantic import BaseModel, Field
 
 from ..models import WORK_MODELS, Company, CompanyInfo
-from . import companies, cv_score, jd_match, jobs, llm
+from . import companies, cv_score, jd_match, jobs, llm, profile
 
 _JOB_IDS = (  # (host, where the job id is): the same job under different links
     ("linkedin.com", re.compile(r"/jobs/view/(?:[^/]*?-)?(\d+)"), "currentJobId"),
@@ -166,9 +166,10 @@ def facts(text: str, url: str = "", title: str = "", company: str = "", position
 # ------------------------------------------------------------- company facts
 
 ABOUT = """You read a page of a company's own website (home, about, product, blog, careers…). Return what it says about
-the company, briefly and as written: what they do, products, customers, size, funding, founding year, headquarters,
+the company, briefly and faithfully: what they do, products, customers, size, funding, founding year, headquarters,
 values, technologies they use, and dated recent news. Never guess: leave a field empty when the page doesn't say it.
-Short items (a few words each), at most 6 per list."""
+Short items (a few words each), at most 6 per list. Write in {language}, whatever language the page is in; keep names
+(products, customers, technologies) as written."""
 
 
 class _About(BaseModel):
@@ -187,7 +188,8 @@ class _About(BaseModel):
 def company_facts(text: str, url: str, company: str) -> dict:
     """What this page says about the application's company, next to what Ezri already knows. Nothing is saved."""
     c = companies.resolve(company)
-    found = llm.structured(ABOUT, f"COMPANY: {c.name}\nPAGE: {url}\n\n{text[:15000]}", _About)
+    instructions = ABOUT.format(language=profile.language())
+    found = llm.structured(instructions, f"COMPANY: {c.name}\nPAGE: {url}\n\n{text[:15000]}", _About)
     return {"company": {"id": c.id, "name": c.name}, "current": c.info.model_dump(),
             "found": found.model_dump(), "source": url}
 
@@ -217,7 +219,8 @@ invent experience, numbers, dates, visa status or salary. Answer in the question
 (2 to 5 sentences unless the question asks for more; a single value for factual questions such as notice period).
 Tie answers to the job and the company when it helps ("why us": their product or values, matched to the
 candidate's experience). When the answer needs something only the candidate knows (visa, references, a
-preference you can't find), leave `answer` empty and say what in `needs_you`."""
+preference you can't find), leave `answer` empty and say what in `needs_you`,
+in {language}."""
 
 
 class _Answer(BaseModel):
@@ -232,7 +235,7 @@ class _Answers(BaseModel):
 
 def answers(company: str, questions: list[str]) -> list[dict]:
     """Draft answers to an application form's own questions, for the user to review in the form."""
-    from . import master_cv, profile, stories  # (heavier modules: only for this)
+    from . import master_cv, stories  # (heavier modules: only for this)
     questions = [q.strip() for q in questions if q.strip()][:15]
     if not questions:
         return []
@@ -249,7 +252,7 @@ def answers(company: str, questions: list[str]) -> list[dict]:
         stories.summary_for_prep(),
         "QUESTIONS:\n" + "\n".join(f"- {q}" for q in questions),
     ) if part)
-    out = llm.structured(ANSWERS, context, _Answers)
+    out = llm.structured(ANSWERS.format(language=profile.language()), context, _Answers)
     by_question = {a.question.strip().lower(): a for a in out.answers}
     found = [by_question.get(q.lower()) or (out.answers[i] if i < len(out.answers) else _Answer(question=q))
              for i, q in enumerate(questions)]

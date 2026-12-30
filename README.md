@@ -110,6 +110,11 @@ to `./data` and `./output` (e.g. `sudo chown -R 10001 data output`).
 **Updating:** `git pull`, then `./run.sh` (new dependencies are installed automatically) or
 `docker compose up --build`.
 
+**Language:** *Profile → Language* sets the language the AI writes to you in (English, French, Hebrew): debriefs, flow
+maps, preps, feedback, email summaries, the assistant, even when the interview or the email was in another language.
+Preps can have their own, and one debrief can be written in another. What you send to others (CVs, thank-you emails)
+stays in their language. The app's own menus are in English.
+
 **On your phone:** the app is installable (home-screen icon, full screen), and reachable from anywhere through
 [Tailscale](https://tailscale.com) (free private network between your devices, with https):
 - **Always on (recommended): a home server.** Run it on a computer that stays on at home, with Docker and

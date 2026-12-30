@@ -157,6 +157,24 @@ export async function share({ title, text }) {
   toast("Copied");
 }
 
+/** A small button that copies what `input` holds, as a full link. */
+export function copyLinkButton(input, name) {
+  const button = h("button", { type: "button", class: "small", title: `Copy your ${name} link`, "aria-label": `Copy your ${name} link`, onclick: async () => {
+    const link = input.value.trim();
+    try {
+      await navigator.clipboard.writeText(/^https?:\/\//.test(link) ? link : `https://${link}`);
+      toast(`${name} link copied`);
+    } catch { toast("This browser didn't allow the copy: select the link and copy it", true); }
+  } }, "Copy");
+  const refresh = () => { button.disabled = !input.value.trim(); };
+  input.addEventListener("input", refresh);
+  refresh();
+  return button;
+}
+
+/** The languages the AI can write in: [value, label]. */
+export const LANGUAGES = [["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French · français"]];
+
 export const field = (label, input, cls = "") => h("label", { class: `field ${cls}` }, label, input);
 
 /** Read named inputs of a container into an object (supports "a.b" nested names). */

@@ -354,9 +354,18 @@ class UserProfile(BaseModel):
     salary_expectation: str = ""     # default for new applications ("38k ILS/month")
     notice_period: str = ""          # "1 month", "immediately"
     available_from: str = ""         # earliest start date (YYYY-MM-DD)
-    interview_language: str = "English"  # default language of interview preps
+    language: str = "English"        # what the AI writes to the user in, whatever language its material is in
+    interview_language: str = ""     # default language of interview preps and rehearsals ("" = `language`)
     goals: WeeklyGoals = Field(default_factory=WeeklyGoals)
     study: StudyHours = Field(default_factory=StudyHours)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _before_language(cls, data):
+        """Saved before `language` existed: "English" was only the preps' default, so they now follow `language`."""
+        if isinstance(data, dict) and "language" not in data and data.get("interview_language") == "English":
+            data = {**data, "interview_language": ""}
+        return data
 
 
 # ----------------------------------------------------------------- LinkedIn
@@ -1129,13 +1138,13 @@ class Recording(BaseModel):
     parts: list[TranscriptPart] = []  # transcribed so far (emptied once `segments` is complete)
     parts_total: int = 0
     me: str = ""             # which speaker label is the user
-    language: str = ""       # language of the debrief ("" = the interview's)
+    language: str = ""       # language of the debrief: "" = the app's (Profile), "interview" = the interview's
     debrief: Debrief | None = None
     debrief_file: str | None = None
     flow: Flow | None = None  # the map of the subjects, made on request: it never changes the debrief
     flow_status: Literal["", "running", "error"] = ""
     flow_error: str = ""
-    flow_language: str = ""   # `language` when the map was made: a debrief rewritten in another one gets a new map
+    flow_language: str = ""   # the language the map was written in: a debrief rewritten in another one gets a new map
     estimate_usd: dict[str, float | None] = {}  # before: {"transcription": …, "analysis": …}
     cost_usd: dict[str, float] = {}             # after, from the usage the providers reported
 

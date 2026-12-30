@@ -3,9 +3,10 @@
 Name, email, phone, location, LinkedIn, GitHub and website are edited here (the Profile page) and printed in every
 CV's header: they are stored on the master CV profile, so the CV reads them from one place. Everything else lives in
 profile.json: the greeting name, target roles, places and work models (jobs outside them get a warning, see
-fit()), salary expectation (the default for new applications), notice period and start date, the default
-language of interview preps, weekly goals (shown on Today), and the free hours of each day of the week (study sessions
-are planned in them, services/learning.py). The assistant gets a short summary (context()).
+fit()), salary expectation (the default for new applications), notice period and start date, the language the AI
+writes in (language()) and, when it differs, the one of interview preps, weekly goals (shown on
+Today), and the free hours of each day of the week (study sessions are planned in them, services/learning.py). The
+assistant gets a short summary (context()).
 """
 from __future__ import annotations
 
@@ -21,6 +22,17 @@ LINK_FIELDS = ("linkedin", "github", "website")
 
 def settings() -> UserProfile:
     return store.load()
+
+
+def language() -> str:
+    """The language everything the AI writes for the user comes back in, whatever language its material is in (a
+    transcript, an email, a web page). Not for text meant for someone else: a CV, a thank-you email, a message."""
+    return store.load().language.strip() or "English"
+
+
+def prep_language() -> str:
+    """The default language of preps and rehearsals: their own setting, else language()."""
+    return store.load().interview_language.strip() or language()
 
 
 def get() -> dict:
@@ -140,7 +152,7 @@ def context() -> str:
         p.salary_expectation and f"salary expectation: {p.salary_expectation}",
         p.notice_period and f"notice period: {p.notice_period}",
         p.available_from and f"available from: {p.available_from}",
-        p.interview_language != "English" and f"interview prep language: {p.interview_language}",
+        p.interview_language and f"interview prep language: {p.interview_language}",
         (p.goals.applications or p.goals.practice_answers)
         and f"weekly goals: {p.goals.applications} applications, {p.goals.practice_answers} practice answers",
     ]

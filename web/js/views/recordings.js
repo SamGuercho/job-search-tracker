@@ -126,7 +126,7 @@ export function recordingsCard(company, info) {
 
   // Start, or go on from the step that is missing or failed. The language can be chosen until the review is written
   const go = (r) => {
-    const lang = !r.debrief && languageSelect(r.language);
+    const lang = !r.debrief && languageSelect(r);
     const button = processButton(r, () => act(() => call("recording.process", { id: r.id, ...(lang ? { language: lang.value } : {}) }), "Started"));
     return button && h("div", { class: "row" }, lang, button);
   };

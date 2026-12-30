@@ -2,16 +2,15 @@
 // #/debriefs (interviews) · #/debriefs/questions (all questions) · #/debriefs/<recording id>[?tab=…&at=H:MM:SS]
 // Uploading and transcribing stay on the application page (recordings.js); this page is for reading.
 import { call, fileUrl } from "../api.js";
-import { attempt, companyLogo, confirmSheet, debounce, factTiles, formatDate, h, markdown, mount, share, svg, usd } from "../ui.js";
+import { attempt, companyLogo, confirmSheet, debounce, factTiles, formatDate, h, LANGUAGES, markdown, mount, share, svg, usd } from "../ui.js";
 import { flowMap } from "./flow.js";
 
-export const LANGUAGES = [["", "Same as the interview"], ["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French"]];
 export const STATUS = {
   uploaded: "Ready to transcribe", transcribing: "Transcribing…", choose_speaker: "Which voice is yours?",
   analyzing: "Writing the debrief…", done: "Debrief ready", error: "Failed",
 };
-export const languageSelect = (value = "") => h("select", { title: "Language of the debrief", class: "auto" },
-  LANGUAGES.map(([v, label]) => h("option", { value: v, selected: v === value }, label)));
+export const languageSelect = (r) => h("select", { title: "Language of the debrief", class: "auto" },
+  [["", `My language (${r.app_language || "Profile"})`], ["interview", "The interview's language"], ...LANGUAGES].map(([v, label]) => h("option", { value: v, selected: v === (r.language || "") }, label)));
 export const total = (o) => Object.values(o || {}).reduce((a, b) => a + (b || 0), 0);
 export const minutes = (s) => {
   const m = Math.round(s / 60);
@@ -408,9 +407,10 @@ function interviewPage(root, r, list, params) {
   };
 
   // ----------------------------------------------------------- costs, language, delete
-  const lang = languageSelect(r.language);
+  const lang = languageSelect(r);
   const redoButton = h("button", { disabled: running(r), onclick: () => redo(lang.value) });
-  const price = () => { redoButton.textContent = `Redo · ≈ ${usd((r.estimate_usd?.analysis || 0) + (r.flow.length && lang.value === r.flow_language ? 0 : r.estimate_usd?.flow || 0))}`; };
+  const written = (v) => (v === "interview" ? "the language of the interview" : v || r.app_language);  // as recordings.language()
+  const price = () => { redoButton.textContent = `Redo · ≈ ${usd((r.estimate_usd?.analysis || 0) + (r.flow.length && written(lang.value) === r.flow_language ? 0 : r.estimate_usd?.flow || 0))}`; };
   lang.addEventListener("change", price);
   price();
   const manage = h("details", { class: "card manage" }, h("summary", {}, "Manage this debrief"),

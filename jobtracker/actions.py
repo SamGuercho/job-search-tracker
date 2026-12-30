@@ -865,7 +865,7 @@ def recording_process(id: str, language: Optional[str] = None):
     """Do everything for a recording in the background: transcript, debrief, flow map, one after the other (billed: see
     the `cost` left in its `steps`). It stops once for the user to pick their voice (recording.choose_speaker), then
     goes on by itself. After a failure, or when a step is missing, it resumes there: finished steps are not paid again.
-    `language`: the debrief's language ("" = the interview's)."""
+    `language`: the debrief's language ("" = the user's, from their profile; "interview" = the interview's)."""
     return recordings.view(recordings.process(id, language))
 
 
@@ -873,7 +873,7 @@ def recording_process(id: str, language: Optional[str] = None):
 def recording_transcribe(id: str, language: str = ""):
     """Transcribe an uploaded recording (OpenAI, billed per minute: see its estimate_usd first), in the
     background. Then the user picks their voice (recording.choose_speaker), and the debrief and the map follow.
-    `language`: the debrief's language ("" = the interview's)."""
+    `language`: the debrief's language ("" = the user's, from their profile; "interview" = the interview's)."""
     return recordings.view(recordings.transcribe(id, language))
 
 
@@ -1230,7 +1230,7 @@ def company_set_cv_headline(company: str, headline_id: str = ""):
 def profile_get():
     """The user: name (first and last), greeting name, email, phone, location, LinkedIn, GitHub, personal website
     (the CV header), what they look for (target roles, seniority, locations,
-    work models, max commute), salary expectation, notice period, start date, interview language, weekly goals."""
+    work models, max commute), salary expectation, notice period, start date, language, weekly goals."""
     return profile.get()
 
 
@@ -1243,7 +1243,8 @@ def profile_update(first_name: Optional[str] = None, last_name: Optional[str] = 
                    locations: Optional[list[str]] = None, work_models: Optional[list[WorkModel]] = None,
                    max_commute_min: Optional[int] = None, salary_expectation: Optional[str] = None,
                    notice_period: Optional[str] = None, available_from: Optional[str] = None,
-                   interview_language: Optional[str] = None, goals: Optional[WeeklyGoals] = None,
+                   language: Optional[str] = None, interview_language: Optional[str] = None,
+                   goals: Optional[WeeklyGoals] = None,
                    study: Optional[StudyHours] = None):
     """Change the user's profile (only the fields given): first and last name, email, phone, location (where they
     live, on the CV), LinkedIn, GitHub and personal website: every CV's header (the links print after the contact
@@ -1252,7 +1253,8 @@ def profile_update(first_name: Optional[str] = None, last_name: Optional[str] = 
     last_name), greeting name,
     what they look for (target roles, seniority, locations, work models, max commute: jobs outside get a
     warning), salary expectation (default for new applications), notice period, available from (YYYY-MM-DD),
-    interview prep language, weekly goals (applications, practice answers), and `study`: `free`, the hours
+    `language` (everything the AI writes for them comes back in it: English, French, Hebrew…), interview_language
+    (preps and rehearsals, "" = the same), weekly goals (applications, practice answers), and `study`: `free`, the hours
     they can study on each day of the week, {"mon": ["07:00-08:30", "19:00-22:00"], ..., "sun": []} (only the days
     given change; [] = never that day; any other hour is never proposed), and `max_per_day_min`."""
     return profile.update(first_name=first_name, last_name=last_name, name=name, linkedin=linkedin,
@@ -1261,7 +1263,7 @@ def profile_update(first_name: Optional[str] = None, last_name: Optional[str] = 
                           seniority=seniority, locations=locations, work_models=work_models,
                           max_commute_min=max_commute_min, salary_expectation=salary_expectation,
                           notice_period=notice_period, available_from=available_from,
-                          interview_language=interview_language, goals=goals, study=study)
+                          language=language, interview_language=interview_language, goals=goals, study=study)
 
 
 @action("company.referral")

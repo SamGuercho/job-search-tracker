@@ -2,7 +2,7 @@
 // next interview. On the left, "Company & role" (the shared prep: research, what the job needs, exercises) and each
 // interview (its own prep, flashcards, rehearsal and notes). One section and one tab at a time.
 import { call, fileUrl } from "../api.js";
-import { attempt, chatHref, clamp, companyLogo, confirmSheet, factTiles, formatDate, formatSlot, h, markdown, mount, studyRow } from "../ui.js";
+import { attempt, chatHref, clamp, companyLogo, confirmSheet, factTiles, formatDate, formatSlot, h, LANGUAGES, markdown, mount, studyRow } from "../ui.js";
 import { domainList } from "./flashcards.js";
 import { interviewPanel } from "./interviews.js";
 import { researchSection } from "./research.js";
@@ -15,7 +15,8 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
   let list = await call("interview.list", { company: id }).catch(() => []);
   let prep = await call("prep.get", { company: id });
   let practiceLog = await call("practice.history", { company: id }).catch(() => []);
-  let prepLanguage = (await call("profile.get").catch(() => null))?.interview_language || "English";
+  const me = await call("profile.get").catch(() => null);
+  let prepLanguage = me?.interview_language || me?.language || "English";
   let courses = await call("learning.courses", { company: id }).catch(() => []);
   const bank = (await call("story.list").catch(() => null))?.stories ?? null;  // the user's stories (null: not loaded)
   let checked = await sharedChecks();
@@ -44,7 +45,7 @@ export async function renderPrep(root, id, section = "", params = new URLSearchP
   // ------------------------------------------------------------------ head
   const languagePicker = () => info.premium && h("label", { class: "small muted row", style: "gap:6px" }, "Prep language",
     h("select", { onchange: (e) => { prepLanguage = e.target.value; } },
-      [["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French"]].map(([v, label]) => h("option", { value: v, selected: v === prepLanguage }, label))));
+      LANGUAGES.map(([v, label]) => h("option", { value: v, selected: v === prepLanguage }, label))));
 
   const header = () => h("div", { class: "page-head" },
     h("div", {},

@@ -357,6 +357,10 @@ table.data td { unicode-bidi: plaintext; }
 .feedback-reasons .chip.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .sheet-body textarea { width: 100%; margin-bottom: 12px; }
 
+.link-field { display: flex; align-items: flex-end; gap: 8px; }
+.link-field > label.field { flex: 1; min-width: 0; }
+.link-field > button { flex: none; min-height: 36px; }
+
 /* Interview recordings */
 .recording { border-top: 1px solid var(--border); padding: 10px 0; display: flex; flex-direction: column; gap: 6px; }
 .recording .row { flex-wrap: wrap; gap: 8px; }
