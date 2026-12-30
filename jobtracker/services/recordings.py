@@ -14,6 +14,8 @@
    the strength of each stretch over time, what went right and wrong and when, each question with the user's
    answer graded /10, what to improve and revise, the pathos (how they come across), and a thank-you email. Each
    graded answer goes to the practice log (source "interview"), and later preps read the debriefs.
+5. map_flow() (background, on request): the subjects of the conversation and which one led to which. It only reads the
+   transcript; each subject's score comes from the debrief's own graded questions, so the two always agree.
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ from pathlib import Path
 
 from .. import config, prices, telemetry, users
 from ..logs import log
-from ..models import Debrief, PracticeAttempt, Recording, RecordingBook, TranscriptPart, TranscriptSegment
+from ..models import Debrief, Flow, PracticeAttempt, Recording, RecordingBook, TranscriptPart, TranscriptSegment
 from ..storage import UserDocument
 from . import companies, files, llm, practice, push, usage
 
@@ -84,6 +86,33 @@ Write the text in {language}; keep the JSON field names, `kind` and `capability`
 contain recognition errors: interpret them sensibly. Never invent what was not said."""
 
 
+FLOW = """Below is the transcript of a job interview. {speakers}
+Each line starts with its time, [H:MM:SS]. Copy times from there, never estimate them.
+
+Map the conversation: the subjects discussed, in order, and which subject brought up which.
+- A subject is what is being talked about, usually for 1 to 10 minutes: a question with the follow-ups that only
+  clarify it is one subject. Two separate questions are two subjects, however short. A follow-up that opens a story,
+  a problem or an idea of its own is a new subject, a branch. Aim for about {count} subjects, more if the talk
+  moves more, and cover the whole interview from its first line: introduction, the candidate's own questions and the
+  closing are each a subject of their own.
+- number: 1, 2, 3… in the order they first come up. title: 2 to 5 words. about: what was said, in one sentence.
+- starts: the time of the line where the subject begins: usually this one time only. Add another only when the
+  conversation went to a different subject and later came back to this one.
+- brought_by: who turned the conversation to this subject, interviewer or candidate.
+- Then look for what led to it. Most interviews mix two kinds of subjects:
+  - a new idea: the interviewer's next prepared question ("Now…", "Let's move on", "Tell me about a time…"), a change
+    of topic, or the closing. It would have come up whatever was said before. trigger_at "", link "", came_from null.
+  - a branch: it exists because of particular words said earlier: a detail someone picked up, an example that opened
+    another question, "you said that…". trigger_at: the time of the earlier line with those words, always before this
+    subject starts. link: one short sentence that names those words and who picked them up. came_from: the number of
+    the subject that line belongs to, often not the previous one: people pick up things said much earlier
+    ("you mentioned…", "going back to…"). It works both ways: the candidate can pick up the interviewer's words, to
+    ask a question or offer an idea.
+  Following another subject is not a link. When you can't point to the words, it is a new idea.
+Write the text in {language}; keep `brought_by` in English. Write to the candidate: "you" is the candidate. The
+transcript may contain recognition errors: interpret them sensibly. Never invent what was not said."""
+
+
 class RecordingUnavailable(RuntimeError):
     pass
 
@@ -109,7 +138,13 @@ def _save(rec: Recording) -> Recording:
 
 
 def _update(recording_id: str, **fields) -> Recording:
-    return _save(get(recording_id).model_copy(update=fields))
+    """Change these fields only, in one step: the debrief and the map can be written at the same time."""
+    with store.transaction() as book:
+        i = next((i for i, r in enumerate(book.recordings) if r.id == recording_id), None)
+        if i is None:
+            raise companies.NotFound(f"Recording {recording_id!r} not found")
+        book.recordings[i] = book.recordings[i].model_copy(update=fields)
+        return book.recordings[i]
 
 
 def delete(recording_id: str) -> None:
@@ -133,6 +168,13 @@ def estimate(duration_s: float) -> dict[str, float | None]:
     analysis = usage.estimate_text(config.OPENAI_MODEL, transcript_tokens + 3_500, 7_000 + transcript_tokens // 6)
     transcription = prices.audio_cost("openai", config.TRANSCRIBE_MODEL, duration_s)
     return {"transcription": transcription, "analysis": round(analysis, 4) if analysis is not None else None}
+
+
+def flow_estimate(rec: Recording) -> float | None:
+    """Cost of the map, from the real length of the transcript."""
+    tokens = int(sum(len(s.text.split()) for s in rec.segments) * TOKENS_PER_WORD)
+    cost = usage.estimate_text(config.OPENAI_MODEL, tokens + 1_500, 8_000)
+    return round(cost, 4) if cost is not None else None
 
 
 # --------------------------------------------------------------------- upload
@@ -224,20 +266,23 @@ def transcribe(recording_id: str, language: str = "") -> Recording:
 
 def _background(rec: Recording, job, feature: str) -> None:
     """Run `job(recording_id)` in a thread, as the current user; costs are billed to `feature`."""
+    title = {_transcribe: "Transcription", _map_flow: "Conversation map"}.get(job, "Debrief")
     user = users.current()
 
     def run():
         with users.acting_as(user), usage.feature(feature), \
                 telemetry.run(feature, rec.step_name or rec.file, background=True, recording=rec.id) as run_id:
             if run_id:
-                telemetry.set_turn(title=f"{'Transcription' if job is _transcribe else 'Debrief'}: "
-                                         f"{rec.step_name or 'interview'}"[:120])
+                telemetry.set_turn(title=f"{title}: {rec.step_name or 'interview'}"[:120])
             try:
                 job(rec.id)
             except Exception as e:  # shown on the recording
                 log.warning("Recording %s failed: %s", rec.id, e)
                 telemetry.set_turn("error", error=str(e)[:500])
-                _update(rec.id, status="error", error=str(e)[:2_000])
+                if job is _map_flow:  # the debrief itself is fine
+                    _update(rec.id, flow_status="error", flow_error=str(e)[:2_000])
+                else:
+                    _update(rec.id, status="error", error=str(e)[:2_000])
     threading.Thread(target=run, daemon=True, name=f"recording-{rec.id}").start()
 
 
@@ -251,6 +296,8 @@ def recover() -> None:
                 for rec in [r for r in store.load().recordings if r.status in ("transcribing", "analyzing")]:
                     _update(rec.id, status="error",
                             error="The server restarted during this step. Retry continues where it stopped.")
+                for rec in [r for r in store.load().recordings if r.flow_status == "running"]:
+                    _update(rec.id, flow_status="error", flow_error="The server restarted during this step.")
             except Exception as e:  # one person's unreadable file must not stop the server
                 log.warning("Could not check the recordings of %s: %s", person or "the owner", e)
 
@@ -526,19 +573,90 @@ def timeline(rec: Recording) -> list[dict]:
     return out
 
 
+def _speakers(rec: Recording) -> str:
+    return ("Speakers are labelled: [CANDIDATE] is the candidate, [INTERVIEWER …] the interviewers, [UNCLEAR] a "
+            "voice that was not recognised. A label can be wrong: trust the content when it clearly disagrees."
+            if rec.diarized else "The transcript has no speaker labels: tell the interviewer(s) and the candidate "
+            "apart from the content (the interviewer asks, the candidate answers).")
+
+
+def map_flow(recording_id: str) -> Recording:
+    """Map the subjects of the conversation and what led to what (background). The debrief is left as it is."""
+    rec = get(recording_id)
+    if not rec.debrief or not rec.segments:
+        raise ValueError("The map needs a finished debrief")
+    if rec.segments[-1].end <= 0:
+        raise ValueError("This recording was transcribed without times: it can't be mapped")
+    if rec.flow_status == "running":
+        return rec
+    rec = _update(recording_id, flow_status="running", flow_error="")
+    _background(rec, _map_flow, "recording.flow")
+    return rec
+
+
+def _map_flow(recording_id: str) -> None:
+    rec = get(recording_id)
+    instructions = FLOW.format(speakers=_speakers(rec), count=max(5, min(round(rec.duration_s / 300), 20)),
+                               language=rec.language or "the language of the interview")
+    with usage.tally() as spent:
+        found = llm.structured(instructions, transcript_text(rec), Flow, effort="medium")  # links far apart need it
+    if not flow(rec.model_copy(update={"flow": found})):
+        raise RecordingUnavailable("No subject could be placed in time: try again.")
+    _update(recording_id, flow=found, flow_status="", cost_usd={**get(recording_id).cost_usd, "flow": usage.sum_cost(spent)})
+
+
+def flow(rec: Recording) -> list[dict]:
+    """The map for the page: subjects in order, times in seconds, the links that hold, and for each the debrief's
+    questions asked during it with their average score. Without a question: the debrief's score of those minutes,
+    else None."""
+    topics: list[dict] = []
+    for t in rec.flow.topics if rec.flow else []:
+        starts = sorted({s for x in t.starts if (s := seconds_of(x)) is not None and s < rec.duration_s})
+        if starts and t.number not in {x["number"] for x in topics}:
+            topics.append({**t.model_dump(exclude={"starts", "trigger_at"}), "starts": starts,
+                           "trigger": seconds_of(t.trigger_at), "seconds": 0, "questions": [], "score": None})
+    topics.sort(key=lambda t: t["starts"][0])
+    by_number = {t["number"]: t for t in topics}
+    turns: list[tuple[float, dict]] = []
+    for start in sorted(((s, t) for t in topics for s in t["starts"]), key=lambda x: x[0]):
+        if not turns or turns[-1][1] is not start[1]:  # going on with the same subject is not a return
+            turns.append(start)
+    for t in topics:
+        t["starts"] = [s for s, x in turns if x is t]
+    for t in topics:  # a link needs its evidence: words said earlier, while the subject it names was discussed
+        parent, at = by_number.get(t["came_from"]), t["trigger"]
+        said_in = next((x for s, x in reversed(turns) if at is not None and s <= at), None)
+        if parent is None or parent is t or said_in is not parent or at >= t["starts"][0]:
+            t.update(came_from=None, link="", trigger=None)
+    ends = [s for s, _ in turns[1:]] + [rec.duration_s]
+    questions = rec.debrief.questions if rec.debrief else []
+    for i, q in enumerate(questions):
+        at = seconds_of(q.at)
+        if at is not None and turns:  # a few seconds of tolerance: both times come from the same line, or its neighbour
+            max((x for x in turns if x[0] <= at + 5), key=lambda x: x[0], default=turns[0])[1]["questions"].append(i)
+    stretches = timeline(rec)
+    for t in topics:
+        spans = [(s, e) for (s, x), e in zip(turns, ends, strict=True) if x is t]
+        t["seconds"] = sum(e - s for s, e in spans)
+        if t["questions"]:
+            weighted = [(max(0, min(questions[i].score, 10)), 1) for i in t["questions"]]
+        else:
+            weighted = [(x["score"], shared) for x in stretches
+                        if (shared := sum(max(0, min(e, x["end"]) - max(s, x["start"])) for s, e in spans)) > 0]
+        if weighted:
+            t["score"] = round(sum(s * w for s, w in weighted) / sum(w for _, w in weighted))
+    return topics
+
+
 def _analyze(recording_id: str) -> None:
     rec = get(recording_id)
     c = companies.get_company(rec.company_id)
-    speakers = ("Speakers are labelled: [CANDIDATE] is the candidate, [INTERVIEWER …] the interviewers, [UNCLEAR] a "
-                "voice that was not recognised. A label can be wrong: trust the content when it clearly disagrees."
-                if rec.diarized else "The transcript has no speaker labels: tell the interviewer(s) and the candidate "
-                "apart from the content (the interviewer asks, the candidate answers).")
     said = delivery(rec)
     measured = (f"Measured on the audio: the candidate spoke {said['talk_share']:.0%} of the talking time, at "
                 f"{said['words_per_minute']} words per minute; longest answer {clock(said['longest_answer_s'])}."
                 if said else "")
     instructions = ANALYSIS.format(delivery=measured, position=c.position or "the role", company=c.name,
-                                   stage=rec.step_name or "unknown", speakers=speakers,
+                                   stage=rec.step_name or "unknown", speakers=_speakers(rec),
                                    capabilities=", ".join(practice.known_capabilities()),
                                    language=rec.language or "the language of the interview")
     with usage.tally() as spent:
@@ -640,6 +758,9 @@ def view(rec: Recording) -> dict:
     data["parts_done"] = len(data.pop("parts"))
     data["timeline"] = timeline(rec)
     data["delivery"] = delivery(rec)
+    data["flow"] = flow(rec)
+    if rec.debrief:
+        data["estimate_usd"]["flow"] = flow_estimate(rec)
     return data
 
 

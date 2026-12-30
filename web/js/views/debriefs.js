@@ -3,6 +3,7 @@
 // Uploading and transcribing stay on the application page (recordings.js); this page is for reading.
 import { call, fileUrl } from "../api.js";
 import { attempt, companyLogo, confirmSheet, debounce, factTiles, formatDate, h, markdown, mount, share, svg, usd } from "../ui.js";
+import { flowMap } from "./flow.js";
 
 export const LANGUAGES = [["", "Same as the interview"], ["English", "English"], ["Hebrew", "Hebrew · עברית"], ["French", "French"]];
 export const STATUS = {
@@ -200,18 +201,18 @@ const atLink = (r, at, jump, label = at) => h("a", { class: label === at ? "time
   onclick: (e) => { if (jump) { e.preventDefault(); jump(at); } } }, label);
 
 // ------------------------------------------------------------- one interview, full window
-const TABS = [["overview", "Overview"], ["questions", "Questions"], ["improve", "To improve"], ["role", "Role & follow-up"], ["transcript", "Transcript"]];
+const TABS = [["overview", "Overview"], ["questions", "Questions"], ["flow", "Flow"], ["improve", "To improve"], ["role", "Role & follow-up"], ["transcript", "Transcript"]];
 
 function interviewPage(root, r, list, params) {
   const d = r.debrief;
   const base = `#/debriefs/${r.id}`;
   const here = () => location.hash.split("?")[0] === base;
-  if (r.status === "analyzing" || r.status === "transcribing") {
+  if (r.status === "analyzing" || r.status === "transcribing" || r.flow_status === "running") {
     const check = async () => {
       if (!here()) return;  // stops when you leave the page
       const now = await call("recording.get", { id: r.id }).catch(() => r);
       if (!here()) return;
-      if (now.status === r.status) setTimeout(check, 8000);
+      if (now.status === r.status && now.flow_status === r.flow_status) setTimeout(check, 8000);
       else renderDebriefs(root, r.id, new URLSearchParams(location.hash.split("?")[1] || ""));
     };
     setTimeout(check, 8000);
@@ -245,7 +246,7 @@ function interviewPage(root, r, list, params) {
     history[first ? "replaceState" : "pushState"](null, "", `${base}${tab === "overview" ? "" : `?tab=${tab}${at ? `&at=${at}` : ""}`}`);  // Back returns to the previous tab
     mount(tabs, TABS.map(([id, label]) => h("button", { class: `tab ${id === tab ? "on" : ""}`, "aria-current": id === tab ? "page" : null, onclick: () => show(id) },
       id === "questions" ? `${label} (${d.questions.length})` : label)));
-    mount(panel, { overview, questions, improve, role, transcript: () => transcript(at) }[tab]());
+    mount(panel, { overview, questions, flow, improve, role, transcript: () => transcript(at) }[tab]());
   };
   const jump = (at) => show("transcript", at);
   const card = (title, ...body) => h("section", { class: "card" }, h("h2", {}, title), body);
@@ -275,6 +276,53 @@ function interviewPage(root, r, list, params) {
   };
 
   const questions = () => questionList(d.questions.map((q) => ({ q, r })), { jump });
+
+  // The map is made on request: it reads the transcript again and never changes the debrief
+  const flow = () => {
+    const start = async () => {
+      if (await attempt(() => call("recording.flow", { id: r.id }), "Mapping the conversation") === undefined) return;
+      if (here()) await renderDebriefs(root, r.id, new URLSearchParams("tab=flow"));
+    };
+    const cost = usd(r.estimate_usd?.flow);
+    const failed = r.flow_status === "error" && h("div", { class: "result warn card" }, r.flow_error, " ", h("button", { class: "small", onclick: start }, "Retry"));
+    if (r.flow_status === "running") return h("div", { class: "card notice" }, "⏳ Mapping the conversation: about a minute. This page updates by itself.");
+    if (!r.flow.length) {
+      return h("div", { class: "stack" }, failed, h("section", { class: "card" }, h("h2", {}, "See how the conversation flowed"),
+        h("p", {}, "Every subject on a map, coloured by how strong you were. A subject that came up because of something said earlier branches off from it, so you see which of your answers opened which questions."),
+        !failed && h("button", { class: "primary", onclick: start }, `Map the conversation · ≈ ${cost}`)));
+    }
+    const by = new Map(r.flow.map((t) => [t.number, t]));
+    const detail = h("div", { class: "flow-detail", "aria-live": "polite" });
+    const go = (t) => h("a", { href: "#", dir: "auto", onclick: (e) => { e.preventDefault(); choose(t); } }, t.title);
+    let map = null;
+    const choose = (t) => map.querySelector(`[data-topic="${t.number}"]`)?.click();
+    const onpick = (t) => {
+      const next = r.flow.filter((x) => x.came_from === t.number);
+      const from = by.get(t.came_from);
+      mount(detail,
+        h("div", { class: "row" }, scoreBadge(t.score), h("h2", { style: "margin:0", dir: "auto" }, t.title),
+          t.starts.map((s) => atLink(r, clock(s), jump)), h("span", { class: "small muted" }, minutes(t.seconds))),
+        h("p", { dir: "auto" }, t.about),
+        h("div", { class: "flow-links" },
+          h("div", {}, h("h4", {}, "Where it came from"), from
+            ? [h("p", {}, go(from)), h("p", { class: "muted", dir: "auto" }, t.link), h("p", { class: "small" }, atLink(r, clock(t.trigger), jump, `Read those words (${clock(t.trigger)})`))]
+            : h("p", { class: "muted" }, t.brought_by === "candidate" ? "A new idea, brought by you." : "A new idea, brought by the interviewer.")),
+          h("div", {}, h("h4", {}, "What it led to"), next.length ? h("ul", {}, next.map((x) => h("li", {}, go(x), x.score !== null && ` (${x.score}/10)`))) : h("p", { class: "muted" }, "Nothing else grew from it."))),
+        t.questions.length > 0 && [h("h4", {}, plural(t.questions.length, "question")), h("div", { class: "q-list" }, t.questions.map((i) => questionCard({ q: d.questions[i], r }, { jump })))]);
+    };
+    map = flowMap(r.flow, r.duration_s, { level, clock, onpick, detail });
+    const branches = r.flow.filter((t) => t.came_from !== null);
+    const yours = r.flow.filter((t) => t.brought_by === "candidate").length;
+    return h("div", { class: "stack" }, failed,
+      h("section", { class: "card" }, h("h2", {}, "How the conversation flowed"),
+        h("p", { class: "muted" }, `${plural(r.flow.length, "subject")}: ${plural(r.flow.length - branches.length, "new idea")} and ${branches.length} that grew from another. You steered ${yours}.`),
+        h("div", { class: "row small muted legend" }, Object.entries(LEVEL).map(([k, label]) => h("span", {}, h("i", { class: `key ${k}` }), label)),
+          h("span", {}, h("i", { class: "line-key" }), "Picked up by the interviewer"), h("span", {}, h("i", { class: "line-key yours" }), "Picked up by you")),
+        map),
+      window.innerWidth >= 760 && h("section", { class: "card" }, detail),
+      h("p", { class: "small muted" }, "The links are the AI's reading of the transcript: a branch is drawn only when it can point to the words that led to it. Scores come from your graded answers. ",
+        h("button", { class: "small", onclick: start }, `Map again · ≈ ${cost}`)));
+  };
 
   const improve = () => h("div", { class: "stack" },
     h("div", { class: "grid cols-2 top" }, card("To improve", bullets(d.to_improve)), card("Strengths to keep", bullets(d.strengths))),
@@ -311,7 +359,7 @@ function interviewPage(root, r, list, params) {
   // ----------------------------------------------------------- costs, language, delete
   const lang = languageSelect(r.language);
   const manage = h("details", { class: "card manage" }, h("summary", {}, "Manage this debrief"),
-    h("p", { class: "small muted" }, `Cost: ${usd(total(r.cost_usd))} (transcription ${usd(r.cost_usd?.transcription)}, debrief ${usd(r.cost_usd?.analysis)}) · estimate was ${usd(total(r.estimate_usd))}`),
+    h("p", { class: "small muted" }, `Cost: ${usd(total(r.cost_usd))} (transcription ${usd(r.cost_usd?.transcription)}, debrief ${usd(r.cost_usd?.analysis)}${r.cost_usd?.flow ? `, map ${usd(r.cost_usd.flow)}` : ""})`),
     h("div", { class: "row" }, h("span", {}, "Write it again in"), lang,
       h("button", { disabled: r.status === "analyzing", onclick: () => redo(lang.value) }, `Redo · ≈ ${usd(r.estimate_usd?.analysis)}`), h("span", { class: "spacer" }),
       h("button", { class: "danger", onclick: async () => {

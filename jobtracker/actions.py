@@ -878,6 +878,14 @@ def recording_reanalyze(id: str, language: Optional[str] = None):
     return recordings.view(recordings.reanalyze(id, language))
 
 
+@action("recording.flow")
+def recording_flow(id: str):
+    """Map a debriefed interview's conversation (background, a few cents: estimate_usd.flow): its subjects, which one
+    brought up which, who steered, each with the debrief's score. The debrief doesn't change. Read it in recording.get
+    (`flow`)."""
+    return recordings.view(recordings.map_flow(id))
+
+
 @action("recording.delete", confirm=True)
 def recording_delete(id: str):
     """Delete a recording, its audio file and the practice answers graded from it."""
@@ -977,7 +985,7 @@ def usage_report(days: int = 30):
 def usage_averages():
     """Average cost per use of the main AI features, from this person's history (for estimates)."""
     names = ["chat.send", "chat.resolve", "cv.import.parse", "cv.keywords.match_job", "cv.summary.review",
-             "cv.variant.draft", "workflow.new_application", "recording.transcribe", "recording.analyze"]
+             "cv.variant.draft", "workflow.new_application", "recording.transcribe", "recording.analyze", "recording.flow"]
     return {n: a for n in names if (a := usage.average_cost(n))}
 
 

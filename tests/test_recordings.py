@@ -18,6 +18,8 @@ from jobtracker.api import app
 from jobtracker.models import (
     Debrief,
     DebriefQuestion,
+    Flow,
+    FlowTopic,
     InterviewMoment,
     InterviewStretch,
     Pathos,
@@ -246,6 +248,43 @@ class RecordingTests(unittest.TestCase):
             self.assertEqual(next(r for r in registry.run("recording.list", {}) if r["id"] == first)["date"], day)
         self.assertEqual(len(registry.run("recording.list", {"company": "Nimbus"})), 1)
 
+    def test_map_of_the_conversation(self):
+        topic = lambda n, starts, parent=None, at="": FlowTopic(
+            number=n, title=f"T{n}", starts=starts, about="", came_from=parent, brought_by="interviewer", trigger_at=at, link="picked up")
+        mapped = Flow(topics=[topic(1, ["0:00:00", "0:20:00"]), topic(3, ["0:10:00"], 1, "0:04:00"), topic(2, ["0:05:00"], 3, "0:11:00"),
+                              topic(4, ["0:30:00"], 1, "0:06:00"), topic(5, ["later"]), topic(6, ["9:00:00"])])
+        rec = self.upload().json()["result"]["id"]
+        with self.assertRaises(ValueError):
+            recordings.map_flow(rec)  # nothing to map yet
+        ask = lambda at, score: DEBRIEF.questions[0].model_copy(update={"at": at, "score": score})
+        d = DEBRIEF.model_copy(update={
+            "overall_score": 6, "questions": [ask("0:00:30", 8), ask("0:09:58", 2), ask("0:21:00", 5), ask("?", 1)],
+            "timeline": [InterviewStretch(start="0:30:00", end="0:40:00", title="Close", score=9, why="")]})
+        recordings._update(rec, debrief=d, status="done", segments=[TranscriptSegment(speaker="A", start=0, end=9, text="Hello there")])
+        llm.structured = lambda instructions, text, schema, effort: mapped
+        registry.run("recording.flow", {"id": rec})
+        end = time.time() + 5
+        while recordings.get(rec).flow_status == "running" and time.time() < end:
+            time.sleep(0.02)
+        v = registry.run("recording.get", {"id": rec})
+        self.assertEqual((v["status"], v["flow_status"], v["debrief"]["overall_score"]), ("done", "", 6))
+        # in time order; a link needs words said earlier, in the subject it names; unreadable times are left out
+        self.assertEqual([(t["number"], t["came_from"], t["questions"], t["score"], t["seconds"]) for t in v["flow"]],
+                         [(1, None, [0, 2], 6, 900), (2, None, [], None, 300), (3, 1, [1], 2, 600), (4, None, [], 9, 900)])
+        self.assertEqual((v["flow"][2]["trigger"], v["flow"][1]["link"]), (240, ""))
+        # a failure keeps the debrief and the previous map
+        def fail(*a, **k):
+            raise RuntimeError("overloaded")
+        llm.structured = fail
+        recordings.map_flow(rec)
+        while recordings.get(rec).flow_status == "running" and time.time() < end:
+            time.sleep(0.02)
+        r = recordings.get(rec)
+        self.assertEqual((r.status, r.flow_status, r.flow_error, len(r.flow.topics)), ("done", "error", "overloaded", 6))
+        recordings._update(rec, flow_status="running")
+        recordings.recover()
+        self.assertEqual((recordings.get(rec).flow_status, recordings.get(rec).status), ("error", "done"))
+
     def test_older_debriefs_still_load_and_the_schema_has_no_defaults(self):
         old = DEBRIEF.model_dump(exclude={"overall_score", "score_reason", "timeline", "moments", "to_revise", "pathos"})
         for q in old["questions"]:
@@ -254,6 +293,7 @@ class RecordingTests(unittest.TestCase):
         self.assertIsNone(Debrief.model_validate(old).overall_score)
         from openai.lib._pydantic import to_strict_json_schema
         self.assertNotIn('"default"', json.dumps(to_strict_json_schema(Debrief)))
+        self.assertNotIn('"default"', json.dumps(to_strict_json_schema(Flow)))
 
     def test_guess_me(self):
         segs = [TranscriptSegment(speaker="X", text="Why? And how?"), TranscriptSegment(speaker="Y", text="Because " * 30)]

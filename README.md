@@ -370,6 +370,10 @@ The **Debriefs** page is where you read them: the interviews company by company,
 the questions you were ever asked**, to search, filter (score, type, skill, company) and sort (weakest first…). Each
 time shown opens the transcript at that moment.
 
+The **Flow** tab of an interview draws the conversation as a map (made on request, a few cents, estimate shown first):
+each subject is a node coloured by your score, and a subject that came up because of something said earlier branches
+off from it. A link is drawn only when it points to the words that led there. The debrief itself never changes.
+
 It is also saved as `Debrief_….md`. The graded answers go to the Practice page (as "interview"), and the next prep
 builds on them. Long recordings are transcribed in parts of about 10 minutes (OpenAI refuses more than 23 minutes at
 once); each finished part is saved, so Retry only does what is missing. Expect 10 to 15 minutes for a 1h30 interview.

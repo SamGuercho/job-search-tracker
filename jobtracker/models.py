@@ -1090,6 +1090,23 @@ class Debrief(BaseModel):
     thank_you_email: str     # a short thank-you email to send
 
 
+class FlowTopic(BaseModel):
+    """One subject of the interview, and the subject it grew from: together they are the map of the conversation."""
+    number: int
+    title: str
+    starts: list[str]        # "H:MM:SS" each time the conversation turned to it: the first time, then each return
+    about: str               # what was said, in short
+    brought_by: Literal["interviewer", "candidate"]
+    # the evidence first, then the conclusion
+    trigger_at: str          # when the words that led to it were said ("" for a new idea)
+    link: str                # how the one led to the other ("" for a new idea)
+    came_from: int | None    # number of the subject that brought it up (None: a new idea)
+
+
+class Flow(BaseModel):
+    topics: list[FlowTopic]
+
+
 RecordingStatus = Literal["uploaded", "transcribing", "choose_speaker", "analyzing", "done", "error"]
 
 
@@ -1113,6 +1130,9 @@ class Recording(BaseModel):
     language: str = ""       # language of the debrief ("" = the interview's)
     debrief: Debrief | None = None
     debrief_file: str | None = None
+    flow: Flow | None = None  # the map of the subjects, made on request: it never changes the debrief
+    flow_status: Literal["", "running", "error"] = ""
+    flow_error: str = ""
     estimate_usd: dict[str, float | None] = {}  # before: {"transcription": …, "analysis": …}
     cost_usd: dict[str, float] = {}             # after, from the usage the providers reported
 
