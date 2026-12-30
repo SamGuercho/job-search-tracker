@@ -364,7 +364,7 @@ told your story and records it on the story.
 ### Interview recordings
 On an application's page, upload the audio of an interview (from your phone's recorder, Zoom/Meet…). You see the
 estimated cost first (≈ $0.006 per minute to transcribe, a few cents for the rest). **One button does everything**:
-the transcript (speaker labels and timestamps), the review and the flow map. It only stops once, for you to pick which
+the transcript (speaker labels and timestamps), the review, the flow map and the comparison with your prep. It only stops once, for you to pick which
 voice is yours. The steps show what is finished and what comes next; if one fails, the same button goes on from there
 and nothing finished is paid again. The review gives:
 - a **score** /10 with one decimal, the average of your graded answers, next to an overall verdict on the whole
@@ -382,6 +382,12 @@ The **Flow** tab of an interview draws the conversation as a map (a few cents, m
 right after the review): each subject is a node coloured by the average score of the review's questions asked during it
 (grey when there was none: the map never grades anything itself), and a subject that came up because of something said earlier branches
 off from it. A link is drawn only when it points to the words that led there. The debrief itself never changes.
+
+The **Prep vs interview** tab compares the questions with what you had prepared before that day (flashcards, likely
+questions, exercises, subjects): what was covered, what came as a surprise, what never came up, each with your scores.
+It suggests which flashcards they asked, for you to confirm, and drafts a **note for the next interview** (what they said
+comes next, what to fix, what may come back). You can edit it; it shows on the next interview's prep page, and the next
+prep reads it. A few cents.
 
 It is also saved as `Debrief_….md`. The graded answers go to the Practice page (as "interview"), and the next prep
 builds on them. Long recordings are transcribed in parts of about 10 minutes (OpenAI refuses more than 23 minutes at

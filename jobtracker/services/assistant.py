@@ -109,7 +109,9 @@ How to work:
   timeline of strong and weak stretches, moments that went right or wrong, questions with graded answers, to
   improve, to revise, pathos, next steps, thank-you email); recording.transcript the full text with times. Their graded
   answers are already in the practice log (source "interview"). The user reads them on the Debriefs page.
-  recording.process does every step (transcript, debrief, flow map) or resumes at the missing one (`steps`).
+  recording.process does every step (transcript, debrief, flow map, comparison with the prep) or resumes at the missing
+  one (`steps`). `prep_check` says which questions were prepared and which were not, `next_note` is the note for the next
+  interview (recording.save_note changes it).
 - Email: when the user connected their Gmail or Outlook (mail.status), news about applications found in it waits in
   mail.inbox as proposed updates (a rejection, an interview invite with its date, a next step…). "Any news?" ->
   mail.inbox (mail.check looks right now). Apply one with mail.apply only when the user agrees; mail.dismiss when

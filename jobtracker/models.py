@@ -1118,6 +1118,27 @@ class Flow(BaseModel):
     topics: list[FlowTopic]
 
 
+class PreparedItem(BaseModel):
+    """Something the user had prepared for an interview, as it was on that day (preps are written again later)."""
+    kind: Literal["flashcard", "question", "exercise", "story"]
+    text: str
+    topic: str = ""
+
+
+class PrepMatch(BaseModel):
+    question: int            # index in the debrief's questions
+    items: list[int] = []    # indexes in PrepCheck.items: the ones that asked the same thing
+    domain: str = ""         # the prepared subject it belongs to ("" = none)
+    concept: str = ""        # the concept of that subject
+
+
+class PrepCheck(BaseModel):
+    """The debrief's questions against the prep (services/prep_check.py)."""
+    items: list[PreparedItem] = []
+    domains: list[Domain] = []
+    matches: list[PrepMatch] = []
+
+
 RecordingStatus = Literal["uploaded", "transcribing", "choose_speaker", "analyzing", "done", "error"]
 
 
@@ -1145,6 +1166,12 @@ class Recording(BaseModel):
     flow_status: Literal["", "running", "error"] = ""
     flow_error: str = ""
     flow_language: str = ""   # the language the map was written in: a debrief rewritten in another one gets a new map
+    prep_check: PrepCheck | None = None  # what came up against the prep: belongs to this debrief, redone with it
+    prep_status: Literal["", "running", "error"] = ""
+    prep_error: str = ""
+    next_note: str = ""       # for the next interview of the process: drafted with prep_check, then the user's to edit
+    next_note_at: str = ""
+    next_note_edited: bool = False  # the user's own words: never overwritten
     estimate_usd: dict[str, float | None] = {}  # before: {"transcription": …, "analysis": …}
     cost_usd: dict[str, float] = {}             # after, from the usage the providers reported
 

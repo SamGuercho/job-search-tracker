@@ -107,6 +107,8 @@ def get(company: str, step: str) -> dict:
     data["step_name"] = node.name
     data["date"] = node.date
     data["state"] = node.state
+    from . import recordings  # (it imports this module)
+    data["previous"] = recordings.note_for(c.id, node.id)
     return data
 
 

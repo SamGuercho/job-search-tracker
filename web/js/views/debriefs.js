@@ -2,7 +2,7 @@
 // #/debriefs (interviews) · #/debriefs/questions (all questions) · #/debriefs/<recording id>[?tab=…&at=H:MM:SS]
 // Uploading and transcribing stay on the application page (recordings.js); this page is for reading.
 import { call, fileUrl } from "../api.js";
-import { attempt, companyLogo, confirmSheet, debounce, factTiles, formatDate, h, LANGUAGES, markdown, mount, share, svg, usd } from "../ui.js";
+import { attempt, companyLogo, confirmSheet, debounce, factTiles, formatDate, h, LANGUAGES, markdown, mount, share, svg, toast, usd } from "../ui.js";
 import { flowMap } from "./flow.js";
 
 export const STATUS = {
@@ -38,10 +38,10 @@ export const interviewBadge = (r, size = "") => {
   return badge;
 };
 
-// ------------------------------------------------------------- the steps: transcript, voice, review, flow map
+// ------------------------------------------------------------- the steps: transcript, voice, review, flow map, prep check
 const STEP = {
   transcript: ["Transcript", "10 to 15 minutes for a long interview"], voice: ["Your voice", ""],
-  debrief: ["Review", "a minute or two"], flow: ["Flow map", "about a minute"],
+  debrief: ["Review", "a minute or two"], flow: ["Flow map", "about a minute"], prep: ["Prep check", "under a minute"],
 };
 const STATE = { done: "Done", running: "In progress", failed: "Failed", you: "Your turn", next: "Next", todo: "Later" };
 const MARK = { done: "✓", failed: "✗", you: "!" };
@@ -63,12 +63,18 @@ export function stepList(r) {
       running(r) && " You can leave this page."));
 }
 
+/** What went wrong, step by step (null when nothing did). */
+export function stepErrors(r) {
+  const errors = [r.status === "error" && r.error, r.flow_status === "error" && `Flow map: ${r.flow_error}`, r.prep_status === "error" && `Prep check: ${r.prep_error}`].filter(Boolean);
+  return errors.length ? h("div", { class: "result warn card" }, errors.map((e) => h("div", {}, e))) : null;
+}
+
 /** The one button: does every step, or goes on from the one that is missing or failed. Nothing to press while a step
  *  runs or the voice has to be picked. `start` makes the call (recording.process). */
 export function processButton(r, start) {
   if (!r.steps || finished(r) || running(r) || r.steps.some((s) => s.state === "you")) return null;
   const failed = r.steps.find((s) => s.state === "failed");
-  const label = r.steps[0].state === "next" ? "Transcribe, review and map" : failed ? `Retry from the ${STEP[failed.id][0].toLowerCase()}` : `Make the ${STEP[r.steps.find((s) => s.state === "next").id][0].toLowerCase()}`;
+  const label = r.steps[0].state === "next" ? "Transcribe, review and compare" : failed ? `Retry from the ${STEP[failed.id][0].toLowerCase()}` : `Make the ${STEP[r.steps.find((s) => s.state === "next").id][0].toLowerCase()}`;
   const button = h("button", { class: "primary", onclick: async () => {
     button.disabled = true;
     await start();
@@ -245,7 +251,7 @@ const atLink = (r, at, jump, label = at) => h("a", { class: label === at ? "time
   onclick: (e) => { if (jump) { e.preventDefault(); jump(at); } } }, label);
 
 // ------------------------------------------------------------- one interview, full window
-const TABS = [["overview", "Overview"], ["questions", "Questions"], ["flow", "Flow"], ["improve", "To improve"], ["role", "Role & follow-up"], ["transcript", "Transcript"]];
+const TABS = [["overview", "Overview"], ["questions", "Questions"], ["flow", "Flow"], ["prep", "Prep vs interview"], ["improve", "To improve"], ["role", "Role & follow-up"], ["transcript", "Transcript"]];
 
 function interviewPage(root, r, list, params) {
   const d = r.debrief;
@@ -256,7 +262,7 @@ function interviewPage(root, r, list, params) {
       if (!here()) return;  // stops when you leave the page
       const now = await call("recording.get", { id: r.id }).catch(() => r);
       if (!here()) return;
-      if (now.status === r.status && now.flow_status === r.flow_status && now.parts_done === r.parts_done) setTimeout(check, 8000);
+      if (now.status === r.status && now.flow_status === r.flow_status && now.prep_status === r.prep_status && now.parts_done === r.parts_done) setTimeout(check, 8000);
       else renderDebriefs(root, r.id, new URLSearchParams(location.hash.split("?")[1] || ""));
     };
     setTimeout(check, 8000);
@@ -287,7 +293,7 @@ function interviewPage(root, r, list, params) {
 
   // Until everything is done: where it is, what went wrong, and the button that goes on from there
   const news = !finished(r) && h("section", { class: "card steps-card" }, stepList(r),
-    (r.status === "error" || r.flow_status === "error") && h("div", { class: "result warn card" }, r.status === "error" ? r.error : r.flow_error),
+    stepErrors(r),
     r.status === "choose_speaker" ? h("a", { class: "btn primary", href: `#/company/${r.company_id}` }, "Pick your voice on the application page") : processButton(r, start));
 
   const panel = h("div", { class: "iv-panel" });
@@ -296,7 +302,7 @@ function interviewPage(root, r, list, params) {
     history[first ? "replaceState" : "pushState"](null, "", `${base}${tab === "overview" ? "" : `?tab=${tab}${at ? `&at=${at}` : ""}`}`);  // Back returns to the previous tab
     mount(tabs, TABS.map(([id, label]) => h("button", { class: `tab ${id === tab ? "on" : ""}`, "aria-current": id === tab ? "page" : null, onclick: () => show(id) },
       id === "questions" ? `${label} (${d.questions.length})` : label)));
-    mount(panel, { overview, questions, flow, improve, role, transcript: () => transcript(at) }[tab]());
+    mount(panel, { overview, questions, flow, prep, improve, role, transcript: () => transcript(at) }[tab]());
   };
   const jump = (at) => show("transcript", at);
   const card = (title, ...body) => h("section", { class: "card" }, h("h2", {}, title), body);
@@ -374,6 +380,88 @@ function interviewPage(root, r, list, params) {
         h("button", { class: "small", disabled: running(r), onclick: remap }, `Map again · ≈ ${cost}`)));
   };
 
+  // What came up against what was prepared. Scores are the review's; the note is the user's to edit
+  const prep = () => {
+    const again = async () => {
+      if (await attempt(() => call("recording.compare", { id: r.id }), "Comparing with your prep") === undefined) return;
+      if (here()) await renderDebriefs(root, r.id, new URLSearchParams("tab=prep"));
+    };
+    const p = r.prep_check;
+    if (!p) {
+      return h("section", { class: "card" }, h("h2", {}, "Did your prep cover what they asked?"),
+        h("p", {}, "Each question is matched with your flashcards, likely questions, exercises and subjects: what you had prepared, what came as a surprise and what never came up. You also get a note for the next interview."),
+        h("p", { class: "muted" }, r.prep_status === "running" ? "Being compared: this page updates by itself." : "Not compared yet: use the button above."));
+    }
+    const group = (coverage) => p.questions.filter((x) => x.coverage === coverage);
+    const average = (list) => (list.length ? (list.reduce((a, x) => a + d.questions[x.question].score, 0) / list.length).toFixed(1) : "–");
+    const KIND = { flashcard: "Flashcard", question: "Likely question", exercise: "Exercise", story: "Story question" };
+    const GROUPS = [["new", "Not in your prep", "Neither a card nor a subject you had prepared: the first things to add."],
+      ["subject", "Subject prepared, not this question", "The subject was in your prep, but no card or exercise asked this."],
+      ["prepared", "Prepared", "Something in your prep asked the same thing."], ["", "Not compared", "The AI skipped these: compare again to include them."]];
+    const source = (x) => h("div", { class: "prep-source small muted" },
+      x.items.map((it) => h("div", { dir: "auto" }, h("b", {}, `${KIND[it.kind]}: `), it.text)),
+      x.domain && h("div", { dir: "auto" }, h("b", {}, "Subject: "), [x.domain, x.concept].filter(Boolean).join(" · ")));
+    const section = ([coverage, title, note]) => {
+      const found = group(coverage);
+      return found.length > 0 && card(`${title} (${found.length})`, h("p", { class: "small muted" }, note),
+        h("div", { class: "q-list" }, found.map((x) => h("div", {}, questionCard({ q: d.questions[x.question], r }, { jump }), (x.items.length > 0 || x.domain) && source(x)))));
+    };
+    const tiles = factTiles(GROUPS.map(([coverage, title]) => [group(coverage), title]).filter(([list], i) => i < 3 || list.length)
+      .map(([list, title]) => ({ label: title, value: list.length ? `${plural(list.length, "question")} · avg ${average(list)}` : "None" })));
+    const missed = p.domains.filter((x) => !x.questions.length);
+    return h("div", { class: "stack" },
+      p.has_prep ? card("Did your prep cover what they asked?", d.questions.length ? tiles : h("p", { class: "muted" }, "No question was graded in this interview."))
+        : h("section", { class: "card" }, h("h2", {}, "Nothing to compare with"), h("p", { class: "muted" }, "No prep was ready before this interview. Preps written afterwards don't count: they already knew what was asked.")),
+      nextNote(),
+      p.has_prep && [askedCards(p), GROUPS.map(section)],
+      p.domains.length > 0 && card("Your subjects", h("div", { class: "revise" }, p.domains.filter((x) => x.questions.length).map((x) => h("div", { class: "revise-item" },
+        h("h3", { dir: "auto" }, x.name), h("p", { class: "small muted" }, `${plural(x.questions.length, "question")} · average ${average(x.questions.map((question) => ({ question })))}/10`),
+        x.concepts.length > 0 && h("p", { dir: "auto" }, "Came up: ", x.concepts.join(", "))))),
+      missed.length > 0 && h("p", { dir: "auto" }, h("b", {}, "Never came up: "), missed.map((x) => x.name).join(", "))),
+      p.not_asked.length > 0 && h("details", { class: "card" }, h("summary", {}, `Prepared but not asked (${p.not_asked.length})`),
+        h("ul", {}, p.not_asked.map((x) => h("li", { dir: "auto" }, h("span", { class: "small muted" }, `${KIND[x.kind]}: `), x.text)))),
+      h("p", { class: "small muted" }, "The matches are the AI's reading; the scores are the review's. ",
+        h("button", { class: "small", disabled: running(r), onclick: again }, `Compare again · ≈ ${usd(r.estimate_usd?.prep)}`)));
+  };
+
+  // The note for the next interview: a draft until the user changes it, then theirs
+  const nextNote = () => {
+    const text = h("textarea", { rows: 9, dir: "auto", "aria-label": "Note for the next interview" });
+    text.value = r.next_note;
+    const state = h("span", { class: "small muted" }, r.next_note_edited ? "Your version: comparing again keeps it." : "A draft: change what you like.");
+    return card(r.next_step ? `For your next interview: ${r.next_step.name}` : "For your next interview",
+      h("p", { class: "small muted" }, "The next prep you write for this company reads it.", !r.next_step && " No interview follows this one in the process yet: the note will show on it once you add it."),
+      text, h("div", { class: "row" }, h("button", { class: "primary", onclick: async () => {
+        const saved = await attempt(() => call("recording.save_note", { id: r.id, text: text.value }), "Note saved");
+        if (!saved) return;
+        Object.assign(r, { next_note: saved.next_note, next_note_edited: saved.next_note_edited });
+        state.textContent = saved.next_note_edited ? "Your version: comparing again keeps it." : "Empty: comparing again writes a new draft.";
+      } }, "Save note"), r.next_step && h("a", { class: "btn", href: `#/company/${r.company_id}/prep/${r.next_step.id}` }, "Open its prep"), state));
+  };
+
+  // The matched flashcards still in the interview's deck: one tap says they were asked, after unticking the wrong ones
+  const askedCards = (p) => {
+    const box = h("div", {});
+    const wanted = new Set(p.questions.flatMap((x) => x.items).filter((x) => x.kind === "flashcard").map((x) => key(x.text)));
+    if (!r.step || !wanted.size) return null;
+    call("flashcards.get", { company: r.company_id, step: r.step }).then((deck) => {
+      const cards = deck.cards.filter((c) => wanted.has(key(c.question)) && !c.asked);
+      if (!cards.length) return;
+      const rows = cards.map((c) => ({ c, tick: h("input", { type: "checkbox", checked: true }) }));
+      const save = h("button", { class: "primary", onclick: async () => {
+        save.disabled = true;
+        for (const { c } of rows.filter((x) => x.tick.checked)) {
+          if (!await attempt(() => call("flashcards.asked", { company: r.company_id, step: r.step, card: String(c.n), asked: true }))) { save.disabled = false; return; }
+        }
+        toast("Saved: these cards come back in your reviews");
+        box.replaceChildren();
+      } }, "They were asked");
+      mount(box, card(`${plural(cards.length, "flashcard")} they seem to have asked`, h("p", { class: "small muted" }, "Untick what isn't right. The others are saved in your flashcards as asked in a real interview."),
+        rows.map(({ c, tick }) => h("label", { class: "check-row", dir: "auto" }, tick, c.question)), h("div", { class: "row" }, save)));
+    }).catch(() => {});  // the interview may have left the process: nothing to tick
+    return box;
+  };
+
   const improve = () => h("div", { class: "stack" },
     h("div", { class: "grid cols-2 top" }, card("To improve", bullets(d.to_improve)), card("Strengths to keep", bullets(d.strengths))),
     d.to_revise.length > 0 && card(`To revise (${d.to_revise.length})`, h("div", { class: "revise" }, d.to_revise.map((t) => h("div", { class: "revise-item" },
@@ -410,11 +498,11 @@ function interviewPage(root, r, list, params) {
   const lang = languageSelect(r);
   const redoButton = h("button", { disabled: running(r), onclick: () => redo(lang.value) });
   const written = (v) => (v === "interview" ? "the language of the interview" : v || r.app_language);  // as recordings.language()
-  const price = () => { redoButton.textContent = `Redo · ≈ ${usd((r.estimate_usd?.analysis || 0) + (r.flow.length && written(lang.value) === r.flow_language ? 0 : r.estimate_usd?.flow || 0))}`; };
+  const price = () => { redoButton.textContent = `Redo · ≈ ${usd((r.estimate_usd?.analysis || 0) + (r.flow.length && written(lang.value) === r.flow_language ? 0 : r.estimate_usd?.flow || 0) + (r.estimate_usd?.prep || 0))}`; };
   lang.addEventListener("change", price);
   price();
   const manage = h("details", { class: "card manage" }, h("summary", {}, "Manage this debrief"),
-    h("p", { class: "small muted" }, `Cost: ${usd(total(r.cost_usd))} (transcription ${usd(r.cost_usd?.transcription)}, debrief ${usd(r.cost_usd?.analysis)}${r.cost_usd?.flow ? `, map ${usd(r.cost_usd.flow)}` : ""})`),
+    h("p", { class: "small muted" }, `Cost: ${usd(total(r.cost_usd))} (transcription ${usd(r.cost_usd?.transcription)}, debrief ${usd(r.cost_usd?.analysis)}${r.cost_usd?.flow ? `, map ${usd(r.cost_usd.flow)}` : ""}${r.cost_usd?.prep ? `, prep check ${usd(r.cost_usd.prep)}` : ""})`),
     h("div", { class: "row" }, h("span", {}, "Write it again in"), lang,
       redoButton, h("span", { class: "spacer" }),
       h("button", { class: "danger", onclick: async () => {

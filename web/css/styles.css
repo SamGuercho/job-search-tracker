@@ -357,6 +357,7 @@ table.data td { unicode-bidi: plaintext; }
 .feedback-reasons .chip.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .sheet-body textarea { width: 100%; margin-bottom: 12px; }
 
+.prep-source { margin: 4px 0 6px; padding-inline-start: 12px; border-inline-start: 2px solid var(--border); }
 .link-field { display: flex; align-items: flex-end; gap: 8px; }
 .link-field > label.field { flex: 1; min-width: 0; }
 .link-field > button { flex: none; min-height: 36px; }

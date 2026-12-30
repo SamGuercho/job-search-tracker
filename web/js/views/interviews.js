@@ -66,7 +66,12 @@ export function interviewPanel(company, info, step, { language = () => "English"
       h("div", { class: "md" }, h("p", { class: "small muted" }, h("i", {}, "What they check: "), q.why), markdown(q.how_to_answer)))));
     const section = (title, note, ...content) => h("section", { class: "prep-block" },
       h("div", { class: "row" }, h("h3", { style: "margin:0" }, title), note), ...content);
+    const before = notes[s.step]?.previous;
     return h("div", { class: "stack-tight" },
+      before && section(`From your last interview${before.from ? `: ${before.from}` : ""}`,
+        h("a", { class: "small", href: `#/debriefs/${before.recording_id}?tab=prep` }, "Edit"),
+        h("div", { class: "md", dir: "auto" }, markdown(before.text)),
+        r && before.at > (p.finished_at || "") && h("p", { class: "small muted" }, "Written after this prep: use “Prepare again” to include it.")),
       h("div", { class: "row small muted" },
         r && [`By ${p.by} · ${(p.finished_at || "").replace("T", " ").slice(0, 16)}`,
           p.file && [" · ", h("a", { href: fileUrl(p.file), target: "_blank" }, "📄 file")]],

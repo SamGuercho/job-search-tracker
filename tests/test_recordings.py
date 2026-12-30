@@ -28,7 +28,7 @@ from jobtracker.models import (
     TranscriptSegment,
     UsageEntry,
 )
-from jobtracker.services import companies, llm, practice, prep, recordings, usage
+from jobtracker.services import companies, flashcards, llm, practice, prep, prep_check, recordings, usage
 from tests.test_assistant import FakeOpenAI
 from tests.test_core import reset  # sets the temp data/output env vars first
 from tests.test_users import FRIEND, OWNER, set_cv_email
@@ -61,7 +61,9 @@ FLOW = Flow(topics=[FlowTopic(number=1, title="Ranking customers", starts=["0:00
 
 
 def answer(instructions, text, schema, effort=""):
-    """llm.structured() replacement: the debrief, then the map."""
+    """llm.structured() replacement: the debrief, then the map and the comparison with the prep."""
+    if schema is prep_check._Comparison:
+        return schema(matches=[], next_note="Prepare the case.")
     return FLOW if schema is Flow else DEBRIEF.model_copy(deep=True)
 
 
@@ -108,7 +110,7 @@ def wait(recording_id, statuses=("transcribing", "analyzing"), timeout=10):
     end = time.time() + timeout
     while time.time() < end:
         r = recordings.get(recording_id)
-        if r.status not in statuses and r.flow_status != "running":
+        if r.status not in statuses and "running" not in (r.flow_status, r.prep_status):
             return r
         time.sleep(0.05)
     raise AssertionError("still running")
@@ -172,17 +174,17 @@ class RecordingTests(unittest.TestCase):
         llm.client = lambda: FakeAudio()
         view = self.upload().json()["result"]
         rec_id = view["id"]
-        self.assertEqual(self.states(rec_id), {"transcript": "next", "voice": "todo", "debrief": "todo", "flow": "todo"})
+        self.assertEqual(self.states(rec_id), {"transcript": "next", "voice": "todo", "debrief": "todo", "flow": "todo", "prep": "todo"})
         self.assertTrue(all(s["cost"] > 0 for s in view["steps"] if s["id"] != "voice"))
         registry.run("recording.process", {"id": rec_id, "language": "French"})
         wait(rec_id)
-        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "you", "debrief": "next", "flow": "todo"})
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "you", "debrief": "next", "flow": "todo", "prep": "todo"})
         with self.assertRaises(ValueError):  # grading the wrong voice would be paid for nothing
             registry.run("recording.process", {"id": rec_id})
         registry.run("recording.choose_speaker", {"id": rec_id, "me": "B"})
         r = wait(rec_id)
         self.assertEqual(set(self.states(rec_id).values()), {"done"}, r.flow_error)
-        self.assertEqual((r.language, r.flow_language, set(r.cost_usd)), ("French", "French", {"transcription", "analysis", "flow"}))
+        self.assertEqual((r.language, r.flow_language, set(r.cost_usd)), ("French", "French", {"transcription", "analysis", "flow", "prep"}))
         llm.structured = None  # everything is done: nothing runs, nothing is paid
         registry.run("recording.process", {"id": rec_id})
         self.assertEqual(wait(rec_id).status, "done")
@@ -193,6 +195,7 @@ class RecordingTests(unittest.TestCase):
         registry.run("recording.process", {"id": rec_id})
         wait(rec_id)
         asked = []
+        compared = prep_check._Comparison
 
         def fails_on(broken):
             def structured(instructions, text, schema, effort=""):
@@ -204,23 +207,23 @@ class RecordingTests(unittest.TestCase):
         llm.structured = fails_on(Debrief)
         registry.run("recording.choose_speaker", {"id": rec_id, "me": "B"})
         wait(rec_id)
-        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "done", "debrief": "failed", "flow": "next"})
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "done", "debrief": "failed", "flow": "next", "prep": "todo"})
         llm.structured = fails_on(Flow)
         registry.run("recording.process", {"id": rec_id})
         r = wait(rec_id)
         self.assertEqual((r.status, r.flow_error), ("done", "overloaded"))  # the review can be read
-        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "done", "debrief": "done", "flow": "failed"})
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "done", "debrief": "done", "flow": "failed", "prep": "done"})
         asked.clear()
         llm.structured, FakeAudio.calls = fails_on(None), []
         registry.run("recording.process", {"id": rec_id})
         wait(rec_id)
         self.assertEqual((set(self.states(rec_id).values()), asked, FakeAudio.calls), ({"done"}, [Flow], []))
-        # writing the debrief again keeps the map, unless its language changed
-        for language, schemas in (("", [Debrief]), ("French", [Debrief, Flow])):
+        # writing the debrief again compares it again, and keeps the map unless its language changed
+        for language, schemas in (("", {Debrief, compared}), ("French", {Debrief, Flow, compared})):
             asked.clear()
             registry.run("recording.reanalyze", {"id": rec_id, "language": language})
             wait(rec_id)
-            self.assertEqual(asked, schemas)
+            self.assertEqual((set(asked), len(asked)), (schemas, len(schemas)))
 
     def test_the_debrief_is_in_the_users_language_whatever_the_interviews(self):
         rec = Recording(company_id="x", file="a.m4a")
@@ -237,14 +240,96 @@ class RecordingTests(unittest.TestCase):
         registry.run("recording.choose_speaker", {"id": rec_id, "me": "B"})
         self.assertEqual(wait(rec_id).flow_language, "French")
         self.assertIn("Write everything else in French", sent[0])
-        self.assertIn("Write the text in French", sent[1])
+        self.assertTrue(any("Write the text in French" in x for x in sent))
+        self.assertTrue(any("next interview at this company, in French" in x for x in sent))
+
+    def compared(self, **fields):
+        """A finished debrief on an interview that was prepared, followed by another interview."""
+        os.environ["OPENAI_API_KEY"] = ""  # no card embeddings over the network
+        for name in ("HR interview", "Technical interview"):
+            registry.run("process.add_step", {"company": "Nimbus", "name": name})
+        c = companies.find_by_name("Nimbus")
+        hr, tech = [n.id for n in c.process.order() if n.name in ("HR interview", "Technical interview")]
+        card = {"area": "technical", "topic": "SQL", "question": "How do you rank rows in SQL?", "answer": "RANK",
+                "key_points": [], "basis": "guess"}
+        domain = {"name": "SQL", "priority": "must", "why": "", "syllabus": ["Window functions", "Joins"]}
+        result = {"stage_goal": "", "thread": "", "pitch": "Hello.", "why_us": "", "to_find_out": [], "assumptions": [], "sources": [],
+                  "likely_questions": [{"question": "Why us?", "why": "", "how_to_answer": ""}], "sensitive_points": [],
+                  "domains": [domain], "flashcards": [card]}
+        prep.save_step("Nimbus", hr, result, by="test")
+        rec = recordings._save(Recording(company_id=c.id, step=hr, step_name="HR interview", file="a.m4a", status="done",
+                                         uploaded_at="2099-01-02T10:00:00", debrief=DEBRIEF, duration_s=60, **fields))
+        return c, hr, tech, rec, result
+
+    def test_the_questions_are_compared_with_the_prep(self):
+        c, hr, tech, rec, result = self.compared()
+        sent = []
+
+        def structured(instructions, text, schema, effort=""):
+            sent.append(text)
+            return schema(next_note=" **Next:** a case. ", matches=[
+                {"question": 1, "items": ["p1", "P1", "P99"], "subject": "S1", "concept": "window  functions"},
+                {"question": 2, "items": [], "subject": "S7", "concept": "Made up"},
+                {"question": 2, "items": ["P1"], "subject": "S1", "concept": ""},
+                {"question": 9, "items": ["P1"], "subject": "", "concept": ""}])
+        llm.structured = structured
+        registry.run("recording.compare", {"id": rec.id})
+        wait(rec.id)
+        view = registry.run("recording.get", {"id": rec.id})
+        self.assertIn("P1. (flashcard) How do you rank rows in SQL?", sent[0])
+        check = view["prep_check"]
+        # only what exists counts: an unknown item or subject is no proof of preparation
+        self.assertEqual([(q["coverage"], q["domain"], q["concept"], [i["text"] for i in q["items"]]) for q in check["questions"]],
+                         [("prepared", "SQL", "Window functions", ["How do you rank rows in SQL?"]), ("new", "", "", [])])
+        self.assertEqual(([i["text"] for i in check["not_asked"]], check["domains"][0]["questions"]), (["Why us?"], [0]))
+        self.assertEqual((view["next_step"]["id"], view["next_note"]), (tech, "**Next:** a case."))
+        self.assertEqual(flashcards.deck(c.id, hr)["cards"][0]["asked"], False)  # suggested on the page, never ticked alone
+        # the next interview shows the note, and its prep reads it with what was missing
+        self.assertEqual(registry.run("interview.notes.get", {"company": c.id, "step": tech})["previous"]["text"], "**Next:** a case.")
+        self.assertIsNone(registry.run("interview.notes.get", {"company": c.id, "step": hr})["previous"])
+        context = prep.step_brief(c.id, tech)["context"]
+        self.assertIn("Note for the next interview: **Next:** a case.", context)
+        self.assertIn("not in the candidate's prep: Tell me about a conflict", context)
+        # the user's own note survives another comparison; a new prep doesn't change what was compared
+        registry.run("recording.save_note", {"id": rec.id, "text": "My note"})
+        prep.save_step("Nimbus", hr, {**result, "flashcards": []}, by="test")
+        registry.run("recording.compare", {"id": rec.id})
+        self.assertEqual(wait(rec.id).next_note, "My note")
+
+    def test_a_prep_written_after_the_interview_does_not_count(self):
+        c, hr, tech, rec, result = self.compared()
+        recordings._update(rec.id, uploaded_at="2020-01-02T10:00:00")
+        sent = []
+        llm.structured = lambda instructions, text, schema, effort="": sent.append(text) or answer(instructions, text, schema)
+        registry.run("recording.compare", {"id": rec.id})
+        wait(rec.id)
+        check = registry.run("recording.get", {"id": rec.id})["prep_check"]
+        self.assertEqual((check["has_prep"], [q["coverage"] for q in check["questions"]]), (False, ["", ""]))
+        self.assertIn("PREPARED ITEMS\n- none", sent[0])
+        self.assertNotIn("not in the candidate's prep", recordings.summary_for_prep(c.id))
+
+    def test_a_failed_comparison_leaves_the_debrief_and_can_be_retried(self):
+        rec = self.compared(segments=[TranscriptSegment(text="Hello")])[3]
+
+        def broken(*a, **k):
+            raise RuntimeError("overloaded")
+        llm.structured = broken
+        registry.run("recording.compare", {"id": rec.id})
+        r = wait(rec.id)
+        self.assertEqual((r.status, r.prep_status, r.prep_error), ("done", "error", "overloaded"))
+        recordings._update(rec.id, prep_status="running")
+        recordings.recover()
+        self.assertEqual(recordings.get(rec.id).prep_status, "error")
+        llm.structured = answer
+        registry.run("recording.process", {"id": rec.id})
+        self.assertEqual(wait(rec.id).next_note, "Prepare the case.")
 
     def test_steps_without_voices_or_times(self):
         rec_id = self.upload().json()["result"]["id"]
         recordings._update(rec_id, status="done", debrief=DEBRIEF, segments=[TranscriptSegment(text="Hello")])
-        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done"})
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "prep": "next"})
         recordings._update(rec_id, segments=[TranscriptSegment(text="Hello", start=0, end=4)])
-        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "flow": "next"})
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "flow": "next", "prep": "todo"})
 
     def test_the_score_is_the_average_answer_with_one_decimal(self):
         scored = lambda *scores, overall=6: DEBRIEF.model_copy(update={"overall_score": overall, "questions": [
@@ -268,7 +353,8 @@ class RecordingTests(unittest.TestCase):
         r = wait(rec_id)
         self.assertEqual((r.status, r.diarized, r.model), ("done", False, config.TRANSCRIBE_FALLBACK_MODEL), r.error)
         self.assertAlmostEqual(r.cost_usd["transcription"], 45 * 0.0045, places=5)
-        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "flow": "done"})  # no voice to pick
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "flow": "done",
+                                               "prep": "done"})  # no voice to pick
         # one request per minute of audio, cut at the silences: the times are kept without the diarize model
         self.assertEqual((r.segments[0].start, r.segments[0].end, r.segments[1].start), (0, 50.5, 50.5))
         self.assertEqual(r.segments[-1].end, 2700)

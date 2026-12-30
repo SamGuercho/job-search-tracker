@@ -1,10 +1,10 @@
-// Interview recordings card (application page): upload → estimate → one button for the transcript, the review and the
-// flow map, which only stops for you to pick your voice. The steps show what is finished and what comes next.
+// Interview recordings card (application page): upload → estimate → one button for the transcript, the review, the
+// flow map and the comparison with the prep, which only stops for you to pick your voice. The steps show what is finished and what comes next.
 // The debrief itself is read on its own page (debriefs.js); here, one line links to it.
 // Nothing is spent before that button; each step shows its estimated cost, then what it actually cost.
 import { call, upload } from "../api.js";
 import { attempt, confirmSheet, formatDate, h, mount, toast, usd } from "../ui.js";
-import { finished, interviewBadge, languageSelect, minutes, processButton, running, STATUS, stepList, total } from "./debriefs.js";
+import { finished, interviewBadge, languageSelect, minutes, processButton, running, STATUS, stepErrors, stepList, total } from "./debriefs.js";
 
 export function recordingsCard(company, info) {
   const root = h("div", { class: "card recordings" });
@@ -119,7 +119,7 @@ export function recordingsCard(company, info) {
   const costLine = (r) => {
     const est = r.estimate_usd || {};
     const spent = r.cost_usd || {};
-    const parts = [`Estimate: transcription ${usd(est.transcription)} + review ${usd(est.analysis)} + flow map ${usd(est.flow)}`];
+    const parts = [`Estimate: transcription ${usd(est.transcription)} + review ${usd(est.analysis)} + flow map ${usd(est.flow)} + prep check ${usd(est.prep)}`];
     if (Object.keys(spent).length) parts.push(`spent so far: ${usd(total(spent))}`);
     return h("div", { class: "small muted" }, parts.join(" · "));
   };
@@ -135,7 +135,7 @@ export function recordingsCard(company, info) {
     h("p", { class: "small" }, "The transcription found these voices. Which one is you? (Our guess is highlighted.)"),
     r.speakers.map((s) => h("div", { class: `speaker ${s.speaker === r.me ? "guess" : ""}` },
       h("div", { class: "row" }, h("b", {}, `Voice ${s.speaker}`), h("span", { class: "small muted" }, ` · ${s.words} words`), h("span", { class: "spacer" }),
-        h("button", { class: s.speaker === r.me ? "primary" : "", onclick: () => act(() => call("recording.choose_speaker", { id: r.id, me: s.speaker }), "Writing the review, then the flow map") },
+        h("button", { class: s.speaker === r.me ? "primary" : "", onclick: () => act(() => call("recording.choose_speaker", { id: r.id, me: s.speaker }), "Writing the review, then the flow map and the prep check") },
           "This is me")),
       s.samples.map((t) => h("div", { class: "small muted sample", dir: "auto" }, `“${t}”`)))),
     costLine(r)];
@@ -147,7 +147,7 @@ export function recordingsCard(company, info) {
 
   const progress = (r) => [stepList(r),
     r.status === "choose_speaker" && chooseSpeaker(r),
-    (r.status === "error" || r.flow_status === "error") && [h("div", { class: "result warn card" }, r.status === "error" ? r.error : r.flow_error),
+    stepErrors(r) && [stepErrors(r),
       h("p", { class: "small muted" }, "What is finished is saved: Retry only does the rest.")],
     r.status !== "choose_speaker" && costLine(r), go(r)];
 
@@ -158,7 +158,7 @@ export function recordingsCard(company, info) {
   function draw() {
     mount(root,
       h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview recordings")),
-      h("p", { class: "small muted" }, "Add the audio of an interview: one button transcribes it (≈ $0.006 per minute), reviews your answers and maps the conversation; you only pick your voice on the way. Read it on the ", h("a", { href: "#/debriefs" }, "Debriefs page"), "."),
+      h("p", { class: "small muted" }, "Add the audio of an interview: one button transcribes it (≈ $0.006 per minute), reviews your answers, maps the conversation and compares it with your prep; you only pick your voice on the way. Read it on the ", h("a", { href: "#/debriefs" }, "Debriefs page"), "."),
       !info.recordings && h("div", { class: "result warn card" }, "Recordings need OPENAI_API_KEY and ffmpeg on the server."),
       info.recordings && h("div", { class: "row" }, stepSelect, recordBtn, h("span", { class: "small muted" }, "or"), fileInput, uploadBtn),
       list.length ? [...list].reverse().map(recording) : h("p", { class: "muted small" }, "No recording yet."));

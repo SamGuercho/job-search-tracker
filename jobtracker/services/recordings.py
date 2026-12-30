@@ -17,6 +17,8 @@
 5. map_flow() (background, right after the debrief): the subjects of the conversation and which one led to which. It
    never grades: a subject's score is the average of the debrief's own graded questions asked during it, and a
    subject without a question has none.
+6. compare_prep() (background, at the same time as the map): the debrief's questions against what was prepared for
+   the interview, and a note for the next one (services/prep_check.py). Later preps read both.
 
 process() is the one button for all of it: it starts, or resumes at the first step that is missing or failed, and each
 step starts the next. It only stops for the user to pick their voice. steps() tells where a recording is.
@@ -39,7 +41,7 @@ from .. import config, prices, telemetry, users
 from ..logs import log
 from ..models import Debrief, Flow, PracticeAttempt, Recording, RecordingBook, TranscriptPart, TranscriptSegment
 from ..storage import UserDocument
-from . import companies, files, llm, practice, profile, push, usage
+from . import companies, files, llm, practice, prep_check, profile, push, usage
 
 store = UserDocument("recordings.json", RecordingBook)
 AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".mp4", ".mpeg", ".mpga", ".flac", ".aac",
@@ -148,12 +150,15 @@ def _save(rec: Recording) -> Recording:
     return rec
 
 
-def _update(recording_id: str, **fields) -> Recording:
-    """Change these fields only, in one step: the debrief and the map can be written at the same time."""
+def _update(recording_id: str, spent: dict[str, float] | None = None, **fields) -> Recording:
+    """Change these fields only, in one step: the map and the comparison are written at the same time. `spent` joins
+    what the other steps cost."""
     with store.transaction() as book:
         i = next((i for i, r in enumerate(book.recordings) if r.id == recording_id), None)
         if i is None:
             raise companies.NotFound(f"Recording {recording_id!r} not found")
+        if spent:
+            fields["cost_usd"] = {**book.recordings[i].cost_usd, **spent}
         book.recordings[i] = book.recordings[i].model_copy(update=fields)
         return book.recordings[i]
 
@@ -186,6 +191,12 @@ def flow_estimate(rec: Recording) -> float | None:
     words = sum(len(s.text.split()) for s in rec.segments) or rec.duration_s / 60 * WORDS_PER_MINUTE
     tokens = int(words * TOKENS_PER_WORD)
     cost = usage.estimate_text(config.OPENAI_MODEL, tokens + 1_500, 8_000)
+    return round(cost, 4) if cost is not None else None
+
+
+def prep_estimate(rec: Recording) -> float | None:
+    """Cost of the comparison with the prep: the questions and a full prep, whatever the length of the interview."""
+    cost = usage.estimate_text(config.OPENAI_MODEL, 9_000, 4_000)
     return round(cost, 4) if cost is not None else None
 
 
@@ -275,7 +286,7 @@ def _timed(rec: Recording) -> bool:
 
 
 def steps(rec: Recording) -> list[dict]:
-    """Where a recording is: transcript, voice, debrief, flow, in order. `state`: done, running, failed, you (waits for
+    """Where a recording is: transcript, voice, debrief, flow, prep, in order. `state`: done, running, failed, you (waits for
     the user), next (the first one still to do), todo. `cost`: the estimate of what is left to pay for it."""
     estimated = rec.estimate_usd
     left = 1 - len(rec.parts) / rec.parts_total if rec.parts_total else 1
@@ -297,6 +308,8 @@ def steps(rec: Recording) -> list[dict]:
     if not rec.segments or _timed(rec):
         state = {"running": "running", "error": "failed"}.get(rec.flow_status, "done" if rec.flow else "todo")
         out.append({"id": "flow", "state": state, "cost": flow_estimate(rec)})
+    state = {"running": "running", "error": "failed"}.get(rec.prep_status, "done" if rec.prep_check else "todo")
+    out.append({"id": "prep", "state": state, "cost": prep_estimate(rec)})
     for s in out:
         if s["state"] == "todo":
             s["state"] = "next"
@@ -318,7 +331,9 @@ def process(recording_id: str, language: str | None = None) -> Recording:
     if states["debrief"] != "done":
         return reanalyze(recording_id, language)
     if states.get("flow", "done") != "done":
-        return map_flow(recording_id)
+        rec = map_flow(recording_id)
+    if states["prep"] != "done":
+        rec = compare_prep(recording_id)
     return rec
 
 
@@ -338,7 +353,8 @@ def transcribe(recording_id: str, language: str = "") -> Recording:
 
 def _background(rec: Recording, job, feature: str) -> None:
     """Run `job(recording_id)` in a thread, as the current user; costs are billed to `feature`."""
-    title = {_transcribe: "Transcription", _map_flow: "Conversation map"}.get(job, "Debrief")
+    title = {_transcribe: "Transcription", _map_flow: "Conversation map",
+             _compare_prep: "Prep comparison"}.get(job, "Debrief")
     user = users.current()
 
     def run():
@@ -353,6 +369,8 @@ def _background(rec: Recording, job, feature: str) -> None:
                 telemetry.set_turn("error", error=str(e)[:500])
                 if job is _map_flow:  # the debrief itself is fine
                     _update(rec.id, flow_status="error", flow_error=str(e)[:2_000])
+                elif job is _compare_prep:
+                    _update(rec.id, prep_status="error", prep_error=str(e)[:2_000])
                 else:
                     _update(rec.id, status="error", error=str(e)[:2_000])
     threading.Thread(target=run, daemon=True, name=f"recording-{rec.id}").start()
@@ -370,6 +388,8 @@ def recover() -> None:
                             error="The server restarted during this step. Retry continues where it stopped.")
                 for rec in [r for r in store.load().recordings if r.flow_status == "running"]:
                     _update(rec.id, flow_status="error", flow_error="The server restarted during this step.")
+                for rec in [r for r in store.load().recordings if r.prep_status == "running"]:
+                    _update(rec.id, prep_status="error", prep_error="The server restarted during this step.")
             except Exception as e:  # one person's unreadable file must not stop the server
                 log.warning("Could not check the recordings of %s: %s", person or "the owner", e)
 
@@ -696,7 +716,62 @@ def _map_flow(recording_id: str) -> None:
     if not flow(rec.model_copy(update={"flow": found})):
         raise RecordingUnavailable("No subject could be placed in time: try again.")
     _update(recording_id, flow=found, flow_status="", flow_language=language(rec),
-            cost_usd={**get(recording_id).cost_usd, "flow": usage.sum_cost(spent)})
+            spent={"flow": usage.sum_cost(spent)})
+
+
+def compare_prep(recording_id: str) -> Recording:
+    """Compare the debrief's questions with what was prepared, and draft the note for the next interview (background)."""
+    rec = get(recording_id)
+    if not rec.debrief:
+        raise ValueError("The comparison needs a finished debrief")
+    if rec.prep_status == "running":
+        return rec
+    rec = _update(recording_id, prep_status="running", prep_error="")
+    _background(rec, _compare_prep, "recording.compare")
+    return rec
+
+
+def held_on(rec: Recording, company) -> str:
+    """The day the interview took place: the step's date when it has one, else the day of the upload."""
+    uploaded = rec.uploaded_at[:10]
+    held = next(((n.date or "")[:10] for n in company.process.nodes if n.id == rec.step), "")
+    return held if held and held <= uploaded else uploaded
+
+
+def _compare_prep(recording_id: str) -> None:
+    rec = get(recording_id)
+    c = companies.get_company(rec.company_id)
+    # what was ready by the end of that day, and before the recording was added
+    items, domains = prep_check.prepared(c.id, rec.step, min(held_on(rec, c) + "T23:59:59", rec.uploaded_at))
+    with usage.tally() as spent:
+        check, note = prep_check.compare(rec.debrief, items, domains, language(rec))
+    now = get(recording_id)
+    mine = {} if now.next_note_edited else {
+        "next_note": note, "next_note_at": datetime.now().isoformat(timespec="seconds")}
+    _update(recording_id, prep_check=check, prep_status="", spent={"prep": usage.sum_cost(spent)}, **mine)
+
+
+def save_note(recording_id: str, text: str) -> Recording:
+    """The user's own version of the note for the next interview: later comparisons keep it. Empty: back to a draft at
+    the next comparison."""
+    get(recording_id)
+    return _update(recording_id, next_note=text.strip(), next_note_edited=bool(text.strip()),
+                   next_note_at=datetime.now().isoformat(timespec="seconds"))
+
+
+def note_for(company_id: str, step: str) -> dict | None:
+    """The note written after the interview before this one (the latest, if several recordings lead to it)."""
+    c = companies.get_company(company_id)
+    found = []
+    for r in store.load().recordings:
+        if r.company_id == company_id and r.next_note and r.step != step:
+            following = prep_check.next_interview(c, r.step)
+            if following and following.id == step:
+                found.append(r)
+    if not found:
+        return None
+    r = max(found, key=lambda r: r.uploaded_at)
+    return {"recording_id": r.id, "from": r.step_name, "text": r.next_note, "at": r.next_note_at}
 
 
 def flow(rec: Recording) -> list[dict]:
@@ -775,10 +850,12 @@ def _analyze(recording_id: str) -> None:
     to_map = _timed(now) and now.flow_status != "running" and (
         now.flow is None or now.flow_status == "error" or now.flow_language != language(now))
     done = _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
-                   cost_usd={**now.cost_usd, "analysis": usage.sum_cost(spent)},
+                   spent={"analysis": usage.sum_cost(spent)},
+                   prep_check=None, prep_status="running", prep_error="",  # it points to this debrief's questions
                    **({"flow_status": "running", "flow_error": ""} if to_map else {}))
     if to_map:
         _background(done, _map_flow, "recording.flow")
+    _background(done, _compare_prep, "recording.compare")
     total = score(debrief)
     push.notify(f"Debrief ready: {c.name}", (f"{total:.1f}/10 · " if total is not None else "")
                 + f"{len(debrief.questions)} questions. Thank-you email included.",
@@ -834,13 +911,24 @@ def summary_for_prep(company_id: str) -> str:
                   "Questions asked: " + "; ".join(f"{q.question} ({q.score}/10)" for q in d.questions),
                   "To improve: " + "; ".join(d.to_improve),
                   *(["To revise: " + "; ".join(f"{t.topic} ({t.why})" for t in d.to_revise)] if d.to_revise else []),
+                  *(["Asked, but not in the candidate's prep: " + "; ".join(missing)]
+                    if (missing := _not_prepared(r)) else []),
+                  *([f"Note for the next interview: {r.next_note}"] if r.next_note else []),
                   *(["To connect better: " + "; ".join(d.pathos.suggestions)] if d.pathos else []),
                   f"Next steps: {d.next_steps or 'unknown'}",
                   f"About the role: {d.about_the_role}", ""]
     return "\n".join(parts).strip()
 
 
-def view(rec: Recording) -> dict:
+def _not_prepared(rec: Recording) -> list[str]:
+    """The questions that neither an item nor a subject of the prep covered."""
+    check = rec.prep_check
+    if not check or not rec.debrief or not (check.items or check.domains):
+        return []
+    return [rec.debrief.questions[m.question].question for m in check.matches if prep_check.coverage(m) == "new"]
+
+
+def view(rec: Recording, company=None) -> dict:
     data = rec.model_dump(mode="json")
     speakers: dict[str, dict] = {}
     for s in rec.segments:
@@ -859,8 +947,16 @@ def view(rec: Recording) -> dict:
     data["score"] = score(rec.debrief) if rec.debrief else None
     data["steps"] = steps(rec)
     data["app_language"] = profile.language()
-    data["estimate_usd"]["flow"] = flow_estimate(rec)
+    data["estimate_usd"].update(flow=flow_estimate(rec), prep=prep_estimate(rec))
+    data["prep_check"] = prep_check.view(rec.prep_check, rec.debrief) if rec.prep_check and rec.debrief else None
+    data["next_step"] = _next_step(rec, company)
     return data
+
+
+def _next_step(rec: Recording, company=None) -> dict | None:
+    c = company or next((c for c in companies.list_companies() if c.id == rec.company_id), None)
+    node = prep_check.next_interview(c, rec.step) if c and rec.debrief else None
+    return {"id": node.id, "name": node.name} if node else None
 
 
 def everywhere() -> list[dict]:
@@ -872,10 +968,8 @@ def everywhere() -> list[dict]:
         c = apps.get(rec.company_id)
         if c is None:
             continue
-        uploaded = rec.uploaded_at[:10]
-        held = next(((n.date or "")[:10] for n in c.process.nodes if n.id == rec.step), "")
-        out.append({**view(rec), "company": c.name, "position": c.position, "logo_file": c.logo_file,
-                    "logo_checked_at": c.logo_checked_at, "date": held if held and held <= uploaded else uploaded})
+        out.append({**view(rec, c), "company": c.name, "position": c.position, "logo_file": c.logo_file,
+                    "logo_checked_at": c.logo_checked_at, "date": held_on(rec, c)})
     return sorted(out, key=lambda r: (r["date"], r["uploaded_at"]), reverse=True)
 
 

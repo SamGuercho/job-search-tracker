@@ -264,7 +264,8 @@ def interview_list(company: str):
 def interview_notes_get(company: str, step: str):
     """One interview's notes: who ran it, what happened (`notes`), and `checks`: every assumption its prep (and
     the shared prep) made, with a verdict (unchecked, right, wrong, unclear), the correction when wrong, and
-    `suggested` when the verdict was proposed by the AI and not confirmed by the user yet."""
+    `suggested` when the verdict was proposed by the AI and not confirmed by the user yet. `previous`: the note
+    the interview before this one left for it (null: none)."""
     return interviews.get(company, step)
 
 
@@ -862,9 +863,10 @@ def recording_transcript(id: str):
 
 @action("recording.process")
 def recording_process(id: str, language: Optional[str] = None):
-    """Do everything for a recording in the background: transcript, debrief, flow map, one after the other (billed: see
-    the `cost` left in its `steps`). It stops once for the user to pick their voice (recording.choose_speaker), then
-    goes on by itself. After a failure, or when a step is missing, it resumes there: finished steps are not paid again.
+    """Do everything for a recording in the background: transcript, debrief, then flow map and comparison with the
+    prep (billed: see the `cost` left in its `steps`). It stops once for the user to pick their voice
+    (recording.choose_speaker), then goes on by itself. After a failure, or when a step is missing, it resumes there:
+    finished steps are not paid again.
     `language`: the debrief's language ("" = the user's, from their profile; "interview" = the interview's)."""
     return recordings.view(recordings.process(id, language))
 
@@ -897,6 +899,21 @@ def recording_flow(id: str):
     brought up which, who steered, each with the average score of the debrief's questions asked during it.
     The debrief doesn't change. Read it in recording.get (`flow`)."""
     return recordings.view(recordings.map_flow(id))
+
+
+@action("recording.compare")
+def recording_compare(id: str):
+    """Compare a debriefed interview with its prep (background, a few cents: estimate_usd.prep). Read it in
+    recording.get: `prep_check` says for each question whether it was prepared (coverage: prepared = a card, likely
+    question or exercise asked the same; subject = only its subject was; new = not prepared), which subjects came up
+    and what was not asked; `next_note` is the note for the next interview (kept if the user edited it)."""
+    return recordings.view(recordings.compare_prep(id))
+
+
+@action("recording.save_note")
+def recording_save_note(id: str, text: str):
+    """Save the user's version of the note for the next interview at that company (markdown). Later preps read it."""
+    return recordings.view(recordings.save_note(id, text))
 
 
 @action("recording.delete", confirm=True)
