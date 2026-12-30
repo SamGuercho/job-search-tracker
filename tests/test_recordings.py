@@ -21,6 +21,7 @@ from jobtracker.models import (
     InterviewMoment,
     InterviewStretch,
     Pathos,
+    Recording,
     TopicToRevise,
     TranscriptSegment,
     UsageEntry,
@@ -224,6 +225,26 @@ class RecordingTests(unittest.TestCase):
         for part in ("## Overall: 7/10", "| 0:06:00 - 0:12:00 | SQL / joins | 10/10 |", "*Say instead:* We cut it", "## To revise", "## Pathos: 6/10"):
             self.assertIn(part, md)
         self.assertIn("Tell a story.", recordings.summary_for_prep(r.company_id))
+
+    def test_every_interview_is_listed_with_its_application_and_day(self):
+        other = companies.create_company(name="Initech", position="Analyst")
+        first = self.upload().json()["result"]["id"]
+        recordings._update(first, uploaded_at="2026-03-10T09:00:00", debrief=DEBRIEF, status="done")
+        step = next(n for n in companies.get_company(self.company.id).process.nodes if n.name == "Applied")
+        held = {"2026-03-08": "2026-03-08", "2026-03-20": "2026-03-10", "": "2026-03-10"}  # a later date isn't this interview's
+        with companies.store.transaction() as book:
+            next(n for c in book.companies if c.id == self.company.id for n in c.process.nodes if n.id == step.id).date = "2026-03-08"
+        recordings._save(Recording(company_id=other.id, file="b.m4a", uploaded_at="2026-03-09T09:00:00"))
+        recordings._save(Recording(company_id="gone", file="c.m4a"))  # its application was deleted
+        listed = registry.run("recording.list", {})
+        self.assertEqual([(r["company"], r["position"], r["date"]) for r in listed],
+                         [("Initech", "Analyst", "2026-03-09"), ("Nimbus", "Data Analyst", "2026-03-08")])
+        self.assertEqual(listed[1]["debrief"]["questions"][0]["score"], 6)
+        for date, day in held.items():
+            with companies.store.transaction() as book:
+                next(n for c in book.companies if c.id == self.company.id for n in c.process.nodes if n.id == step.id).date = date
+            self.assertEqual(next(r for r in registry.run("recording.list", {}) if r["id"] == first)["date"], day)
+        self.assertEqual(len(registry.run("recording.list", {"company": "Nimbus"})), 1)
 
     def test_older_debriefs_still_load_and_the_schema_has_no_defaults(self):
         old = DEBRIEF.model_dump(exclude={"overall_score", "score_reason", "timeline", "moments", "to_revise", "pathos"})

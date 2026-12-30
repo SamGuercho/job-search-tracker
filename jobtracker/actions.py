@@ -838,11 +838,12 @@ def prep_save(company: str, result: dict, by: str = "assistant via MCP", step: s
 # ================================================================ recordings
 
 @action("recording.list")
-def recording_list(company: str):
-    """An application's interview recordings (upload them in the app): status, length, estimated and actual
+def recording_list(company: str = ""):
+    """An application's interview recordings (upload them in the app), or every application's without `company`
+    (latest interview first; long, so name the company when only one matters): status, length, estimated and actual
     costs, speakers, and the debrief once analyzed (overall score, timeline of strong and weak stretches, moments that
     went right or wrong, questions with graded answers, to improve, to revise, pathos, thank-you email)."""
-    return [recordings.view(r) for r in recordings.list_for(company)]
+    return [recordings.view(r) for r in recordings.list_for(company)] if company else recordings.everywhere()
 
 
 @action("recording.get")

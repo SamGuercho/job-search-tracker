@@ -275,7 +275,7 @@ export async function renderToday(root) {
         h("button", { class: "small", onclick: () => snooze(n, "Asked again in 2 weeks") }, "Keep waiting"))));
 
   // ------------------------------------------------------------------ others
-  const item = (r) => h("a", { class: "today-row", href: `#/company/${r.company_id}` },
+  const item = (r) => h("a", { class: "today-row", href: r.what === "Debrief ready" ? `#/debriefs/${r.recording_id}` : `#/company/${r.company_id}` },
     h("div", { class: "today-main" }, h("b", {}, r.what), h("div", { class: "small muted", dir: "auto" },
       [r.company, r.step, r.detail].filter(Boolean).join(" · "))), h("span", { class: "chev" }, "›"));
 

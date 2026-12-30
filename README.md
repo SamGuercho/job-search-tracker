@@ -366,6 +366,10 @@ speaker labels and timestamps, you pick which voice is yours, and a debrief:
 - the **pathos**: how you come across (conviction, warmth, stories), judged from your words, not your tone of voice;
 - what they said about the role, next steps, and a thank-you email.
 
+The **Debriefs** page is where you read them: the interviews company by company, each on its own full page, and **all
+the questions you were ever asked**, to search, filter (score, type, skill, company) and sort (weakest first…). Each
+time shown opens the transcript at that moment.
+
 It is also saved as `Debrief_….md`. The graded answers go to the Practice page (as "interview"), and the next prep
 builds on them. Long recordings are transcribed in parts of about 10 minutes (OpenAI refuses more than 23 minutes at
 once); each finished part is saved, so Retry only does what is missing. Expect 10 to 15 minutes for a 1h30 interview.

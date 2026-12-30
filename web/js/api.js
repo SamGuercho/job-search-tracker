@@ -132,7 +132,7 @@ export async function saveForOffline({ force = false } = {}) {
   if (!force && Date.now() - last < 15 * 60 * 1000) return null;
   const quiet = (action, payload = {}) => call(action, payload).catch(() => null);
   const [companies, chats] = await Promise.all([quiet("company.list"), quiet("chat.list"),
-    quiet("app.info"), quiet("today.get"), quiet("practice.profile"), quiet("practice.history"), quiet("cv.master.get"), quiet("story.list"),
+    quiet("app.info"), quiet("today.get"), quiet("practice.profile"), quiet("practice.history"), quiet("cv.master.get"), quiet("story.list"), quiet("recording.list"),
     quiet("usage.report", { days: 30 }), quiet("usage.averages"), quiet("analytics.summary")]);
   if (!companies) return null;  // offline: keep the previous copy
   for (const c of companies) {

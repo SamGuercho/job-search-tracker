@@ -567,7 +567,7 @@ def _analyze(recording_id: str) -> None:
     overall = f"Overall {debrief.overall_score}/10. " if debrief.overall_score is not None else ""
     push.notify(f"Debrief ready: {c.name}", f"{overall}{len(debrief.questions)} questions"
                 + (f", average {average:.1f}/10" if average is not None else "") + ". Thank-you email included.",
-                f"/#/company/{c.id}", tag=f"recording:{recording_id}")
+                f"/#/debriefs/{recording_id}", tag=f"recording:{recording_id}")
     _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
             cost_usd={**get(recording_id).cost_usd, "analysis": usage.sum_cost(spent)})
 
@@ -641,6 +641,22 @@ def view(rec: Recording) -> dict:
     data["timeline"] = timeline(rec)
     data["delivery"] = delivery(rec)
     return data
+
+
+def everywhere() -> list[dict]:
+    """Every application's recordings, latest interview first, each with its application and the day it took place
+    (the step's date when it has one, else the day of the upload)."""
+    apps = {c.id: c for c in companies.list_companies()}
+    out = []
+    for rec in store.load().recordings:
+        c = apps.get(rec.company_id)
+        if c is None:
+            continue
+        uploaded = rec.uploaded_at[:10]
+        held = next(((n.date or "")[:10] for n in c.process.nodes if n.id == rec.step), "")
+        out.append({**view(rec), "company": c.name, "position": c.position, "logo_file": c.logo_file,
+                    "logo_checked_at": c.logo_checked_at, "date": held if held and held <= uploaded else uploaded})
+    return sorted(out, key=lambda r: (r["date"], r["uploaded_at"]), reverse=True)
 
 
 def transcript(recording_id: str) -> dict:
