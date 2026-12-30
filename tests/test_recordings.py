@@ -1,4 +1,5 @@
 """Recordings (upload, estimate, transcription with fallback, speaker choice, debrief) and usage/costs."""
+import json
 import os
 import stat
 import sys
@@ -14,7 +15,16 @@ from fastapi.testclient import TestClient
 
 from jobtracker import config, prices, registry, users
 from jobtracker.api import app
-from jobtracker.models import Debrief, DebriefQuestion, TranscriptSegment, UsageEntry
+from jobtracker.models import (
+    Debrief,
+    DebriefQuestion,
+    InterviewMoment,
+    InterviewStretch,
+    Pathos,
+    TopicToRevise,
+    TranscriptSegment,
+    UsageEntry,
+)
 from jobtracker.services import companies, llm, practice, prep, recordings, usage
 from tests.test_assistant import FakeOpenAI
 from tests.test_core import reset  # sets the temp data/output env vars first
@@ -27,6 +37,9 @@ if "ffprobe" in sys.argv[0]:
     print("{duration}")
 else:
     pathlib.Path(args[-1]).write_bytes(b"mp3")
+    if "silencedetect" in " ".join(args):  # a pause of 1 s every 50 s
+        for t in range(50, int({duration}), 50):
+            print(f"silence_start: {{t}}\\nsilence_end: {{t + 1}} | silence_duration: 1", file=sys.stderr)
 """
 
 DEBRIEF = Debrief(
@@ -52,9 +65,13 @@ class FakeAudio:
     """llm.client() replacement: audio.transcriptions.create, diarized or not."""
     calls = []
 
-    def __init__(self, diarize_fails=False):
+    def __init__(self, diarize_fails=False, broken=()):
         self.diarize_fails = diarize_fails
+        self.broken = broken  # starts of the parts that fail with a server error
         self.audio = NS(transcriptions=self)
+
+    def with_options(self, **kw):
+        return self
 
     def create(self, model, file, **kw):
         FakeAudio.calls.append((model, kw))
@@ -62,10 +79,16 @@ class FakeAudio:
             if self.diarize_fails:
                 raise openai.NotFoundError("model gone", response=httpx2.Response(
                     404, request=httpx2.Request("POST", "https://api.openai.com/v1/audio/transcriptions")), body=None)
-            return NS(segments=[NS(speaker="A", start=0, end=3, text="How would you rank customers by revenue per month?"),
-                                NS(speaker="B", start=3, end=20, text="I would use a window function with RANK over months."),
-                                NS(speaker="A", start=20, end=22, text="Tell me about a conflict?"),
-                                NS(speaker="B", start=22, end=60, text="Once we had a tight deadline and two teams disagreed.")])
+            if any(Path(file.name).name.startswith(f"{b:.2f}-") for b in self.broken):
+                raise openai.InternalServerError("overloaded", response=httpx2.Response(
+                    500, request=httpx2.Request("POST", "https://api.openai.com/v1/audio/transcriptions")), body=None)
+            # later parts get the known voices, and name them; without them the labels would be swapped here
+            asks, answers = ("voice_A", "voice_B") if kw.get("known_speaker_names") else ("A", "B")
+            return NS(segments=[NS(speaker=asks, start=0, end=3, text="How would you rank customers by revenue per month?"),
+                                NS(speaker=answers, start=3, end=20, text="I would use a window function with RANK over months."),
+                                NS(speaker="@", start=20, end=20.1, text="Mm"),  # noise
+                                NS(speaker=asks, start=20.1, end=24, text="Tell me about a conflict that you had with another team at work?"),
+                                NS(speaker=answers, start=24, end=60, text="Once we had a tight deadline and two teams disagreed.")])
         return NS(text="Interviewer asks about SQL. Candidate answers with a window function.")
 
 
@@ -136,7 +159,80 @@ class RecordingTests(unittest.TestCase):
         registry.run("recording.transcribe", {"id": rec_id})
         r = wait(rec_id)
         self.assertEqual((r.status, r.diarized, r.model), ("done", False, config.TRANSCRIBE_FALLBACK_MODEL), r.error)
-        self.assertAlmostEqual(r.cost_usd["transcription"], 45 * 0.0045)
+        self.assertAlmostEqual(r.cost_usd["transcription"], 45 * 0.0045, places=5)
+        # one request per minute of audio, cut at the silences: the times are kept without the diarize model
+        self.assertEqual((r.segments[0].start, r.segments[0].end, r.segments[1].start), (0, 50.5, 50.5))
+        self.assertEqual(r.segments[-1].end, 2700)
+        self.assertTrue(recordings.transcript_text(r).splitlines()[1].startswith("[0:00:50] Interviewer asks"))
+
+    def test_long_recording_is_transcribed_in_parts(self):
+        tools(self.tmp, duration=5100.0)
+        llm.client = lambda: FakeAudio()
+        rec_id = self.upload().json()["result"]["id"]
+        registry.run("recording.transcribe", {"id": rec_id})
+        r = wait(rec_id)
+        self.assertEqual((r.status, r.diarized, r.me, r.parts), ("choose_speaker", True, "B", []), r.error)
+        self.assertEqual(len(FakeAudio.calls), 9)
+        self.assertNotIn("known_speaker_names", FakeAudio.calls[0][1])
+        self.assertEqual(FakeAudio.calls[-1][1]["known_speaker_names"], ["voice_A", "voice_B"])
+        self.assertEqual({s.speaker for s in r.segments}, {"A", "B", ""})  # same voices throughout; noise has none
+        starts = [s.start for s in r.segments]
+        self.assertEqual(starts, sorted(starts))
+        self.assertGreater(starts[-1], 4500)
+        self.assertAlmostEqual(r.cost_usd["transcription"], 85 * 0.006)
+        text = recordings.transcript_text(r)
+        self.assertIn("[0:00:03] [CANDIDATE] I would use", text)
+        self.assertIn("[UNCLEAR] Mm", text)
+
+    def test_retry_only_transcribes_the_missing_parts(self):
+        tools(self.tmp, duration=5100.0)
+        llm.client = lambda: FakeAudio(broken=(1200.5,))
+        rec_id = self.upload().json()["result"]["id"]
+        registry.run("recording.transcribe", {"id": rec_id})
+        r = wait(rec_id)
+        self.assertEqual((r.status, len(r.parts), r.parts_total), ("error", 8, 9), r.error)
+        self.assertEqual(registry.run("recording.get", {"id": rec_id})["parts_done"], 8)
+        llm.client, FakeAudio.calls = lambda: FakeAudio(), []
+        registry.run("recording.transcribe", {"id": rec_id})
+        r = wait(rec_id)
+        self.assertEqual((r.status, len(FakeAudio.calls), len(r.segments)), ("choose_speaker", 1, 45), r.error)
+        self.assertAlmostEqual(r.cost_usd["transcription"], 85 * 0.006)  # nothing paid twice
+
+    def test_a_restart_leaves_a_retry_not_an_endless_wait(self):
+        rec_id = self.upload().json()["result"]["id"]
+        recordings._update(rec_id, status="transcribing")
+        recordings.recover()
+        self.assertEqual(recordings.get(rec_id).status, "error")
+
+    def test_split_cuts_at_silences(self):
+        self.assertEqual(recordings.split(0, 640, [], 600, 45), [(0, 640)])
+        self.assertEqual(recordings.split(0, 1500, [590.0, 630.0], 600, 45), [(0, 590.0), (590.0, 1190.0), (1190.0, 1500)])
+
+    def test_scores_over_time(self):
+        rec = self.upload().json()["result"]["id"]
+        stretch = lambda a, b, score: InterviewStretch(start=a, end=b, title="SQL | joins", score=score, why="Clear.")
+        d = DEBRIEF.model_copy(update={
+            "overall_score": 7, "timeline": [stretch("0:05:00", "0:12:00", 12), stretch("0:00:00", "6:00", 4),
+                                             stretch("0:12:00", "9:00:00", 8), stretch("later", "?", 1)],
+            "moments": [InterviewMoment(at="0:05:10", kind="wrong", what="Vague result.", why="No number.", say_instead="We cut it by [x]%.")],
+            "to_revise": [TopicToRevise(topic="Joins", why="Mixed up.", how="Practise.")],
+            "pathos": Pathos(score=6, impression="Calm.", moments=[], suggestions=["Tell a story."])})
+        r = recordings._update(rec, debrief=d)
+        # ordered, no overlap, inside the recording, scores within 0-10, unreadable times left out
+        self.assertEqual([(t["start"], t["end"], t["score"]) for t in recordings.timeline(r)], [(0, 360, 4), (360, 720, 10), (720, 2700.0, 8)])
+        md = recordings.markdown("Nimbus", r, d)
+        for part in ("## Overall: 7/10", "| 0:06:00 - 0:12:00 | SQL / joins | 10/10 |", "*Say instead:* We cut it", "## To revise", "## Pathos: 6/10"):
+            self.assertIn(part, md)
+        self.assertIn("Tell a story.", recordings.summary_for_prep(r.company_id))
+
+    def test_older_debriefs_still_load_and_the_schema_has_no_defaults(self):
+        old = DEBRIEF.model_dump(exclude={"overall_score", "score_reason", "timeline", "moments", "to_revise", "pathos"})
+        for q in old["questions"]:
+            for k in ("at", "went_well", "went_wrong"):
+                del q[k]
+        self.assertIsNone(Debrief.model_validate(old).overall_score)
+        from openai.lib._pydantic import to_strict_json_schema
+        self.assertNotIn('"default"', json.dumps(to_strict_json_schema(Debrief)))
 
     def test_guess_me(self):
         segs = [TranscriptSegment(speaker="X", text="Why? And how?"), TranscriptSegment(speaker="Y", text="Because " * 30)]

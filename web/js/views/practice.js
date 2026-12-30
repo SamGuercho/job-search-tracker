@@ -1,20 +1,7 @@
 // Practice: the training profile built from graded answers (what to review, scores by topic, history).
 import { call } from "../api.js";
-import { attempt, chatHref, confirmSheet, h, mount, promptSheet } from "../ui.js";
+import { attempt, chatHref, confirmSheet, h, mount, promptSheet, svg } from "../ui.js";
 import { savedCardsBlock } from "./flashcards.js";
-
-const SVG = "http://www.w3.org/2000/svg";
-// Minimal SVG element builder (h() makes HTML elements): attributes, on* listeners, nested children.
-function svg(tag, attrs = {}, ...children) {
-  const el = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v);
-  }
-  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c);
-  return el;
-}
 
 export async function renderPractice(root) {
   const [p, log] = await Promise.all([call("practice.profile"), call("practice.history")]);

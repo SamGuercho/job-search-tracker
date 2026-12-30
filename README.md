@@ -359,10 +359,18 @@ told your story and records it on the story.
 ### Interview recordings
 On an application's page, upload the audio of an interview (from your phone's recorder, Zoom/Meet…). You see the
 estimated cost first (≈ $0.006 per minute to transcribe, a few cents for the debrief), then: transcription with
-speaker labels, you pick which voice is yours, and a debrief: summary, what they said about the role, next
-steps, every question with your answer graded /10 and what was missed, strengths, what to improve, and a
-thank-you email (also saved as `Debrief_….md`). The graded answers go to the Practice page (as "interview"), and
-the next prep builds on them. Needs `OPENAI_API_KEY` and ffmpeg (included in the Docker image).
+speaker labels and timestamps, you pick which voice is yours, and a debrief:
+- an **overall score** /10, and a **graph of when you were strong or weak** during the interview;
+- **what went right and wrong**, with the time of each moment and what you could have said instead;
+- every question with your answer graded /10, what to improve and **what to revise**;
+- the **pathos**: how you come across (conviction, warmth, stories), judged from your words, not your tone of voice;
+- what they said about the role, next steps, and a thank-you email.
+
+It is also saved as `Debrief_….md`. The graded answers go to the Practice page (as "interview"), and the next prep
+builds on them. Long recordings are transcribed in parts of about 10 minutes (OpenAI refuses more than 23 minutes at
+once); each finished part is saved, so Retry only does what is missing. Expect 10 to 15 minutes for a 1h30 interview.
+A debrief written before these scores existed gets them with *Redo*. Needs `OPENAI_API_KEY` and ffmpeg (included in
+the Docker image).
 
 ---
 

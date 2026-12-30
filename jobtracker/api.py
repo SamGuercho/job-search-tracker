@@ -54,6 +54,7 @@ _mcp = {"app": None}  # the /mcp handler; a session manager runs only once, so e
 async def lifespan(_app):
     manager = mcp_server.http_manager()
     maintenance.check_data()  # a version that can't read the data says so on /health (the update script rolls back)
+    recordings.recover()  # a transcription or debrief cut by the restart can be retried
     reminders.start()  # interview / follow-up notifications (JOBTRACKER_REMINDERS=0 turns them off)
     mail.start()  # reads connected mailboxes for news about applications (JOBTRACKER_MAIL=0 turns it off)
     keyword_trends.start()  # weekly keyword snapshots (JOBTRACKER_TRENDS=0 turns it off)

@@ -369,6 +369,19 @@ table.data td { unicode-bidi: plaintext; }
 .debrief-q p { margin: 4px 0; }
 pre.transcript { white-space: pre-wrap; max-height: 360px; overflow: auto; background: var(--surface-2); padding: 10px; border-radius: 8px; font: 13px/1.5 inherit; }
 
+.time { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); }
+.recording .overall { flex-wrap: nowrap; gap: 12px; }
+.strength .legend { gap: 14px; margin-bottom: 4px; }
+.strength .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+.strength .key.strong { background: var(--green); } .strength .key.mixed { background: var(--amber); } .strength .key.weak { background: var(--red); }
+.strength-chart { width: 100%; height: auto; display: block; }
+.strength-chart .grid { stroke: var(--border); stroke-width: 1; }
+.strength-chart .axis { fill: var(--muted); font-size: 10px; }
+.strength-chart .hit { fill: transparent; }
+.strength-chart .fill.strong { fill: var(--green); } .strength-chart .fill.mixed { fill: var(--amber); } .strength-chart .fill.weak { fill: var(--red); }
+.strength-chart .pt { outline: none; }
+.strength-chart .pt:hover .hit, .strength-chart .pt:focus .hit { fill: var(--surface-2); }
+
 /* Costs: one bar per day */
 .cost-chart { width: 100%; height: auto; display: block; }
 .cost-chart .grid { stroke: var(--border); stroke-width: 1; }

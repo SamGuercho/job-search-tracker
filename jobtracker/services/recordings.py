@@ -2,53 +2,83 @@
 
 1. upload(): the audio is kept in <company folder>/recordings/; its length is measured (ffprobe) and the cost
    of each step is estimated before anything is spent.
-2. transcribe() (background): ffmpeg shrinks it to mono speech quality (under the API's 25 MB), then OpenAI
-   transcribes it with speaker labels (JOBTRACKER_TRANSCRIBE_MODEL). If that model is gone (OpenAI shuts the
-   diarize model down on 2027-02-26) or refuses, a text-only model is used and the debrief tells the speakers
-   apart from the content.
+2. transcribe() (background): the audio is cut into parts of about 10 minutes, at silences (the diarize model
+   refuses more than 1,400 seconds per request), and OpenAI transcribes them with speaker labels
+   (JOBTRACKER_TRANSCRIBE_MODEL). Samples of the voices heard first are sent with the later parts, so a label means
+   the same person throughout. Each finished part is saved: a retry only transcribes what is missing. If that model
+   is gone (OpenAI shuts it down on 2027-02-26) or refuses a part, a text-only model transcribes it minute by
+   minute (which keeps timestamps) and the debrief tells the speakers apart from the content.
 3. choose_speaker(): with labels, the user confirms which voice is theirs (the app guesses: the interviewer is
    the one asking questions).
-4. analyze() (background): the cheap model writes the debrief: summary, what they said about the role, next
-   steps, each question with the user's answer graded /10 and what was missed, strengths, what to improve, and
-   a thank-you email. Each graded answer goes to the practice log (source "interview"), and later preps read
-   the debriefs.
+4. analyze() (background): the cheap model writes the debrief from the timestamped transcript: an overall score,
+   the strength of each stretch over time, what went right and wrong and when, each question with the user's
+   answer graded /10, what to improve and revise, the pathos (how they come across), and a thank-you email. Each
+   graded answer goes to the practice log (source "interview"), and later preps read the debriefs.
 """
 from __future__ import annotations
 
+import base64
 import re
 import shutil
+import string
 import subprocess
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 from .. import config, prices, telemetry, users
 from ..logs import log
-from ..models import Debrief, PracticeAttempt, Recording, RecordingBook, TranscriptSegment
+from ..models import Debrief, PracticeAttempt, Recording, RecordingBook, TranscriptPart, TranscriptSegment
 from ..storage import UserDocument
 from . import companies, files, llm, practice, push, usage
 
 store = UserDocument("recordings.json", RecordingBook)
 AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".mp4", ".mpeg", ".mpga", ".flac", ".aac",
                ".3gp", ".amr", ".mov", ".mkv"}
-API_LIMIT_MB = 24          # OpenAI accepts files up to 25 MB
+PART_S = 600               # per request: the diarize model takes 1,400 s at most, and needs ~20 s per minute of audio
+PART_SLACK_S = 45          # how far from there to look for a silence to cut at
+TEXT_PART_S = 60           # text-only model: it gives no timestamps, so one request per minute of audio
+WORKERS = 4                # parts transcribed at the same time
+MIN_VOICE_WORDS = 15       # a label with fewer words in a part is noise, not a person
 WORDS_PER_MINUTE = 140     # speech, for estimates
 TOKENS_PER_WORD = 2.0      # generous: Hebrew and other non-Latin scripts take more tokens per word
 
 ANALYSIS = """You are an expert interview coach. Below is the transcript of a real job interview of the candidate
 for {position} at {company} (stage: {stage}). {speakers}
 
+Each line of the transcript starts with its time, [H:MM:SS]. Copy times from there, never estimate them.
+{delivery}
+
 Write the debrief:
+- overall_score: a fair score /10 for the whole interview, as a demanding interviewer deciding whether to move the
+  candidate forward: 9-10 clear yes, 7-8 yes, 5-6 hesitant, 3-4 probably no, 0-2 clear no. It is a judgement, not an
+  average: a weak answer on what matters most for the role weighs more. score_reason: why, in one or two sentences.
 - summary: how the interview went, in a few lines.
+- timeline: the whole interview from start to end cut into consecutive stretches, one per question or topic, 1 to 8
+  minutes each, without gaps or overlaps. For each: start, end, a title of 2 to 6 words, a score /10 for how strong
+  the candidate was there, and why in one sentence. Use the full scale, so that strong and weak stretches stand
+  out. When mostly the interviewer talks, score the candidate's listening, reactions and questions.
+- moments: the 4 to 10 moments that helped or hurt the most, in order. For each: at, kind (right or wrong), what
+  happened, why it helped or hurt, and for a wrong one `say_instead`: words the candidate could have said, built only
+  from facts in the transcript, with [brackets] where a fact is missing ("" for a right one). Never have the
+  candidate claim they did something they did not do: let them own it and say what they would do now.
 - about_the_role: everything the interviewers said about the company, team, role, process, salary or timeline.
 - next_steps: what happens next, as said in the interview ("" if not mentioned).
-- questions: every question the candidate was asked, in order. For each: the question, a short summary of the
-  candidate's answer, its kind (technical, behavioral, HR, case…), the broad capability it tests (reuse one of:
-  {capabilities}; a short new name only if none fits), a precise topic, a fair score /10 for the answer as a
-  demanding interviewer would grade it, what a strong answer would have added (`missed`), and one or two lines of
-  feedback. Grade only what the candidate actually said.
+- questions: every question the candidate was asked, in order. For each: at (when it was asked), the question, a short
+  summary of the candidate's answer, its kind (technical, behavioral, HR, case…), the broad capability it tests
+  (reuse one of: {capabilities}; a short new name only if none fits), a precise topic, a fair score /10 for the
+  answer as a demanding interviewer would grade it, what went well and what went wrong in it (`went_well`,
+  `went_wrong`: short, empty when nothing did), what a strong answer would have added (`missed`), and one or two
+  lines of feedback. Grade only what the candidate actually said.
 - strengths and to_improve: the main points, concrete and actionable.
+- to_revise: the topics to study or practise again, most useful first. For each: what in the interview showed the gap,
+  and how to work on it. Only gaps the interview showed.
+- pathos: the emotional side, how the candidate makes the interviewer feel: conviction, energy, warmth, curiosity
+  about the people and the role, stories with something at stake, owning results and mistakes. Give a score /10, the
+  impression left, the moments that show it (each with its time), and suggestions to connect better. Judge from the
+  words only: the tone of voice can't be heard in a transcript, so never describe it.
 - thank_you_email: a short, warm, specific thank-you email from the candidate to the interviewer(s).
 Write the text in {language}; keep the JSON field names, `kind` and `capability` in English. The transcript may
 contain recognition errors: interpret them sensibly. Never invent what was not said."""
@@ -100,7 +130,7 @@ def estimate(duration_s: float) -> dict[str, float | None]:
     """Cost before spending: transcription (per minute) and analysis (tokens from the expected transcript)."""
     minutes = duration_s / 60
     transcript_tokens = int(minutes * WORDS_PER_MINUTE * TOKENS_PER_WORD)
-    analysis = usage.estimate_text(config.OPENAI_MODEL, transcript_tokens + 2_500, 3_000 + transcript_tokens // 6)
+    analysis = usage.estimate_text(config.OPENAI_MODEL, transcript_tokens + 3_500, 7_000 + transcript_tokens // 6)
     transcription = prices.audio_cost("openai", config.TRANSCRIBE_MODEL, duration_s)
     return {"transcription": transcription, "analysis": round(analysis, 4) if analysis is not None else None}
 
@@ -211,60 +241,194 @@ def _background(rec: Recording, job, feature: str) -> None:
     threading.Thread(target=run, daemon=True, name=f"recording-{rec.id}").start()
 
 
-def _compress(source: Path, tmp: Path, seconds: float) -> Path:
-    """Mono 16 kHz MP3 at the highest bitrate that fits the API limit (speech stays clear down to 16 kbps)."""
-    kbps = min(48, int(API_LIMIT_MB * 8 * 1024 / max(seconds, 1)))
-    if kbps < 16:
-        raise RecordingUnavailable(f"Recording too long ({seconds / 3600:.1f} h): split it into parts under 3 hours.")
-    out = tmp / "speech.mp3"
-    done = subprocess.run([_tool("ffmpeg"), "-y", "-v", "error", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000",
-                           "-b:a", f"{kbps}k", str(out)], capture_output=True, text=True, timeout=1_800)
-    if done.returncode != 0 or not out.exists():
+def recover() -> None:
+    """At startup: a job cut by a restart (an update, a power cut) would show as running forever. It becomes a
+    failure that Retry resumes."""
+    from .reminders import people
+    for person in people():
+        with users.acting_as(person):
+            try:
+                for rec in [r for r in store.load().recordings if r.status in ("transcribing", "analyzing")]:
+                    _update(rec.id, status="error",
+                            error="The server restarted during this step. Retry continues where it stopped.")
+            except Exception as e:  # one person's unreadable file must not stop the server
+                log.warning("Could not check the recordings of %s: %s", person or "the owner", e)
+
+
+def _ffmpeg(*args: str, timeout: int = 1_800) -> str:
+    """Run ffmpeg; returns its log."""
+    done = subprocess.run([_tool("ffmpeg"), "-hide_banner", "-nostats", "-y", *args], capture_output=True, text=True,
+                          timeout=timeout)
+    if done.returncode != 0:
         raise RecordingUnavailable(f"Could not convert the audio: {done.stderr.strip()[-500:]}")
+    return done.stderr
+
+
+def _speech(source: Path, tmp: Path) -> tuple[Path, list[float]]:
+    """The audio as mono 16 kHz WAV, and the middle of each silence in it (where it can be cut)."""
+    out = tmp / "speech.wav"
+    log_text = _ffmpeg("-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-af", "silencedetect=noise=-35dB:d=0.4",
+                       str(out))
+    if not out.exists():
+        raise RecordingUnavailable("Could not convert the audio.")
+    starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", log_text)]
+    ends = [float(x) for x in re.findall(r"silence_end: (-?[\d.]+)", log_text)]
+    return out, [(a + b) / 2 for a, b in zip(starts, ends, strict=False)]
+
+
+def split(start: float, end: float, silences: list[float], size: float, slack: float) -> list[tuple[float, float]]:
+    """[start, end] in consecutive parts of about `size` seconds, cut at the silence nearest to each boundary
+    (within `slack`), so words are not cut in two."""
+    cuts = [start]
+    while end - cuts[-1] > size + slack:
+        target = cuts[-1] + size
+        near = [s for s in silences if abs(s - target) <= slack]
+        cuts.append(round(min(near, key=lambda s: abs(s - target)) if near else target, 2))
+    return list(zip(cuts, [*cuts[1:], end], strict=True))
+
+
+def _clip(speech: Path, start: float, end: float, suffix: str) -> Path:
+    out = speech.parent / f"{start:.2f}-{end:.2f}{suffix}"
+    _ffmpeg("-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", "-i", str(speech),
+            *(["-b:a", "48k"] if suffix == ".mp3" else []), str(out))
     return out
 
 
-def _transcribe(recording_id: str) -> None:
+def _voice_samples(speech: Path, segments: list[TranscriptSegment], known: dict[str, str]) -> dict[str, str]:
+    """`known` plus a sample (data URL, 2 to 10 s as the API asks) of each new voice: its longest uninterrupted run."""
+    runs: list[list] = []  # [speaker, start, end]
+    for s in segments:
+        if runs and runs[-1][0] == s.speaker and s.start - runs[-1][2] < 1:
+            runs[-1][2] = max(s.end, runs[-1][2])
+        else:
+            runs.append([s.speaker, s.start, s.end])
+    samples = dict(known)
+    for speaker in sorted({s.speaker for s in segments if s.speaker} - set(known)):
+        start, end = max(((a, b) for who, a, b in runs if who == speaker), key=lambda r: r[1] - r[0])
+        if end - start >= 2.5 and len(samples) < 4:  # the API takes 4 voices
+            wav = _clip(speech, start, min(end, start + 8), ".wav")
+            samples[speaker] = "data:audio/wav;base64," + base64.b64encode(wav.read_bytes()).decode()
+    return samples
+
+
+def _transcribe_part(client, speech: Path, start: float, end: float, silences: list[float],
+                     voices: dict[str, str]) -> TranscriptPart:
+    """One part. Known voices come back as "voice_<label>"; any other label only means something in this part."""
     import openai
 
+    model = config.TRANSCRIBE_MODEL
+    refs = {"known_speaker_names": [f"voice_{v}" for v in voices],
+            "known_speaker_references": list(voices.values())} if voices else {}
+    try:
+        with _clip(speech, start, end, ".mp3").open("rb") as f:
+            result = client.audio.transcriptions.create(model=model, file=f, response_format="diarized_json",
+                                                        chunking_strategy="auto", **refs)
+        return TranscriptPart(start=start, end=end, model=model, segments=[
+            TranscriptSegment(speaker=str(getattr(s, "speaker", "") or ""), text=s.text.strip(),
+                              start=round(start + (getattr(s, "start", 0) or 0), 2),
+                              end=round(start + (getattr(s, "end", 0) or 0), 2))
+            for s in (getattr(result, "segments", None) or []) if (s.text or "").strip()])
+    except (openai.NotFoundError, openai.BadRequestError, openai.PermissionDeniedError) as e:
+        refused = e
+    model = config.TRANSCRIBE_FALLBACK_MODEL
+    log.warning("Transcription of %s-%s with %s failed (%s): falling back to %s", clock(start), clock(end),
+                config.TRANSCRIBE_MODEL, refused, model)
+    segments = []
+    try:
+        for a, b in split(start, end, silences, TEXT_PART_S, 10):
+            with _clip(speech, a, b, ".mp3").open("rb") as f:
+                text = (client.audio.transcriptions.create(model=model, file=f).text or "").strip()
+            if text:
+                segments.append(TranscriptSegment(start=a, end=b, text=text))
+    except openai.OpenAIError as e:
+        raise RecordingUnavailable(f"Could not transcribe {clock(start)} to {clock(end)}. {config.TRANSCRIBE_MODEL}: "
+                                   f"{refused}. {model}: {e}") from e
+    return TranscriptPart(start=start, end=end, model=model, segments=segments)
+
+
+def _name_voices(part: TranscriptPart, taken: set[str]) -> TranscriptPart:
+    """Turn a part's raw labels into the recording's: known voices keep their letter, a new person gets the next
+    one, and labels with only a few words get none (background noise, a cough)."""
+    words: dict[str, int] = {}
+    for s in part.segments:
+        words[s.speaker] = words.get(s.speaker, 0) + len(s.text.split())
+    names = {"": ""}
+    for label, count in words.items():
+        if label.startswith("voice_"):
+            names[label] = label.removeprefix("voice_")
+        elif label:
+            free = next(x for x in string.ascii_uppercase if x not in taken) if len(taken) < 26 else ""
+            names[label] = free if count >= MIN_VOICE_WORDS else ""
+            taken.add(names[label])
+    return part.model_copy(update={"segments": [s.model_copy(update={"speaker": names[s.speaker]})
+                                                for s in part.segments]})
+
+
+def _transcribe_parts(rec: Recording, speech: Path, silences: list[float]) -> list[TranscriptPart]:
+    """Every part of the recording, in order. Parts run one by one until two voices are known (their samples keep the
+    labels consistent), then several at a time. One part failing doesn't lose the others."""
+    client = llm.client().with_options(timeout=900, max_retries=4)
+    bounds = split(0, rec.duration_s, silences, PART_S, PART_SLACK_S)
+    done = {(p.start, p.end): p for p in rec.parts if (p.start, p.end) in bounds}
+    taken = {s.speaker for p in done.values() for s in p.segments if s.speaker}
+    voices: dict[str, str] = {}
+
+    def keep(part: TranscriptPart) -> None:
+        usage.record_audio(part.model, part.end - part.start)
+        part = _name_voices(part, taken)
+        done[(part.start, part.end)] = part
+        _update(rec.id, parts=[done[b] for b in bounds if b in done], parts_total=len(bounds))
+
+    _update(rec.id, parts=[done[b] for b in bounds if b in done], parts_total=len(bounds))
+    waiting = []
+    for b in bounds:
+        if len(voices) < 2:
+            if b not in done:
+                keep(_transcribe_part(client, speech, *b, silences, voices))
+            voices = _voice_samples(speech, done[b].segments, voices)
+        elif b not in done:
+            waiting.append(b)
+    failed = None
+    with ThreadPoolExecutor(WORKERS) as pool:
+        futures = [pool.submit(_transcribe_part, client, speech, *b, silences, voices) for b in waiting]
+        for future in futures:
+            try:
+                keep(future.result())
+            except Exception as e:  # keep the parts that worked, then report it
+                failed = failed or e
+    if failed:
+        raise failed
+    return [done[b] for b in bounds]
+
+
+def _transcribe(recording_id: str) -> None:
     rec = get(recording_id)
     with tempfile.TemporaryDirectory(prefix="rec-") as tmp, usage.tally() as spent:
-        audio = _compress(users.output_dir() / rec.file, Path(tmp), rec.duration_s)
-        client = llm.client()
-        segments, model, diarized = [], config.TRANSCRIBE_MODEL, True
-        with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider="openai", model=model,
+        speech, silences = _speech(users.output_dir() / rec.file, Path(tmp))
+        with telemetry.span("llm_call", llm_call_id=telemetry.new_id(), provider="openai", model=config.TRANSCRIBE_MODEL,
                             purpose="Transcription", audio_s=round(rec.duration_s, 1)) as span:
             try:
-                with audio.open("rb") as f:
-                    result = client.audio.transcriptions.create(model=model, file=f, response_format="diarized_json",
-                                                                chunking_strategy="auto")
-                segments = [TranscriptSegment(speaker=str(getattr(s, "speaker", "") or ""),
-                                              start=getattr(s, "start", 0) or 0, end=getattr(s, "end", 0) or 0,
-                                              text=(s.text or "").strip())
-                            for s in (getattr(result, "segments", None) or []) if (s.text or "").strip()]
-            except (openai.NotFoundError, openai.BadRequestError, openai.PermissionDeniedError) as e:
-                log.warning("Transcription with %s failed (%s): falling back to %s", model, e,
-                            config.TRANSCRIBE_FALLBACK_MODEL)
-                model, diarized = config.TRANSCRIBE_FALLBACK_MODEL, False
-                with audio.open("rb") as f:
-                    result = client.audio.transcriptions.create(model=model, file=f)
-                segments = [TranscriptSegment(text=(result.text or "").strip())]
-            usage.record_audio(model, rec.duration_s)
-            cost = {"transcription": usage.sum_cost(spent)}
+                parts = _transcribe_parts(rec, speech, silences)
+            finally:  # a failed run has paid for the parts that worked
+                paid = rec.cost_usd.get("transcription", 0) + usage.sum_cost(spent)
+                if paid:
+                    _update(recording_id, cost_usd={**rec.cost_usd, "transcription": round(paid, 6)})
+            segments = [s for p in parts for s in p.segments]
+            model = ", ".join(dict.fromkeys(p.model for p in parts))
             span.status = "completed"
-            span.set(model=model, cost_usd=cost["transcription"], segments=len(segments),
+            span.set(model=model, cost_usd=usage.sum_cost(spent), segments=len(segments), parts=len(parts),
                      speakers=len({s.speaker for s in segments if s.speaker}),
                      chars=sum(len(s.text) for s in segments))
-    speakers = sorted({s.speaker for s in segments if s.speaker})
-    diarized = diarized and len(speakers) >= 2
-    if not any(s.text for s in segments):
+    diarized = len({s.speaker for s in segments if s.speaker}) >= 2
+    if not segments:
+        _update(recording_id, parts=[])
         raise RecordingUnavailable("The transcription is empty: is there speech in this recording?")
-    rec = _update(recording_id, segments=segments, model=model, diarized=diarized, me=guess_me(segments),
-                  cost_usd={**rec.cost_usd, **cost}, status="choose_speaker" if diarized else "analyzing")
+    rec = _update(recording_id, segments=segments, parts=[], model=model, diarized=diarized, me=guess_me(segments),
+                  status="choose_speaker" if diarized else "analyzing")
     if diarized:
         push.notify("Which voice is yours?", "The recording is transcribed: pick your voice to get the debrief.",
                     f"/#/company/{rec.company_id}", tag=f"recording:{rec.id}")
-    if not diarized:
+    else:
         _analyze(recording_id)
 
 
@@ -301,31 +465,89 @@ def reanalyze(recording_id: str, language: str | None = None) -> Recording:
 
 # -------------------------------------------------------------------- analyze
 
+def clock(seconds: float) -> str:
+    """3723 -> "1:02:03"."""
+    s = int(seconds)
+    return f"{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+def seconds_of(text: str) -> float | None:
+    """"1:02:03" or "62:03" -> 3723; None when it is not a time."""
+    if not re.fullmatch(r"\d+(:\d{1,2}){1,2}", text.strip(" []")):
+        return None
+    total = 0
+    for x in text.strip(" []").split(":"):
+        total = total * 60 + int(x)
+    return total
+
+
 def transcript_text(rec: Recording) -> str:
-    if not rec.diarized:
-        return "\n".join(s.text for s in rec.segments)
-    lines, last = [], None
+    """The transcript, one line per turn, each with its time (a long turn gets a new one every minute)."""
+    lines, last, since = [], None, 0.0
     for s in rec.segments:
-        who = "CANDIDATE" if s.speaker == rec.me else f"INTERVIEWER {s.speaker}"
-        if who == last:
+        who = ("" if not rec.diarized else "[UNCLEAR] " if not s.speaker else "[CANDIDATE] " if s.speaker == rec.me
+               else f"[INTERVIEWER {s.speaker}] ")
+        if who == last and s.start - since < 60 and rec.diarized:
             lines[-1] += " " + s.text
         else:
-            lines.append(f"[{who}] {s.text}")
-        last = who
+            timed = s.end > 0  # recordings transcribed before the text-only model had times
+            lines.append((f"[{clock(s.start)}] " if timed else "") + who + s.text)
+            last, since = who, s.start
     return "\n".join(lines)
+
+
+def delivery(rec: Recording) -> dict | None:
+    """Measured from the timestamps: the candidate's share of the talking, pace and longest answer."""
+    mine = [s for s in rec.segments if s.speaker and s.speaker == rec.me]
+    talk = sum(s.end - s.start for s in mine)
+    total = sum(s.end - s.start for s in rec.segments if s.speaker)
+    if not rec.diarized or talk < 30:
+        return None
+    longest = start = 0.0
+    speaking = False
+    for s in rec.segments:
+        if s.speaker == rec.me:
+            start = start if speaking else s.start
+            longest = max(longest, s.end - start)
+        if s.speaker:
+            speaking = s.speaker == rec.me
+    return {"talk_share": round(talk / total, 2), "longest_answer_s": round(longest),
+            "words_per_minute": round(sum(len(s.text.split()) for s in mine) / (talk / 60))}
+
+
+def timeline(rec: Recording) -> list[dict]:
+    """The debrief's stretches in seconds, in order, inside the recording and without overlaps (for the graph)."""
+    out: list[dict] = []
+    stretches = [(seconds_of(t.start), seconds_of(t.end), t) for t in (rec.debrief.timeline if rec.debrief else [])]
+    for start, end, t in sorted((x for x in stretches if None not in x[:2]), key=lambda x: x[0]):
+        start, end = max(start, out[-1]["end"] if out else 0), min(end, rec.duration_s)
+        if end > start:
+            out.append({"start": start, "end": end, "title": t.title, "score": max(0, min(t.score, 10)), "why": t.why})
+    return out
 
 
 def _analyze(recording_id: str) -> None:
     rec = get(recording_id)
     c = companies.get_company(rec.company_id)
-    speakers = ("Speakers are labelled: [CANDIDATE] is the candidate, [INTERVIEWER …] the interviewers."
+    speakers = ("Speakers are labelled: [CANDIDATE] is the candidate, [INTERVIEWER …] the interviewers, [UNCLEAR] a "
+                "voice that was not recognised. A label can be wrong: trust the content when it clearly disagrees."
                 if rec.diarized else "The transcript has no speaker labels: tell the interviewer(s) and the candidate "
                 "apart from the content (the interviewer asks, the candidate answers).")
-    instructions = ANALYSIS.format(position=c.position or "the role", company=c.name, stage=rec.step_name or "unknown",
-                                   speakers=speakers, capabilities=", ".join(practice.known_capabilities()),
+    said = delivery(rec)
+    measured = (f"Measured on the audio: the candidate spoke {said['talk_share']:.0%} of the talking time, at "
+                f"{said['words_per_minute']} words per minute; longest answer {clock(said['longest_answer_s'])}."
+                if said else "")
+    instructions = ANALYSIS.format(delivery=measured, position=c.position or "the role", company=c.name,
+                                   stage=rec.step_name or "unknown", speakers=speakers,
+                                   capabilities=", ".join(practice.known_capabilities()),
                                    language=rec.language or "the language of the interview")
     with usage.tally() as spent:
         debrief = llm.structured(instructions, transcript_text(rec), Debrief)
+    if debrief.overall_score is not None:
+        debrief.overall_score = max(0, min(debrief.overall_score, 10))
+    if debrief.pathos:
+        debrief.pathos.score = max(0, min(debrief.pathos.score, 10))
+    rec = rec.model_copy(update={"debrief": debrief})
     path = files.output_folder(c.name) / f"Debrief_{files.safe_name(rec.step_name or 'interview')}_{rec.uploaded_at[:10]}.md"
     files.archive_previous(path)
     path.write_text(markdown(c.name, rec, debrief), encoding="utf-8")
@@ -342,7 +564,8 @@ def _analyze(recording_id: str) -> None:
         with practice.store.transaction() as book:
             book.attempts.append(attempt)
     average = sum(q.score for q in debrief.questions) / len(debrief.questions) if debrief.questions else None
-    push.notify(f"Debrief ready: {c.name}", f"{len(debrief.questions)} questions"
+    overall = f"Overall {debrief.overall_score}/10. " if debrief.overall_score is not None else ""
+    push.notify(f"Debrief ready: {c.name}", f"{overall}{len(debrief.questions)} questions"
                 + (f", average {average:.1f}/10" if average is not None else "") + ". Thank-you email included.",
                 f"/#/company/{c.id}", tag=f"recording:{recording_id}")
     _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
@@ -350,17 +573,40 @@ def _analyze(recording_id: str) -> None:
 
 
 def markdown(company: str, rec: Recording, d: Debrief) -> str:
-    out = [f"# Debrief – {company}" + (f" · {rec.step_name}" if rec.step_name else ""), f"*{rec.uploaded_at[:10]}*",
-           "", "## Summary", d.summary, "", "## About the role", d.about_the_role, "", "## Next steps",
-           d.next_steps or "Not mentioned.", "", "## Questions"]
+    out = [f"# Debrief – {company}" + (f" · {rec.step_name}" if rec.step_name else ""), f"*{rec.uploaded_at[:10]}*", ""]
+    if d.overall_score is not None:
+        out += [f"## Overall: {d.overall_score}/10", d.score_reason, ""]
+    out += ["## Summary", d.summary]
+    if stretches := timeline(rec):
+        out += ["", "## Strength over time", "", "| Time | Topic | Score | Why |", "|---|---|---|---|"]
+        out += [f"| {clock(t['start'])} - {clock(t['end'])} | {_cell(t['title'])} | {t['score']}/10 | {_cell(t['why'])} |"
+                for t in stretches]
+    for kind, title in (("right", "What went right"), ("wrong", "What went wrong")):
+        if moments := [m for m in d.moments if m.kind == kind]:
+            out += ["", f"## {title}", *[f"- **{m.at}** {m.what} {m.why}"
+                                         + (f" *Say instead:* {m.say_instead}" if m.say_instead else "") for m in moments]]
+    out += ["", "## About the role", d.about_the_role, "", "## Next steps", d.next_steps or "Not mentioned.", "",
+            "## Questions"]
     for i, q in enumerate(d.questions, 1):
-        out += ["", f"### {i}. {q.question}", f"*{q.kind} · {q.capability} · {q.topic}* — **{q.score}/10**", "",
+        out += ["", f"### {i}. {q.question}", (f"{q.at} · " if q.at else "")
+                + f"*{q.kind} · {q.capability} · {q.topic}* — **{q.score}/10**", "",
                 f"**Your answer:** {q.answer_summary}", "", f"**Feedback:** {q.feedback}"]
-        if q.missed:
-            out += ["", "**Missed:**", *[f"- {m}" for m in q.missed]]
+        for title, points in (("Went well", q.went_well), ("Went wrong", q.went_wrong), ("Missed", q.missed)):
+            if points:
+                out += ["", f"**{title}:**", *[f"- {p}" for p in points]]
     out += ["", "## Strengths", *[f"- {s}" for s in d.strengths], "", "## To improve",
-            *[f"- {s}" for s in d.to_improve], "", "## Thank-you email", "", d.thank_you_email, ""]
+            *[f"- {s}" for s in d.to_improve]]
+    if d.to_revise:
+        out += ["", "## To revise", *[f"- **{t.topic}**: {t.why} {t.how}" for t in d.to_revise]]
+    if d.pathos:
+        out += ["", f"## Pathos: {d.pathos.score}/10", d.pathos.impression, "", *[f"- {m}" for m in d.pathos.moments],
+                "", "**To connect better:**", *[f"- {s}" for s in d.pathos.suggestions]]
+    out += ["", "## Thank-you email", "", d.thank_you_email, ""]
     return "\n".join(out)
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "/").replace("\n", " ")
 
 
 def summary_for_prep(company_id: str) -> str:
@@ -371,7 +617,10 @@ def summary_for_prep(company_id: str) -> str:
         d = r.debrief
         parts += [f"Interview {r.uploaded_at[:10]} ({r.step_name or 'stage unknown'}): {d.summary}",
                   "Questions asked: " + "; ".join(f"{q.question} ({q.score}/10)" for q in d.questions),
-                  "To improve: " + "; ".join(d.to_improve), f"Next steps: {d.next_steps or 'unknown'}",
+                  "To improve: " + "; ".join(d.to_improve),
+                  *(["To revise: " + "; ".join(f"{t.topic} ({t.why})" for t in d.to_revise)] if d.to_revise else []),
+                  *(["To connect better: " + "; ".join(d.pathos.suggestions)] if d.pathos else []),
+                  f"Next steps: {d.next_steps or 'unknown'}",
                   f"About the role: {d.about_the_role}", ""]
     return "\n".join(parts).strip()
 
@@ -388,6 +637,9 @@ def view(rec: Recording) -> dict:
     data["speakers"] = list(speakers.values())
     data["segments_count"] = len(rec.segments)
     data.pop("segments")  # big; recording.transcript returns it
+    data["parts_done"] = len(data.pop("parts"))
+    data["timeline"] = timeline(rec)
+    data["delivery"] = delivery(rec)
     return data
 
 

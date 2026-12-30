@@ -1019,24 +1019,74 @@ class TranscriptSegment(BaseModel):
     text: str
 
 
+class TranscriptPart(BaseModel):
+    """One transcribed stretch of a long recording, kept until the whole is done: a retry resumes from here."""
+    start: float
+    end: float
+    model: str
+    segments: list[TranscriptSegment]
+
+
+# (the fields added later have a default_factory: older debriefs still load, and the schema sent to the model has no
+# "default", which structured output refuses)
 class DebriefQuestion(BaseModel):
+    at: str = Field(default_factory=str)  # when it was asked, "H:MM:SS"
     question: str            # what the interviewer asked (rephrased if needed)
     answer_summary: str      # what the candidate answered, in short
     kind: str                # technical, behavioral, HR, case…
     capability: str          # broad skill (SQL, Behavioral…)
     topic: str
     score: int               # /10 for the candidate's answer
+    went_well: list[str] = Field(default_factory=list)
+    went_wrong: list[str] = Field(default_factory=list)
     missed: list[str]        # what a strong answer would have added
     feedback: str
 
 
+class InterviewStretch(BaseModel):
+    """One stretch of the interview (a question, a topic), scored: together they are the strength-over-time graph."""
+    start: str               # "H:MM:SS"
+    end: str
+    title: str
+    score: int               # /10
+    why: str
+
+
+class InterviewMoment(BaseModel):
+    at: str                  # "H:MM:SS"
+    kind: Literal["right", "wrong"]
+    what: str                # what happened
+    why: str                 # why it helped or hurt
+    say_instead: str         # for "wrong": a better way to say it ("" for "right")
+
+
+class Pathos(BaseModel):
+    """The emotional side: how the candidate comes across, judged from the words (not the tone of voice)."""
+    score: int               # /10
+    impression: str
+    moments: list[str]       # with their timestamps
+    suggestions: list[str]
+
+
+class TopicToRevise(BaseModel):
+    topic: str
+    why: str                 # what in the interview showed the gap
+    how: str                 # what to study or practise
+
+
 class Debrief(BaseModel):
+    overall_score: int | None = None  # /10 for the whole interview (None: written before scores existed)
+    score_reason: str = Field(default_factory=str)
     summary: str             # how the interview went (markdown)
     about_the_role: str      # what they said about the company, team, role, process (markdown)
     next_steps: str
     questions: list[DebriefQuestion]
     strengths: list[str]
     to_improve: list[str]
+    timeline: list[InterviewStretch] = Field(default_factory=list)
+    moments: list[InterviewMoment] = Field(default_factory=list)
+    to_revise: list[TopicToRevise] = Field(default_factory=list)
+    pathos: Pathos | None = None
     thank_you_email: str     # a short thank-you email to send
 
 
@@ -1057,6 +1107,8 @@ class Recording(BaseModel):
     model: str = ""          # transcription model used
     diarized: bool = False   # segments carry speaker labels
     segments: list[TranscriptSegment] = []
+    parts: list[TranscriptPart] = []  # transcribed so far (emptied once `segments` is complete)
+    parts_total: int = 0
     me: str = ""             # which speaker label is the user
     language: str = ""       # language of the debrief ("" = the interview's)
     debrief: Debrief | None = None

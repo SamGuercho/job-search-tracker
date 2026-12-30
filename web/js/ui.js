@@ -25,6 +25,19 @@ function append(el, children) {
   }
 }
 
+const SVG = "http://www.w3.org/2000/svg";
+// Minimal SVG element builder (h() makes HTML elements): attributes, on* listeners, nested children.
+export function svg(tag, attrs = {}, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v);
+  }
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) el.append(c);
+  return el;
+}
+
 export function mount(root, ...children) {
   root.replaceChildren();
   append(root, children);

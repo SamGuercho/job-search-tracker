@@ -840,8 +840,8 @@ def prep_save(company: str, result: dict, by: str = "assistant via MCP", step: s
 @action("recording.list")
 def recording_list(company: str):
     """An application's interview recordings (upload them in the app): status, length, estimated and actual
-    costs, speakers, and the debrief once analyzed (summary, questions with graded answers, to improve,
-    thank-you email)."""
+    costs, speakers, and the debrief once analyzed (overall score, timeline of strong and weak stretches, moments that
+    went right or wrong, questions with graded answers, to improve, to revise, pathos, thank-you email)."""
     return [recordings.view(r) for r in recordings.list_for(company)]
 
 
@@ -853,7 +853,7 @@ def recording_get(id: str):
 
 @action("recording.transcript")
 def recording_transcript(id: str):
-    """The full transcript of a recording, with [CANDIDATE] / [INTERVIEWER] labels when known."""
+    """The full transcript of a recording, each turn with its time, and [CANDIDATE] / [INTERVIEWER] labels when known."""
     return recordings.transcript(id)
 
 
