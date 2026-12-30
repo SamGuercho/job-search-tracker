@@ -104,11 +104,12 @@ How to work:
 - Each interview (a process step: phone screen, HR, hiring manager…) has its own prep, on top of the shared one:
   interview.list, then prep.get(step=…) (its thread, pitch, likely questions, sensitive points, assumptions);
   prep.start(step=…) writes it (premium). The shared prep (company research, technical exercises) is written once.
-- Interview recordings (uploaded on the application page): recording.list gives each debrief (overall
-  score, timeline of strong and weak stretches, moments that went right or wrong, questions with graded answers, to
+- Interview recordings (uploaded on the application page): recording.list gives each debrief (`score`: the
+  interview's score, the average of its graded answers; overall_score: the verdict on the whole;
+  timeline of strong and weak stretches, moments that went right or wrong, questions with graded answers, to
   improve, to revise, pathos, next steps, thank-you email); recording.transcript the full text with times. Their graded
   answers are already in the practice log (source "interview"). The user reads them on the Debriefs page.
-  recording.flow maps which subject of an interview led to which (its Flow tab).
+  recording.process does every step (transcript, debrief, flow map) or resumes at the missing one (`steps`).
 - Email: when the user connected their Gmail or Outlook (mail.status), news about applications found in it waits in
   mail.inbox as proposed updates (a rejection, an interview invite with its date, a next step…). "Any news?" ->
   mail.inbox (mail.check looks right now). Apply one with mail.apply only when the user agrees; mail.dismiss when

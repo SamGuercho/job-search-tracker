@@ -19,19 +19,64 @@ export const minutes = (s) => {
 };
 
 const LEVEL = { weak: "Weak", mixed: "Mixed", strong: "Strong" };
-const RANGE = { strong: "7 to 10", mixed: "5 to 6", weak: "0 to 4" };
+const RANGE = { strong: "7 to 10", mixed: "5 to 6.9", weak: "0 to 4.9" };
 const level = (score) => (score >= 7 ? "strong" : score >= 5 ? "mixed" : "weak");
 const clock = (s) => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const seconds = (at) => (at || "").split(":").reduce((a, b) => a * 60 + Number(b), 0) || 0;
-const average = (d) => (d.questions.length ? d.questions.reduce((a, q) => a + q.score, 0) / d.questions.length : null);
-// Debriefs written before the overall score existed show the average of their answers instead
-export const overall = (d) => d.overall_score ?? (average(d) === null ? null : Math.round(average(d)));
 const capital = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
 const key = (s) => (s || "").trim().toLowerCase();  // the same type or skill, however it is written
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const scoreBadge = (score, size = "") => h("span", { class: `score-badge ${size} ${score === null ? "" : level(score)}`, title: score === null ? "No score" : LEVEL[level(score)] },
   h("b", {}, score === null ? "–" : String(score)), h("small", {}, "/10"));
+
+// An interview's score: the average of its graded answers, computed by the server (recordings.score) so that every
+// place shows the same one, always with its decimal ("6.9", "7.0"). Its colour comes from that decimal value too.
+const decimal = (score) => (score === null || score === undefined ? "–" : score.toFixed(1));
+export const interviewBadge = (r, size = "") => {
+  const badge = scoreBadge(r.score ?? null, size);
+  badge.querySelector("b").textContent = decimal(r.score);
+  return badge;
+};
+
+// ------------------------------------------------------------- the steps: transcript, voice, review, flow map
+const STEP = {
+  transcript: ["Transcript", "10 to 15 minutes for a long interview"], voice: ["Your voice", ""],
+  debrief: ["Review", "a minute or two"], flow: ["Flow map", "about a minute"],
+};
+const STATE = { done: "Done", running: "In progress", failed: "Failed", you: "Your turn", next: "Next", todo: "Later" };
+const MARK = { done: "✓", failed: "✗", you: "!" };
+export const running = (r) => (r.steps || []).some((s) => s.state === "running");
+export const finished = (r) => (r.steps || []).every((s) => s.state === "done");
+const costLeft = (r) => total(Object.fromEntries((r.steps || []).filter((s) => s.state !== "done").map((s) => [s.id, s.cost])));
+
+/** Which step is finished, which one runs, which one is next. */
+export function stepList(r) {
+  const names = (state) => r.steps.filter((s) => s.state === state).map((s) => STEP[s.id][0].toLowerCase()).join(", ");
+  const parts = r.parts_total && !r.model ? `${r.parts_done} of ${r.parts_total} parts` : "";
+  const line = [names("done") && `Finished: ${names("done")}.`, names("running") && `Now: ${names("running")} (${STEP[r.steps.find((s) => s.state === "running").id][1]}).`,
+    names("failed") && `Failed: ${names("failed")}.`, names("you") && "Your turn: pick your voice.", names("next") && `Next: ${names("next")}.`].filter(Boolean).join(" ");
+  return h("div", { class: "steps-box" },
+    h("ol", { class: "steps" }, r.steps.map((s, i) => h("li", { class: s.state, "aria-current": s.state === "running" ? "step" : null },
+      h("span", { class: "step-mark", "aria-hidden": "true" }, MARK[s.state] || String(i + 1)),
+      h("span", {}, h("b", {}, STEP[s.id][0]), h("span", { class: "small muted" }, s.id === "transcript" && parts && s.state !== "done" ? `${STATE[s.state]} · ${parts}` : STATE[s.state]))))),
+    h("p", { class: "small muted", "aria-live": "polite" }, line,
+      running(r) && " You can leave this page."));
+}
+
+/** The one button: does every step, or goes on from the one that is missing or failed. Nothing to press while a step
+ *  runs or the voice has to be picked. `start` makes the call (recording.process). */
+export function processButton(r, start) {
+  if (!r.steps || finished(r) || running(r) || r.steps.some((s) => s.state === "you")) return null;
+  const failed = r.steps.find((s) => s.state === "failed");
+  const label = r.steps[0].state === "next" ? "Transcribe, review and map" : failed ? `Retry from the ${STEP[failed.id][0].toLowerCase()}` : `Make the ${STEP[r.steps.find((s) => s.state === "next").id][0].toLowerCase()}`;
+  const button = h("button", { class: "primary", onclick: async () => {
+    button.disabled = true;
+    await start();
+    button.disabled = false;
+  } }, `${label} · ≈ ${usd(costLeft(r))}`);
+  return button;
+}
 
 export async function renderDebriefs(root, page, params) {
   const list = await call("recording.list");
@@ -69,7 +114,7 @@ function interviewList(list) {
     const d = r.debrief;
     const facts = [formatDate(r.date), minutes(r.duration_s), d && plural(d.questions.length, "question")].filter(Boolean).join(" · ");
     return h("a", { class: "iv-row", href: d ? `#/debriefs/${r.id}` : `#/company/${r.company_id}` },
-      d ? scoreBadge(overall(d)) : h("span", { class: "score-badge" }, "…"),
+      d ? interviewBadge(r) : h("span", { class: "score-badge" }, "…"),
       withCompany && companyLogo(r, 28),
       h("div", { class: "iv-main" }, h("b", { dir: "auto" }, withCompany ? `${r.company} · ${r.step_name || "Interview"}` : r.step_name || "Interview"),
         h("div", { class: "small muted" }, facts)),
@@ -80,7 +125,7 @@ function interviewList(list) {
 
   function draw() {
     if (listState.sort !== "recent") {
-      const score = (r) => (r.debrief ? overall(r.debrief) : null);
+      const score = (r) => r.score ?? null;
       const scored = list.filter((r) => score(r) !== null).sort((a, b) => (listState.sort === "weak" ? score(a) - score(b) : score(b) - score(a)));
       return mount(box, h("div", { class: "card iv-card" }, [...scored, ...list.filter((r) => score(r) === null)].map((r) => row(r, true))));
     }
@@ -207,12 +252,12 @@ function interviewPage(root, r, list, params) {
   const d = r.debrief;
   const base = `#/debriefs/${r.id}`;
   const here = () => location.hash.split("?")[0] === base;
-  if (r.status === "analyzing" || r.status === "transcribing" || r.flow_status === "running") {
+  if (running(r)) {
     const check = async () => {
       if (!here()) return;  // stops when you leave the page
       const now = await call("recording.get", { id: r.id }).catch(() => r);
       if (!here()) return;
-      if (now.status === r.status && now.flow_status === r.flow_status) setTimeout(check, 8000);
+      if (now.status === r.status && now.flow_status === r.flow_status && now.parts_done === r.parts_done) setTimeout(check, 8000);
       else renderDebriefs(root, r.id, new URLSearchParams(location.hash.split("?")[1] || ""));
     };
     setTimeout(check, 8000);
@@ -222,12 +267,17 @@ function interviewPage(root, r, list, params) {
     if (here()) await renderDebriefs(root, r.id, new URLSearchParams());
   };
 
+  const start = async () => {
+    if (await attempt(() => call("recording.process", { id: r.id }), "Started") === undefined) return;
+    if (here()) await renderDebriefs(root, r.id, new URLSearchParams(location.hash.split("?")[1] || ""));
+  };
+
   const side = h("aside", { class: "iv-side" }, h("a", { class: "small", href: "#/debriefs" }, "← All debriefs"),
     h("nav", { "aria-label": "Interviews" }, [...new Set(list.map((x) => x.company_id))].map((id) => {
       const rs = list.filter((x) => x.company_id === id && (x.debrief || x.id === r.id));
       return rs.length > 0 && [h("div", { class: "iv-side-company", dir: "auto" }, companyLogo(rs[0], 18), rs[0].company),
         rs.map((x) => h("a", { class: `iv-side-item ${x.id === r.id ? "on" : ""}`, href: `#/debriefs/${x.id}`, "aria-current": x.id === r.id ? "page" : null },
-          h("span", { dir: "auto" }, x.step_name || "Interview"), x.debrief && h("span", { class: `side-score ${level(overall(x.debrief) ?? 0)}` }, overall(x.debrief) ?? "–")))];
+          h("span", { dir: "auto" }, x.step_name || "Interview"), x.debrief && h("span", { class: `side-score ${x.score === null ? "" : level(x.score)}` }, decimal(x.score))))];
     })));
 
   const head = h("div", { class: "iv-head" }, companyLogo(r, 44),
@@ -236,9 +286,10 @@ function interviewPage(root, r, list, params) {
     d && h("div", { class: "row" }, h("button", { onclick: () => share({ title: `Debrief – ${r.company}`, text: debriefText(r) }) }, "Share"),
       r.debrief_file && h("a", { class: "btn", href: fileUrl(r.debrief_file), target: "_blank" }, "File")));
 
-  const news = r.status === "analyzing" ? h("div", { class: "card notice" }, "⏳ The debrief is being written: a minute or two. This page updates by itself.")
-    : r.status === "error" ? h("div", { class: "result warn card" }, r.error, " ", d ? h("button", { class: "small", onclick: () => redo(r.language) }, "Retry") : h("a", { href: `#/company/${r.company_id}` }, "Open the application to retry"))
-      : !d && h("div", { class: "card notice" }, `${STATUS[r.status]} `, h("a", { href: `#/company/${r.company_id}` }, "Continue on the application page"));
+  // Until everything is done: where it is, what went wrong, and the button that goes on from there
+  const news = !finished(r) && h("section", { class: "card steps-card" }, stepList(r),
+    (r.status === "error" || r.flow_status === "error") && h("div", { class: "result warn card" }, r.status === "error" ? r.error : r.flow_error),
+    r.status === "choose_speaker" ? h("a", { class: "btn primary", href: `#/company/${r.company_id}` }, "Pick your voice on the application page") : processButton(r, start));
 
   const panel = h("div", { class: "iv-panel" });
   const tabs = h("nav", { class: "page-tabs", "aria-label": "Parts of the debrief" });
@@ -261,14 +312,16 @@ function interviewPage(root, r, list, params) {
   };
 
   const overview = () => {
-    const avg = average(d);
-    const facts = [avg !== null && { label: "Average answer", value: `${avg.toFixed(1)}/10` }, d.pathos && { label: "Pathos", value: `${d.pathos.score}/10` },
+    const graded = d.questions.length > 0;
+    const facts = [graded && { label: "Your score", value: `Average of ${plural(d.questions.length, "answer")}` }, d.pathos && { label: "Pathos", value: `${d.pathos.score}/10` },
       r.delivery && { label: "You spoke", value: `${Math.round(r.delivery.talk_share * 100)}% of the time` },
       r.delivery && { label: "Pace", value: `${r.delivery.words_per_minute} words/min` },
       r.delivery && { label: "Longest answer", value: r.delivery.longest_answer_s < 60 ? `${Math.round(r.delivery.longest_answer_s)} s` : `${Math.floor(r.delivery.longest_answer_s / 60)} min ${Math.floor(r.delivery.longest_answer_s % 60)} s` }].filter(Boolean);
     return h("div", { class: "stack" },
-      h("section", { class: "card verdict-card" }, scoreBadge(overall(d), "big"),
-        h("div", { class: "iv-main" }, h("p", { class: "one-liner", dir: "auto" }, d.score_reason || "Average of your answers: this debrief was written before overall scores and the strength graph existed. Write it again (bottom of the page) to add them."),
+      h("section", { class: "card verdict-card" }, interviewBadge(r, "big"),
+        h("div", { class: "iv-main" }, h("p", { class: "one-liner", dir: "auto" }, d.score_reason
+          ? [d.overall_score !== null && h("b", {}, `Overall verdict ${d.overall_score}/10: `), d.score_reason]
+          : "This debrief was written before the overall verdict and the strength graph existed. Write it again (bottom of the page) to add them."),
           facts.length > 0 && factTiles(facts))),
       r.timeline.length > 0 && card("When you were strong, when you were weak", strengthGraph(r, jump)),
       card("Summary", h("div", { class: "md" }, markdown(d.summary)), d.next_steps && h("p", { dir: "auto" }, h("b", {}, "Next steps: "), d.next_steps)),
@@ -277,19 +330,17 @@ function interviewPage(root, r, list, params) {
 
   const questions = () => questionList(d.questions.map((q) => ({ q, r })), { jump });
 
-  // The map is made on request: it reads the transcript again and never changes the debrief
+  // The map never grades: its questions, scores and feedback are the debrief's. "Map again" only redraws the subjects
   const flow = () => {
-    const start = async () => {
+    const remap = async () => {
       if (await attempt(() => call("recording.flow", { id: r.id }), "Mapping the conversation") === undefined) return;
       if (here()) await renderDebriefs(root, r.id, new URLSearchParams("tab=flow"));
     };
     const cost = usd(r.estimate_usd?.flow);
-    const failed = r.flow_status === "error" && h("div", { class: "result warn card" }, r.flow_error, " ", h("button", { class: "small", onclick: start }, "Retry"));
-    if (r.flow_status === "running") return h("div", { class: "card notice" }, "⏳ Mapping the conversation: about a minute. This page updates by itself.");
-    if (!r.flow.length) {
-      return h("div", { class: "stack" }, failed, h("section", { class: "card" }, h("h2", {}, "See how the conversation flowed"),
-        h("p", {}, "Every subject on a map, coloured by how strong you were. A subject that came up because of something said earlier branches off from it, so you see which of your answers opened which questions."),
-        !failed && h("button", { class: "primary", onclick: start }, `Map the conversation · ≈ ${cost}`)));
+    if (!r.flow.length) {  // the steps above say why, and hold the button
+      return h("section", { class: "card" }, h("h2", {}, "See how the conversation flowed"),
+        h("p", {}, "Every subject on a map, coloured by the scores of your answers. A subject that came up because of something said earlier branches off from it, so you see which of your answers opened which questions."),
+        h("p", { class: "muted" }, r.flow_status === "running" ? "The map is being made: this page updates by itself." : r.steps?.some((s) => s.id === "flow") ? "It isn't made yet: use the button above." : "This recording was transcribed without times, so it can't be mapped."));
     }
     const by = new Map(r.flow.map((t) => [t.number, t]));
     const detail = h("div", { class: "flow-detail", "aria-live": "polite" });
@@ -300,7 +351,7 @@ function interviewPage(root, r, list, params) {
       const next = r.flow.filter((x) => x.came_from === t.number);
       const from = by.get(t.came_from);
       mount(detail,
-        h("div", { class: "row" }, scoreBadge(t.score), h("h2", { style: "margin:0", dir: "auto" }, t.title),
+        h("div", { class: "row" }, t.score !== null && scoreBadge(t.score), h("h2", { style: "margin:0", dir: "auto" }, t.title),
           t.starts.map((s) => atLink(r, clock(s), jump)), h("span", { class: "small muted" }, minutes(t.seconds))),
         h("p", { dir: "auto" }, t.about),
         h("div", { class: "flow-links" },
@@ -308,20 +359,20 @@ function interviewPage(root, r, list, params) {
             ? [h("p", {}, go(from)), h("p", { class: "muted", dir: "auto" }, t.link), h("p", { class: "small" }, atLink(r, clock(t.trigger), jump, `Read those words (${clock(t.trigger)})`))]
             : h("p", { class: "muted" }, t.brought_by === "candidate" ? "A new idea, brought by you." : "A new idea, brought by the interviewer.")),
           h("div", {}, h("h4", {}, "What it led to"), next.length ? h("ul", {}, next.map((x) => h("li", {}, go(x), x.score !== null && ` (${x.score}/10)`))) : h("p", { class: "muted" }, "Nothing else grew from it."))),
-        t.questions.length > 0 && [h("h4", {}, plural(t.questions.length, "question")), h("div", { class: "q-list" }, t.questions.map((i) => questionCard({ q: d.questions[i], r }, { jump })))]);
+        !t.questions.length ? h("p", { class: "small muted" }, "No graded question here, so no score.") : [h("h4", {}, plural(t.questions.length, "graded question")), h("div", { class: "q-list" }, t.questions.map((i) => questionCard({ q: d.questions[i], r }, { jump })))]);
     };
     map = flowMap(r.flow, r.duration_s, { level, clock, onpick, detail });
     const branches = r.flow.filter((t) => t.came_from !== null);
     const yours = r.flow.filter((t) => t.brought_by === "candidate").length;
-    return h("div", { class: "stack" }, failed,
+    return h("div", { class: "stack" },
       h("section", { class: "card" }, h("h2", {}, "How the conversation flowed"),
         h("p", { class: "muted" }, `${plural(r.flow.length, "subject")}: ${plural(r.flow.length - branches.length, "new idea")} and ${branches.length} that grew from another. You steered ${yours}.`),
-        h("div", { class: "row small muted legend" }, Object.entries(LEVEL).map(([k, label]) => h("span", {}, h("i", { class: `key ${k}` }), label)),
+        h("div", { class: "row small muted legend" }, Object.entries(LEVEL).map(([k, label]) => h("span", {}, h("i", { class: `key ${k}` }), label)), h("span", {}, h("i", { class: "key none" }), "No graded question"),
           h("span", {}, h("i", { class: "line-key" }), "Picked up by the interviewer"), h("span", {}, h("i", { class: "line-key yours" }), "Picked up by you")),
         map),
       window.innerWidth >= 760 && h("section", { class: "card" }, detail),
-      h("p", { class: "small muted" }, "The links are the AI's reading of the transcript: a branch is drawn only when it can point to the words that led to it. Scores come from your graded answers. ",
-        h("button", { class: "small", onclick: start }, `Map again · ≈ ${cost}`)));
+      h("p", { class: "small muted" }, "The links are the AI's reading of the transcript: a branch is drawn only when it can point to the words that led to it. A subject's score is the average of the review's questions asked during it. ",
+        h("button", { class: "small", disabled: running(r), onclick: remap }, `Map again · ≈ ${cost}`)));
   };
 
   const improve = () => h("div", { class: "stack" },
@@ -358,10 +409,14 @@ function interviewPage(root, r, list, params) {
 
   // ----------------------------------------------------------- costs, language, delete
   const lang = languageSelect(r.language);
+  const redoButton = h("button", { disabled: running(r), onclick: () => redo(lang.value) });
+  const price = () => { redoButton.textContent = `Redo · ≈ ${usd((r.estimate_usd?.analysis || 0) + (r.flow.length && lang.value === r.flow_language ? 0 : r.estimate_usd?.flow || 0))}`; };
+  lang.addEventListener("change", price);
+  price();
   const manage = h("details", { class: "card manage" }, h("summary", {}, "Manage this debrief"),
     h("p", { class: "small muted" }, `Cost: ${usd(total(r.cost_usd))} (transcription ${usd(r.cost_usd?.transcription)}, debrief ${usd(r.cost_usd?.analysis)}${r.cost_usd?.flow ? `, map ${usd(r.cost_usd.flow)}` : ""})`),
     h("div", { class: "row" }, h("span", {}, "Write it again in"), lang,
-      h("button", { disabled: r.status === "analyzing", onclick: () => redo(lang.value) }, `Redo · ≈ ${usd(r.estimate_usd?.analysis)}`), h("span", { class: "spacer" }),
+      redoButton, h("span", { class: "spacer" }),
       h("button", { class: "danger", onclick: async () => {
         if (!await confirmSheet("The audio, its debrief and the answers graded from it are deleted.", { title: "Delete this recording?", ok: "Delete", danger: true })) return;
         if (await attempt(() => call("recording.delete", { id: r.id }), "Deleted") !== undefined) location.hash = "#/debriefs";
@@ -415,7 +470,7 @@ function strengthGraph(r, jump) {
 function debriefText(r) {
   const d = r.debrief;
   return [`${r.step_name || "Interview"} · ${r.date}`,
-    d.overall_score != null && `Overall: ${d.overall_score}/10. ${d.score_reason}`, "", d.summary, "",
+    r.score !== null && `Score: ${decimal(r.score)}/10`, d.overall_score != null && `Overall verdict: ${d.overall_score}/10. ${d.score_reason}`, "", d.summary, "",
     d.next_steps && `Next steps: ${d.next_steps}`, "", "Questions:",
     ...d.questions.map((q) => `- ${q.question} (${q.score}/10): ${q.feedback}`), "",
     "To improve:", ...d.to_improve.map((t) => `- ${t}`)].filter((x) => x !== false && x !== undefined).join("\n");

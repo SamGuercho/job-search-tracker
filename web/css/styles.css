@@ -362,6 +362,24 @@ table.data td { unicode-bidi: plaintext; }
 .recording .row { flex-wrap: wrap; gap: 8px; }
 .recording > button { align-self: flex-start; }
 .recordings > .row { flex-wrap: wrap; gap: 8px; }
+.recording.after-ready { border-top: 0; }
+.steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin: 4px 0 6px; padding: 0; list-style: none; }
+.steps li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-2); }
+.steps li > span:last-child { min-width: 0; }
+.steps li b { display: block; line-height: 1.3; }
+.steps li.todo { opacity: .65; }
+.steps li.running, .steps li.you { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.step-mark { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--grey-soft); color: var(--muted); font-size: 12px; font-weight: 700; }
+.steps .done .step-mark { background: var(--green-soft); color: var(--green); }
+.steps .failed .step-mark { background: var(--red-soft); color: var(--red); }
+.steps .running .step-mark, .steps .you .step-mark { background: var(--accent-soft); color: var(--accent); }
+.steps .running .step-mark { animation: step-pulse 1.4s ease-in-out infinite; }
+@keyframes step-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .steps .running .step-mark { animation: none; } }
+.steps-box p { margin: 0; }
+.steps-card { display: grid; gap: 10px; justify-items: start; margin-bottom: 14px; }
+.steps-card > .steps-box, .steps-card > .result { width: 100%; }
+@media (max-width: 760px) { .steps { grid-auto-flow: row; gap: 4px; } }
 .pill.rec-done { background: var(--green-soft); color: var(--green); }
 .pill.rec-error { background: var(--red-soft); color: var(--red); }
 .pill.rec-uploaded, .pill.rec-choose_speaker { background: var(--amber-soft); color: var(--amber); }
@@ -373,7 +391,7 @@ pre.transcript { white-space: pre-wrap; max-height: 360px; overflow: auto; backg
 .time { font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); }
 .strength .legend { gap: 14px; margin-bottom: 4px; }
 .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
-.key.strong { background: var(--green); } .key.mixed { background: var(--amber); } .key.weak { background: var(--red); }
+.key.none { background: var(--muted); } .key.strong { background: var(--green); } .key.mixed { background: var(--amber); } .key.weak { background: var(--red); }
 .strength-chart { width: 100%; height: auto; display: block; }
 .strength-chart .grid { stroke: var(--border); stroke-width: 1; }
 .strength-chart .axis { fill: var(--muted); font-size: 10px; }

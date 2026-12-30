@@ -315,7 +315,7 @@ async def upload_logo(company: str, file: UploadFile = File(...)):
 @app.post("/api/recordings/upload")
 async def upload_recording(company: str, step: str = "", file: UploadFile = File(...)):
     """Upload an interview recording for an application: saved in its folder, measured, with cost estimates.
-    Nothing is spent until recording.transcribe."""
+    Nothing is spent until recording.process."""
     try:  # the upload is already spooled to a temporary file: copied from there, never loaded whole
         rec = await run_in_threadpool(recordings.upload, company, Path(file.filename or "recording").name, file.file, step)
     except NotFound as e:

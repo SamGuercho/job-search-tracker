@@ -1075,7 +1075,9 @@ class TopicToRevise(BaseModel):
 
 
 class Debrief(BaseModel):
-    overall_score: int | None = None  # /10 for the whole interview (None: written before scores existed)
+    # the model's verdict /10 on the whole interview, a judgement (None: written before it existed). The score shown
+    # everywhere is recordings.score(): the average of the graded answers
+    overall_score: int | None = None
     score_reason: str = Field(default_factory=str)
     summary: str             # how the interview went (markdown)
     about_the_role: str      # what they said about the company, team, role, process (markdown)
@@ -1133,6 +1135,7 @@ class Recording(BaseModel):
     flow: Flow | None = None  # the map of the subjects, made on request: it never changes the debrief
     flow_status: Literal["", "running", "error"] = ""
     flow_error: str = ""
+    flow_language: str = ""   # `language` when the map was made: a debrief rewritten in another one gets a new map
     estimate_usd: dict[str, float | None] = {}  # before: {"transcription": …, "analysis": …}
     cost_usd: dict[str, float] = {}             # after, from the usage the providers reported
 

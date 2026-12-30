@@ -56,6 +56,15 @@ DEBRIEF = Debrief(
     strengths=["Clear SQL"], to_improve=["Ties in rankings"], thank_you_email="Thank you for today!")
 
 
+FLOW = Flow(topics=[FlowTopic(number=1, title="Ranking customers", starts=["0:00:00"], about="", brought_by="interviewer",
+                              trigger_at="", link="", came_from=None)])
+
+
+def answer(instructions, text, schema, effort=""):
+    """llm.structured() replacement: the debrief, then the map."""
+    return FLOW if schema is Flow else DEBRIEF.model_copy(deep=True)
+
+
 def tools(tmp: Path, duration=2700.0):
     for name in ("ffprobe", "ffmpeg"):
         path = tmp / name
@@ -99,7 +108,7 @@ def wait(recording_id, statuses=("transcribing", "analyzing"), timeout=10):
     end = time.time() + timeout
     while time.time() < end:
         r = recordings.get(recording_id)
-        if r.status not in statuses:
+        if r.status not in statuses and r.flow_status != "running":
             return r
         time.sleep(0.05)
     raise AssertionError("still running")
@@ -112,7 +121,7 @@ class RecordingTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         tools(self.tmp)
         self._client, self._structured = llm.client, llm.structured
-        llm.structured = lambda instructions, text, schema: DEBRIEF
+        llm.structured = answer
         FakeAudio.calls = []
         self.company = companies.create_company(name="Nimbus", position="Data Analyst")
         self.client = TestClient(app)
@@ -156,6 +165,85 @@ class RecordingTests(unittest.TestCase):
         registry.run("recording.delete", {"id": rec_id})
         self.assertEqual([a for a in practice.store.load().attempts if a.source == "interview"], [])
 
+    def states(self, rec_id):
+        return {s["id"]: s["state"] for s in registry.run("recording.get", {"id": rec_id})["steps"]}
+
+    def test_one_button_does_every_step(self):
+        llm.client = lambda: FakeAudio()
+        view = self.upload().json()["result"]
+        rec_id = view["id"]
+        self.assertEqual(self.states(rec_id), {"transcript": "next", "voice": "todo", "debrief": "todo", "flow": "todo"})
+        self.assertTrue(all(s["cost"] > 0 for s in view["steps"] if s["id"] != "voice"))
+        registry.run("recording.process", {"id": rec_id, "language": "French"})
+        wait(rec_id)
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "you", "debrief": "next", "flow": "todo"})
+        with self.assertRaises(ValueError):  # grading the wrong voice would be paid for nothing
+            registry.run("recording.process", {"id": rec_id})
+        registry.run("recording.choose_speaker", {"id": rec_id, "me": "B"})
+        r = wait(rec_id)
+        self.assertEqual(set(self.states(rec_id).values()), {"done"}, r.flow_error)
+        self.assertEqual((r.language, r.flow_language, set(r.cost_usd)), ("French", "French", {"transcription", "analysis", "flow"}))
+        llm.structured = None  # everything is done: nothing runs, nothing is paid
+        registry.run("recording.process", {"id": rec_id})
+        self.assertEqual(wait(rec_id).status, "done")
+
+    def test_the_button_resumes_at_the_failed_step(self):
+        llm.client = lambda: FakeAudio()
+        rec_id = self.upload().json()["result"]["id"]
+        registry.run("recording.process", {"id": rec_id})
+        wait(rec_id)
+        asked = []
+
+        def fails_on(broken):
+            def structured(instructions, text, schema, effort=""):
+                asked.append(schema)
+                if schema is broken:
+                    raise RuntimeError("overloaded")
+                return answer(instructions, text, schema)
+            return structured
+        llm.structured = fails_on(Debrief)
+        registry.run("recording.choose_speaker", {"id": rec_id, "me": "B"})
+        wait(rec_id)
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "done", "debrief": "failed", "flow": "next"})
+        llm.structured = fails_on(Flow)
+        registry.run("recording.process", {"id": rec_id})
+        r = wait(rec_id)
+        self.assertEqual((r.status, r.flow_error), ("done", "overloaded"))  # the review can be read
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "voice": "done", "debrief": "done", "flow": "failed"})
+        asked.clear()
+        llm.structured, FakeAudio.calls = fails_on(None), []
+        registry.run("recording.process", {"id": rec_id})
+        wait(rec_id)
+        self.assertEqual((set(self.states(rec_id).values()), asked, FakeAudio.calls), ({"done"}, [Flow], []))
+        # writing the debrief again keeps the map, unless its language changed
+        for language, schemas in (("", [Debrief]), ("French", [Debrief, Flow])):
+            asked.clear()
+            registry.run("recording.reanalyze", {"id": rec_id, "language": language})
+            wait(rec_id)
+            self.assertEqual(asked, schemas)
+
+    def test_steps_without_voices_or_times(self):
+        rec_id = self.upload().json()["result"]["id"]
+        recordings._update(rec_id, status="done", debrief=DEBRIEF, segments=[TranscriptSegment(text="Hello")])
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done"})
+        recordings._update(rec_id, segments=[TranscriptSegment(text="Hello", start=0, end=4)])
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "flow": "next"})
+
+    def test_the_score_is_the_average_answer_with_one_decimal(self):
+        scored = lambda *scores, overall=6: DEBRIEF.model_copy(update={"overall_score": overall, "questions": [
+            DEBRIEF.questions[0].model_copy(update={"score": s}) for s in scores]})
+        self.assertEqual(recordings.score(scored(*[7] * 9, 6)), 6.9)  # not the verdict, not cut to 6
+        self.assertEqual(recordings.score(scored(6, 6, 6, 7)), 6.3)   # 6.25: rounded like the page's toFixed(1)
+        self.assertEqual(recordings.score(scored(12, 8)), 9.0)
+        self.assertEqual((recordings.score(scored(overall=6)), recordings.score(scored(overall=None))), (6.0, None))
+        rec_id = self.upload().json()["result"]["id"]
+        r = recordings._update(rec_id, status="done", debrief=scored(*[7] * 9, 6))
+        self.assertEqual(registry.run("recording.get", {"id": rec_id})["score"], 6.9)
+        self.assertIn("6.9/10", registry.run("today.get", {})["recent"][0]["detail"])
+        md = recordings.markdown("Nimbus", r, r.debrief)
+        self.assertIn("## Score: 6.9/10", md)
+        self.assertIn("**Overall verdict: 6/10.**", md)
+
     def test_text_only_fallback_when_the_diarize_model_is_gone(self):
         llm.client = lambda: FakeAudio(diarize_fails=True)
         rec_id = self.upload().json()["result"]["id"]
@@ -163,6 +251,7 @@ class RecordingTests(unittest.TestCase):
         r = wait(rec_id)
         self.assertEqual((r.status, r.diarized, r.model), ("done", False, config.TRANSCRIBE_FALLBACK_MODEL), r.error)
         self.assertAlmostEqual(r.cost_usd["transcription"], 45 * 0.0045, places=5)
+        self.assertEqual(self.states(rec_id), {"transcript": "done", "debrief": "done", "flow": "done"})  # no voice to pick
         # one request per minute of audio, cut at the silences: the times are kept without the diarize model
         self.assertEqual((r.segments[0].start, r.segments[0].end, r.segments[1].start), (0, 50.5, 50.5))
         self.assertEqual(r.segments[-1].end, 2700)
@@ -224,7 +313,7 @@ class RecordingTests(unittest.TestCase):
         # ordered, no overlap, inside the recording, scores within 0-10, unreadable times left out
         self.assertEqual([(t["start"], t["end"], t["score"]) for t in recordings.timeline(r)], [(0, 360, 4), (360, 720, 10), (720, 2700.0, 8)])
         md = recordings.markdown("Nimbus", r, d)
-        for part in ("## Overall: 7/10", "| 0:06:00 - 0:12:00 | SQL / joins | 10/10 |", "*Say instead:* We cut it", "## To revise", "## Pathos: 6/10"):
+        for part in ("## Score: 7.0/10", "**Overall verdict: 7/10.**", "| 0:06:00 - 0:12:00 | SQL / joins | 10/10 |", "*Say instead:* We cut it", "## To revise", "## Pathos: 6/10"):
             self.assertIn(part, md)
         self.assertIn("Tell a story.", recordings.summary_for_prep(r.company_id))
 
@@ -261,16 +350,21 @@ class RecordingTests(unittest.TestCase):
             "overall_score": 6, "questions": [ask("0:00:30", 8), ask("0:09:58", 2), ask("0:21:00", 5), ask("?", 1)],
             "timeline": [InterviewStretch(start="0:30:00", end="0:40:00", title="Close", score=9, why="")]})
         recordings._update(rec, debrief=d, status="done", segments=[TranscriptSegment(speaker="A", start=0, end=9, text="Hello there")])
-        llm.structured = lambda instructions, text, schema, effort: mapped
+        sent = []
+        llm.structured = lambda instructions, text, schema, effort: sent.append(text) or mapped
         registry.run("recording.flow", {"id": rec})
         end = time.time() + 5
         while recordings.get(rec).flow_status == "running" and time.time() < end:
             time.sleep(0.02)
         v = registry.run("recording.get", {"id": rec})
         self.assertEqual((v["status"], v["flow_status"], v["debrief"]["overall_score"]), ("done", "", 6))
+        self.assertIn(f"- [0:09:58] {d.questions[1].question}\n", sent[0])  # built on the debrief's questions…
+        self.assertNotIn("/10", sent[0])  # …and never asked to grade
+        # scores: only the average of the questions asked in the subject; none without a question, even when the
+        # timeline has one for those minutes. A question without a readable time stays with the one before it.
         # in time order; a link needs words said earlier, in the subject it names; unreadable times are left out
         self.assertEqual([(t["number"], t["came_from"], t["questions"], t["score"], t["seconds"]) for t in v["flow"]],
-                         [(1, None, [0, 2], 6, 900), (2, None, [], None, 300), (3, 1, [1], 2, 600), (4, None, [], 9, 900)])
+                         [(1, None, [0, 2, 3], 4.7, 900), (2, None, [], None, 300), (3, 1, [1], 2, 600), (4, None, [], None, 900)])
         self.assertEqual((v["flow"][2]["trigger"], v["flow"][1]["link"]), (240, ""))
         # a failure keeps the debrief and the previous map
         def fail(*a, **k):

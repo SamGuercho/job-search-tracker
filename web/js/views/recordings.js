@@ -1,9 +1,10 @@
-// Interview recordings card (application page): upload → estimate → transcribe → pick your voice → debrief.
+// Interview recordings card (application page): upload → estimate → one button for the transcript, the review and the
+// flow map, which only stops for you to pick your voice. The steps show what is finished and what comes next.
 // The debrief itself is read on its own page (debriefs.js); here, one line links to it.
-// Nothing is spent before "Transcribe"; each step shows its estimated cost, then what it actually cost.
+// Nothing is spent before that button; each step shows its estimated cost, then what it actually cost.
 import { call, upload } from "../api.js";
 import { attempt, confirmSheet, formatDate, h, mount, toast, usd } from "../ui.js";
-import { languageSelect, minutes, overall, scoreBadge, STATUS, total } from "./debriefs.js";
+import { finished, interviewBadge, languageSelect, minutes, processButton, running, STATUS, stepList, total } from "./debriefs.js";
 
 export function recordingsCard(company, info) {
   const root = h("div", { class: "card recordings" });
@@ -14,7 +15,7 @@ export function recordingsCard(company, info) {
   const load = async () => {
     list = await call("recording.list", { company: company.id }).catch(() => list);
     draw();
-    if (list.some((r) => r.status === "transcribing" || r.status === "analyzing")) {
+    if (list.some(running)) {
       setTimeout(() => { if (location.hash === here) load(); }, 8000);  // stops when you leave the page
     }
   };
@@ -33,7 +34,7 @@ export function recordingsCard(company, info) {
       try {
         await upload(`/api/recordings/upload?company=${encodeURIComponent(company.id)}&step=${encodeURIComponent(stepSelect.value)}`, file);
         fileInput.value = "";
-        toast("Uploaded: check the estimate, then transcribe");
+        toast("Uploaded: check the estimate, then start");
       } catch (e) { toast(e.message, true); }
       uploadBtn.disabled = false;
       uploadBtn.textContent = "Upload";
@@ -82,7 +83,7 @@ export function recordingsCard(company, info) {
       const file = new File(chunks, `Interview ${new Date().toISOString().slice(0, 16).replace("T", " ").replace(":", "h")}.${ext}`, { type: mime });
       try {
         await upload(`/api/recordings/upload?company=${encodeURIComponent(company.id)}&step=${encodeURIComponent(stepSelect.value)}`, file);
-        toast("Recording saved: check the estimate, then transcribe");
+        toast("Recording saved: check the estimate, then start");
       } catch (e) { toast(`${e.message}. The recording was not saved: try again.`, true); }
       recordBtn.disabled = false;
       recordLabel.textContent = "🎙 Record";
@@ -118,45 +119,46 @@ export function recordingsCard(company, info) {
   const costLine = (r) => {
     const est = r.estimate_usd || {};
     const spent = r.cost_usd || {};
-    const parts = [`Estimate: transcription ${usd(est.transcription)} + debrief ${usd(est.analysis)}`];
+    const parts = [`Estimate: transcription ${usd(est.transcription)} + review ${usd(est.analysis)} + flow map ${usd(est.flow)}`];
     if (Object.keys(spent).length) parts.push(`spent so far: ${usd(total(spent))}`);
     return h("div", { class: "small muted" }, parts.join(" · "));
   };
 
-  const uploaded = (r) => {
-    const lang = languageSelect(r.language);
-    return [costLine(r), h("div", { class: "row" }, lang,
-      h("button", { class: "primary", onclick: () => act(() => call("recording.transcribe", { id: r.id, language: lang.value }), "Transcription started") },
-        `Transcribe · ≈ ${usd(total(r.estimate_usd))}`))];
+  // Start, or go on from the step that is missing or failed. The language can be chosen until the review is written
+  const go = (r) => {
+    const lang = !r.debrief && languageSelect(r.language);
+    const button = processButton(r, () => act(() => call("recording.process", { id: r.id, ...(lang ? { language: lang.value } : {}) }), "Started"));
+    return button && h("div", { class: "row" }, lang, button);
   };
 
   const chooseSpeaker = (r) => [
     h("p", { class: "small" }, "The transcription found these voices. Which one is you? (Our guess is highlighted.)"),
     r.speakers.map((s) => h("div", { class: `speaker ${s.speaker === r.me ? "guess" : ""}` },
       h("div", { class: "row" }, h("b", {}, `Voice ${s.speaker}`), h("span", { class: "small muted" }, ` · ${s.words} words`), h("span", { class: "spacer" }),
-        h("button", { class: s.speaker === r.me ? "primary" : "", onclick: () => act(() => call("recording.choose_speaker", { id: r.id, me: s.speaker }), "Writing the debrief") },
-          `This is me · ≈ ${usd(r.estimate_usd?.analysis)}`)),
+        h("button", { class: s.speaker === r.me ? "primary" : "", onclick: () => act(() => call("recording.choose_speaker", { id: r.id, me: s.speaker }), "Writing the review, then the flow map") },
+          "This is me")),
       s.samples.map((t) => h("div", { class: "small muted sample", dir: "auto" }, `“${t}”`)))),
     costLine(r)];
 
-  const ready = (r) => h("a", { class: "iv-row", href: `#/debriefs/${r.id}` }, scoreBadge(overall(r.debrief)),
+  const ready = (r) => h("a", { class: "iv-row", href: `#/debriefs/${r.id}` }, interviewBadge(r),
     h("div", { class: "iv-main" }, h("b", { dir: "auto" }, r.step_name || "Interview"),
       h("div", { class: "small muted" }, [formatDate(r.uploaded_at.slice(0, 10)), minutes(r.duration_s), `${r.debrief.questions.length} questions`].join(" · "))),
     h("span", { class: "small" }, "Open the debrief"), h("span", { class: "chev", "aria-hidden": "true" }, "›"));
 
-  const recording = (r) => r.status === "done" && r.debrief ? ready(r) : h("div", { class: "recording" }, header(r),
-    r.status === "uploaded" && uploaded(r),
-    (r.status === "transcribing" || r.status === "analyzing") && [h("p", { class: "small" }, r.status === "analyzing" ? "⏳ This takes a minute or two. You can leave this page."
-      : `⏳ ${r.parts_total ? `${r.parts_done} of ${r.parts_total} parts transcribed. ` : ""}Expect about 4 minutes for a short interview, 10 to 15 for a long one. You can leave this page.`), costLine(r)],
+  const progress = (r) => [stepList(r),
     r.status === "choose_speaker" && chooseSpeaker(r),
-    r.status === "error" && [h("div", { class: "result warn card" }, r.error),
-      !r.model && r.parts_done > 0 && h("p", { class: "small muted" }, `${r.parts_done} of ${r.parts_total} parts are already transcribed and saved: Retry only does the rest.`),
-      h("button", { onclick: () => act(() => call(r.model ? "recording.reanalyze" : "recording.transcribe", { id: r.id, language: r.language }), "Retrying") }, "Retry")]);
+    (r.status === "error" || r.flow_status === "error") && [h("div", { class: "result warn card" }, r.status === "error" ? r.error : r.flow_error),
+      h("p", { class: "small muted" }, "What is finished is saved: Retry only does the rest.")],
+    r.status !== "choose_speaker" && costLine(r), go(r)];
+
+  const recording = (r) => r.status === "done" && r.debrief
+    ? [ready(r), !finished(r) && h("div", { class: "recording after-ready" }, progress(r))]
+    : h("div", { class: "recording" }, header(r), progress(r));
 
   function draw() {
     mount(root,
       h("div", { class: "row" }, h("h2", { style: "margin:0" }, "Interview recordings")),
-      h("p", { class: "small muted" }, "Add the audio of an interview: it is transcribed (≈ $0.006 per minute), you pick your voice, and you get a graded debrief on the ", h("a", { href: "#/debriefs" }, "Debriefs page"), "."),
+      h("p", { class: "small muted" }, "Add the audio of an interview: one button transcribes it (≈ $0.006 per minute), reviews your answers and maps the conversation; you only pick your voice on the way. Read it on the ", h("a", { href: "#/debriefs" }, "Debriefs page"), "."),
       !info.recordings && h("div", { class: "result warn card" }, "Recordings need OPENAI_API_KEY and ffmpeg on the server."),
       info.recordings && h("div", { class: "row" }, stepSelect, recordBtn, h("span", { class: "small muted" }, "or"), fileInput, uploadBtn),
       list.length ? [...list].reverse().map(recording) : h("p", { class: "muted small" }, "No recording yet."));

@@ -14,8 +14,12 @@
    the strength of each stretch over time, what went right and wrong and when, each question with the user's
    answer graded /10, what to improve and revise, the pathos (how they come across), and a thank-you email. Each
    graded answer goes to the practice log (source "interview"), and later preps read the debriefs.
-5. map_flow() (background, on request): the subjects of the conversation and which one led to which. It only reads the
-   transcript; each subject's score comes from the debrief's own graded questions, so the two always agree.
+5. map_flow() (background, right after the debrief): the subjects of the conversation and which one led to which. It
+   never grades: a subject's score is the average of the debrief's own graded questions asked during it, and a
+   subject without a question has none.
+
+process() is the one button for all of it: it starts, or resumes at the first step that is missing or failed, and each
+step starts the next. It only stops for the user to pick their voice. steps() tells where a recording is.
 """
 from __future__ import annotations
 
@@ -28,6 +32,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 from .. import config, prices, telemetry, users
@@ -86,7 +91,8 @@ Write the text in {language}; keep the JSON field names, `kind` and `capability`
 contain recognition errors: interpret them sensibly. Never invent what was not said."""
 
 
-FLOW = """Below is the transcript of a job interview. {speakers}
+FLOW = """Below are the questions the candidate was asked in a job interview, each with its time, then the transcript.
+{speakers}
 Each line starts with its time, [H:MM:SS]. Copy times from there, never estimate them.
 
 Map the conversation: the subjects discussed, in order, and which subject brought up which.
@@ -95,6 +101,8 @@ Map the conversation: the subjects discussed, in order, and which subject brough
   a problem or an idea of its own is a new subject, a branch. Aim for about {count} subjects, more if the talk
   moves more, and cover the whole interview from its first line: introduction, the candidate's own questions and the
   closing are each a subject of their own.
+- Every listed question belongs to the subject discussed at its time: a subject built around a question starts at
+  that question's time or just before it, never after.
 - number: 1, 2, 3… in the order they first come up. title: 2 to 5 words. about: what was said, in one sentence.
 - starts: the time of the line where the subject begins: usually this one time only. Add another only when the
   conversation went to a different subject and later came back to this one.
@@ -171,8 +179,9 @@ def estimate(duration_s: float) -> dict[str, float | None]:
 
 
 def flow_estimate(rec: Recording) -> float | None:
-    """Cost of the map, from the real length of the transcript."""
-    tokens = int(sum(len(s.text.split()) for s in rec.segments) * TOKENS_PER_WORD)
+    """Cost of the map, from the length of the transcript (the expected one before it exists)."""
+    words = sum(len(s.text.split()) for s in rec.segments) or rec.duration_s / 60 * WORDS_PER_MINUTE
+    tokens = int(words * TOKENS_PER_WORD)
     cost = usage.estimate_text(config.OPENAI_MODEL, tokens + 1_500, 8_000)
     return round(cost, 4) if cost is not None else None
 
@@ -248,6 +257,61 @@ def upload(company: str, filename: str, content, step: str = "") -> Recording:
     return _save(Recording(company_id=c.id, step=node.id if node else "", step_name=node.name if node else "",
                            file=files.relative(target), original_name=filename, duration_s=round(seconds, 1),
                            estimate_usd=estimate(seconds)))
+
+
+# ------------------------------------------------------------- all the steps
+
+def _timed(rec: Recording) -> bool:
+    """Recordings transcribed before the text-only model had times can't be mapped."""
+    return bool(rec.segments) and rec.segments[-1].end > 0
+
+
+def steps(rec: Recording) -> list[dict]:
+    """Where a recording is: transcript, voice, debrief, flow, in order. `state`: done, running, failed, you (waits for
+    the user), next (the first one still to do), todo. `cost`: the estimate of what is left to pay for it."""
+    estimated = rec.estimate_usd
+    left = 1 - len(rec.parts) / rec.parts_total if rec.parts_total else 1
+    price = estimated.get("transcription")
+    if rec.segments:
+        transcript = "done"
+    else:
+        transcript = {"transcribing": "running", "error": "failed"}.get(rec.status, "todo")
+    out = [{"id": "transcript", "state": transcript, "cost": round(price * left, 4) if price is not None else None}]
+    if not rec.segments or rec.diarized:  # without speaker labels there is no voice to pick
+        out.append({"id": "voice", "cost": 0,
+                    "state": "todo" if not rec.segments else "you" if rec.status == "choose_speaker" else "done"})
+    debrief = "todo"
+    if rec.segments and rec.status in ("analyzing", "error"):
+        debrief = "running" if rec.status == "analyzing" else "failed"
+    elif rec.debrief:
+        debrief = "done"
+    out.append({"id": "debrief", "state": debrief, "cost": estimated.get("analysis")})
+    if not rec.segments or _timed(rec):
+        state = {"running": "running", "error": "failed"}.get(rec.flow_status, "done" if rec.flow else "todo")
+        out.append({"id": "flow", "state": state, "cost": flow_estimate(rec)})
+    for s in out:
+        if s["state"] == "todo":
+            s["state"] = "next"
+            break
+    return out
+
+
+def process(recording_id: str, language: str | None = None) -> Recording:
+    """The one button: start, or resume at the first step that is missing or failed. What is done is never paid again.
+    Does nothing while a step runs, or when everything is done."""
+    rec = get(recording_id)
+    states = {s["id"]: s["state"] for s in steps(rec)}
+    if "running" in states.values():
+        return rec
+    if states["transcript"] != "done":
+        return transcribe(recording_id, rec.language if language is None else language)
+    if states.get("voice") == "you":
+        raise ValueError("Pick your voice first: the debrief starts right after")
+    if states["debrief"] != "done":
+        return reanalyze(recording_id, language)
+    if states.get("flow", "done") != "done":
+        return map_flow(recording_id)
+    return rec
 
 
 # ---------------------------------------------------------------- transcribe
@@ -512,6 +576,25 @@ def reanalyze(recording_id: str, language: str | None = None) -> Recording:
 
 # -------------------------------------------------------------------- analyze
 
+def grade(value: float) -> int:
+    """A score the model gave, inside 0 to 10."""
+    return max(0, min(value, 10))
+
+
+def _average(scores: list[int]) -> float | None:
+    """With one decimal, rounded as the page does (JavaScript's toFixed), so both show the same number."""
+    if not scores:
+        return None
+    return float(Decimal(sum(scores) / len(scores)).quantize(Decimal("0.1"), ROUND_HALF_UP))
+
+
+def score(d: Debrief) -> float | None:
+    """The interview's score /10, the same everywhere: the average of its graded answers, with one decimal. Without a
+    graded question: the model's verdict on the whole interview."""
+    average = _average([grade(q.score) for q in d.questions])
+    return average if average is not None or d.overall_score is None else float(d.overall_score)
+
+
 def clock(seconds: float) -> str:
     """3723 -> "1:02:03"."""
     s = int(seconds)
@@ -569,7 +652,7 @@ def timeline(rec: Recording) -> list[dict]:
     for start, end, t in sorted((x for x in stretches if None not in x[:2]), key=lambda x: x[0]):
         start, end = max(start, out[-1]["end"] if out else 0), min(end, rec.duration_s)
         if end > start:
-            out.append({"start": start, "end": end, "title": t.title, "score": max(0, min(t.score, 10)), "why": t.why})
+            out.append({"start": start, "end": end, "title": t.title, "score": grade(t.score), "why": t.why})
     return out
 
 
@@ -585,7 +668,7 @@ def map_flow(recording_id: str) -> Recording:
     rec = get(recording_id)
     if not rec.debrief or not rec.segments:
         raise ValueError("The map needs a finished debrief")
-    if rec.segments[-1].end <= 0:
+    if not _timed(rec):
         raise ValueError("This recording was transcribed without times: it can't be mapped")
     if rec.flow_status == "running":
         return rec
@@ -598,17 +681,19 @@ def _map_flow(recording_id: str) -> None:
     rec = get(recording_id)
     instructions = FLOW.format(speakers=_speakers(rec), count=max(5, min(round(rec.duration_s / 300), 20)),
                                language=rec.language or "the language of the interview")
+    asked = "\n".join((f"- [{q.at.strip(' []')}] " if q.at else "- ") + q.question for q in rec.debrief.questions)
+    text = f"Questions:\n{asked or '- none'}\n\nTranscript:\n{transcript_text(rec)}"
     with usage.tally() as spent:
-        found = llm.structured(instructions, transcript_text(rec), Flow, effort="medium")  # links far apart need it
+        found = llm.structured(instructions, text, Flow, effort="medium")  # links far apart need it
     if not flow(rec.model_copy(update={"flow": found})):
         raise RecordingUnavailable("No subject could be placed in time: try again.")
-    _update(recording_id, flow=found, flow_status="", cost_usd={**get(recording_id).cost_usd, "flow": usage.sum_cost(spent)})
+    _update(recording_id, flow=found, flow_status="", flow_language=rec.language,
+            cost_usd={**get(recording_id).cost_usd, "flow": usage.sum_cost(spent)})
 
 
 def flow(rec: Recording) -> list[dict]:
     """The map for the page: subjects in order, times in seconds, the links that hold, and for each the debrief's
-    questions asked during it with their average score. Without a question: the debrief's score of those minutes,
-    else None."""
+    questions asked during it with their average score. Without a question: no score (None), never a made-up one."""
     topics: list[dict] = []
     for t in rec.flow.topics if rec.flow else []:
         starts = sorted({s for x in t.starts if (s := seconds_of(x)) is not None and s < rec.duration_s})
@@ -630,21 +715,14 @@ def flow(rec: Recording) -> list[dict]:
             t.update(came_from=None, link="", trigger=None)
     ends = [s for s, _ in turns[1:]] + [rec.duration_s]
     questions = rec.debrief.questions if rec.debrief else []
-    for i, q in enumerate(questions):
-        at = seconds_of(q.at)
+    at = None
+    for i, q in enumerate(questions):  # they are in the order asked: one without a readable time follows the previous one
+        at = seconds_of(q.at) if seconds_of(q.at) is not None else at
         if at is not None and turns:  # a few seconds of tolerance: both times come from the same line, or its neighbour
             max((x for x in turns if x[0] <= at + 5), key=lambda x: x[0], default=turns[0])[1]["questions"].append(i)
-    stretches = timeline(rec)
     for t in topics:
-        spans = [(s, e) for (s, x), e in zip(turns, ends, strict=True) if x is t]
-        t["seconds"] = sum(e - s for s, e in spans)
-        if t["questions"]:
-            weighted = [(max(0, min(questions[i].score, 10)), 1) for i in t["questions"]]
-        else:
-            weighted = [(x["score"], shared) for x in stretches
-                        if (shared := sum(max(0, min(e, x["end"]) - max(s, x["start"])) for s, e in spans)) > 0]
-        if weighted:
-            t["score"] = round(sum(s * w for s, w in weighted) / sum(w for _, w in weighted))
+        t["seconds"] = sum(e - s for (s, x), e in zip(turns, ends, strict=True) if x is t)
+        t["score"] = _average([grade(questions[i].score) for i in t["questions"]])
     return topics
 
 
@@ -662,11 +740,14 @@ def _analyze(recording_id: str) -> None:
     with usage.tally() as spent:
         debrief = llm.structured(instructions, transcript_text(rec), Debrief)
     if debrief.overall_score is not None:
-        debrief.overall_score = max(0, min(debrief.overall_score, 10))
+        debrief.overall_score = grade(debrief.overall_score)
     if debrief.pathos:
-        debrief.pathos.score = max(0, min(debrief.pathos.score, 10))
+        debrief.pathos.score = grade(debrief.pathos.score)
+    for q in debrief.questions:
+        q.score = grade(q.score)
     rec = rec.model_copy(update={"debrief": debrief})
     path = files.output_folder(c.name) / f"Debrief_{files.safe_name(rec.step_name or 'interview')}_{rec.uploaded_at[:10]}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)  # the debrief is paid for: a missing folder must not lose it
     files.archive_previous(path)
     path.write_text(markdown(c.name, rec, debrief), encoding="utf-8")
     # graded answers -> practice log (replacing those of a previous analysis of this recording)
@@ -677,23 +758,31 @@ def _analyze(recording_id: str) -> None:
         attempt = PracticeAttempt(
             company_id=c.id, company=c.name, exercise=q.question[:160], kind=q.kind, topic=q.topic,
             capability=practice.assign(q.capability, q.topic, q.kind, q.question, known),
-            score=max(0, min(q.score, 10)), missed=q.missed, feedback=q.feedback, source="interview",
+            score=q.score, missed=q.missed, feedback=q.feedback, source="interview",
             recording_id=recording_id, at=rec.uploaded_at)
         with practice.store.transaction() as book:
             book.attempts.append(attempt)
-    average = sum(q.score for q in debrief.questions) / len(debrief.questions) if debrief.questions else None
-    overall = f"Overall {debrief.overall_score}/10. " if debrief.overall_score is not None else ""
-    push.notify(f"Debrief ready: {c.name}", f"{overall}{len(debrief.questions)} questions"
-                + (f", average {average:.1f}/10" if average is not None else "") + ". Thank-you email included.",
+    # the map comes next, unless there is already one in this language; the page never sees a gap between the two
+    now = get(recording_id)
+    to_map = _timed(now) and now.flow_status != "running" and (
+        now.flow is None or now.flow_status == "error" or now.flow_language != now.language)
+    done = _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
+                   cost_usd={**now.cost_usd, "analysis": usage.sum_cost(spent)},
+                   **({"flow_status": "running", "flow_error": ""} if to_map else {}))
+    if to_map:
+        _background(done, _map_flow, "recording.flow")
+    total = score(debrief)
+    push.notify(f"Debrief ready: {c.name}", (f"{total:.1f}/10 · " if total is not None else "")
+                + f"{len(debrief.questions)} questions. Thank-you email included.",
                 f"/#/debriefs/{recording_id}", tag=f"recording:{recording_id}")
-    _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
-            cost_usd={**get(recording_id).cost_usd, "analysis": usage.sum_cost(spent)})
 
 
 def markdown(company: str, rec: Recording, d: Debrief) -> str:
     out = [f"# Debrief – {company}" + (f" · {rec.step_name}" if rec.step_name else ""), f"*{rec.uploaded_at[:10]}*", ""]
+    if (total := score(d)) is not None:
+        out += [f"## Score: {total:.1f}/10", ""]
     if d.overall_score is not None:
-        out += [f"## Overall: {d.overall_score}/10", d.score_reason, ""]
+        out += [f"**Overall verdict: {d.overall_score}/10.** {d.score_reason}", ""]
     out += ["## Summary", d.summary]
     if stretches := timeline(rec):
         out += ["", "## Strength over time", "", "| Time | Topic | Score | Why |", "|---|---|---|---|"]
@@ -759,8 +848,9 @@ def view(rec: Recording) -> dict:
     data["timeline"] = timeline(rec)
     data["delivery"] = delivery(rec)
     data["flow"] = flow(rec)
-    if rec.debrief:
-        data["estimate_usd"]["flow"] = flow_estimate(rec)
+    data["score"] = score(rec.debrief) if rec.debrief else None
+    data["steps"] = steps(rec)
+    data["estimate_usd"]["flow"] = flow_estimate(rec)
     return data
 
 

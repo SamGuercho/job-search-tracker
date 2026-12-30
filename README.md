@@ -358,9 +358,12 @@ told your story and records it on the story.
 
 ### Interview recordings
 On an application's page, upload the audio of an interview (from your phone's recorder, Zoom/Meet…). You see the
-estimated cost first (≈ $0.006 per minute to transcribe, a few cents for the debrief), then: transcription with
-speaker labels and timestamps, you pick which voice is yours, and a debrief:
-- an **overall score** /10, and a **graph of when you were strong or weak** during the interview;
+estimated cost first (≈ $0.006 per minute to transcribe, a few cents for the rest). **One button does everything**:
+the transcript (speaker labels and timestamps), the review and the flow map. It only stops once, for you to pick which
+voice is yours. The steps show what is finished and what comes next; if one fails, the same button goes on from there
+and nothing finished is paid again. The review gives:
+- a **score** /10 with one decimal, the average of your graded answers, next to an overall verdict on the whole
+  interview, and a **graph of when you were strong or weak** during the interview;
 - **what went right and wrong**, with the time of each moment and what you could have said instead;
 - every question with your answer graded /10, what to improve and **what to revise**;
 - the **pathos**: how you come across (conviction, warmth, stories), judged from your words, not your tone of voice;
@@ -370,8 +373,9 @@ The **Debriefs** page is where you read them: the interviews company by company,
 the questions you were ever asked**, to search, filter (score, type, skill, company) and sort (weakest first…). Each
 time shown opens the transcript at that moment.
 
-The **Flow** tab of an interview draws the conversation as a map (made on request, a few cents, estimate shown first):
-each subject is a node coloured by your score, and a subject that came up because of something said earlier branches
+The **Flow** tab of an interview draws the conversation as a map (a few cents, made
+right after the review): each subject is a node coloured by the average score of the review's questions asked during it
+(grey when there was none: the map never grades anything itself), and a subject that came up because of something said earlier branches
 off from it. A link is drawn only when it points to the words that led there. The debrief itself never changes.
 
 It is also saved as `Debrief_….md`. The graded answers go to the Practice page (as "interview"), and the next prep

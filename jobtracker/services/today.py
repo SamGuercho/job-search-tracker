@@ -75,9 +75,9 @@ def summary(days_ahead: int = 14) -> dict:
         if r.status in ("choose_speaker", "uploaded"):
             waiting.append({**item, "what": "Pick your voice" if r.status == "choose_speaker" else "Ready to transcribe"})
         elif r.status == "done" and r.uploaded_at >= since and r.debrief:
-            qs = r.debrief.questions
-            recent.append({**item, "what": "Debrief ready", "detail": f"{len(qs)} questions"
-                           + (f", average {sum(q.score for q in qs) / len(qs):.1f}/10" if qs else "")})
+            score = recordings.score(r.debrief)
+            recent.append({**item, "what": "Debrief ready", "detail": f"{len(r.debrief.questions)} questions"
+                           + (f", {score:.1f}/10" if score is not None else "")})
     for p in prep.store.load().preps:
         if p.status == "done" and (p.finished_at or "") >= since and p.company_id in names:
             recent.append({"company_id": p.company_id, "company": names[p.company_id], "what": "Interview prep ready",

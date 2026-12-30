@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 EXTERNAL = {"job.fetch_url", "company.find_logo", "prep.start", "recording.transcribe", "recording.reanalyze",
-            "recording.flow",
+            "recording.flow", "recording.process",
             "push.test", "push.subscribe", "push.unsubscribe", "job.remember_board"}
 
 

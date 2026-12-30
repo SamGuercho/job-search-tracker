@@ -841,8 +841,10 @@ def prep_save(company: str, result: dict, by: str = "assistant via MCP", step: s
 def recording_list(company: str = ""):
     """An application's interview recordings (upload them in the app), or every application's without `company`
     (latest interview first; long, so name the company when only one matters): status, length, estimated and actual
-    costs, speakers, and the debrief once analyzed (overall score, timeline of strong and weak stretches, moments that
-    went right or wrong, questions with graded answers, to improve, to revise, pathos, thank-you email)."""
+    costs, speakers, `steps` (which are done, running, failed or next), and the debrief once analyzed (`score`: the
+    average of its graded answers; overall_score: the verdict on the whole interview;
+    timeline of strong and weak stretches, moments that went right or wrong,
+    questions with graded answers, to improve, to revise, pathos, thank-you email)."""
     return [recordings.view(r) for r in recordings.list_for(company)] if company else recordings.everywhere()
 
 
@@ -858,31 +860,42 @@ def recording_transcript(id: str):
     return recordings.transcript(id)
 
 
+@action("recording.process")
+def recording_process(id: str, language: Optional[str] = None):
+    """Do everything for a recording in the background: transcript, debrief, flow map, one after the other (billed: see
+    the `cost` left in its `steps`). It stops once for the user to pick their voice (recording.choose_speaker), then
+    goes on by itself. After a failure, or when a step is missing, it resumes there: finished steps are not paid again.
+    `language`: the debrief's language ("" = the interview's)."""
+    return recordings.view(recordings.process(id, language))
+
+
 @action("recording.transcribe")
 def recording_transcribe(id: str, language: str = ""):
     """Transcribe an uploaded recording (OpenAI, billed per minute: see its estimate_usd first), in the
-    background. Then the user picks their voice (recording.choose_speaker) and the debrief is written.
+    background. Then the user picks their voice (recording.choose_speaker), and the debrief and the map follow.
     `language`: the debrief's language ("" = the interview's)."""
     return recordings.view(recordings.transcribe(id, language))
 
 
 @action("recording.choose_speaker")
 def recording_choose_speaker(id: str, me: str):
-    """Say which speaker label (A, B…) is the user, then write the debrief and grade the answers (background)."""
+    """Say which speaker label (A, B…) is the user, then write the debrief, grade the answers and map the
+    conversation (background)."""
     return recordings.view(recordings.choose_speaker(id, me))
 
 
 @action("recording.reanalyze")
 def recording_reanalyze(id: str, language: Optional[str] = None):
-    """Write the debrief again (e.g. in another language); replaces its graded answers in the practice log."""
+    """Write the debrief again (e.g. in another language); replaces its graded answers in the practice log. The
+    flow map is redone only when there is none in that language."""
     return recordings.view(recordings.reanalyze(id, language))
 
 
 @action("recording.flow")
 def recording_flow(id: str):
     """Map a debriefed interview's conversation (background, a few cents: estimate_usd.flow): its subjects, which one
-    brought up which, who steered, each with the debrief's score. The debrief doesn't change. Read it in recording.get
-    (`flow`)."""
+    brought up which, who steered, each with the average score of the debrief's questions asked during it.
+    The debrief doesn't change. Read it in recording.get (`flow`)."""
     return recordings.view(recordings.map_flow(id))
 
 
