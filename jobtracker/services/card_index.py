@@ -255,7 +255,7 @@ class Index:
             return []
         match = (" AND " if all_words else " OR ").join(f'"{w}"' for w in dict.fromkeys(words))
         found = self.db.execute(f"SELECT rowid, bm25(cards, {', '.join(map(str, WEIGHTS))}) AS s FROM cards "
-                                "WHERE cards MATCH ? ORDER BY s LIMIT ?", (match, limit)).fetchall()
+                                "WHERE cards MATCH ? ORDER BY s, rowid LIMIT ?", (match, limit)).fetchall()
         return [i for i, _ in found]
 
     def meaning(self, texts: list[str], limit: int = 10) -> list[list[int]]:
@@ -266,7 +266,7 @@ class Index:
             return [[] for _ in texts]
         out = []
         for sims in q @ self.vecs.T:
-            best = np.argsort(-sims)[:limit]
+            best = np.argsort(-sims, kind="stable")[:limit]   # equal: in row order, saved cards first
             bar = max(RELEVANT_FLOOR, float(sims[best[0]]) - RELEVANT_MARGIN) if len(best) else 1.0
             out.append([int(i) for i in best if sims[i] >= bar])
         return out

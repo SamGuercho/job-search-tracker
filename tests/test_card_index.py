@@ -78,6 +78,7 @@ class CardIndexTests(unittest.TestCase):
 
 
 SENSES = ["hazard", "psi", "stationar", "leakage", "warehouse", "sell"]   # one direction of meaning each
+OWN: dict[str, int] = {}   # each text's own direction, never shared (hash(t) % n made two texts collide in some runs)
 
 
 def fake_embed(texts):
@@ -85,10 +86,10 @@ def fake_embed(texts):
     out = []
     for t in texts:
         low = t.lower().replace("population stability", "psi")
-        v = np.zeros(64)
+        v = np.zeros(256)
         for i, sense in enumerate(SENSES):
             v[i] = sense in low
-        v[10 + hash(t) % 50] += 0.3
+        v[len(SENSES) + OWN.setdefault(t, len(OWN))] = 0.3
         out.append(v / np.linalg.norm(v))
     return np.array(out, dtype=np.float32)
 
@@ -141,6 +142,13 @@ class ConceptTests(unittest.TestCase):
         psi = registry.run("cards.search", {"query": "PSI"})["results"]
         self.assertEqual({r["question"] for r in psi[:2]},
                          {"What is PSI?", "What does the population stability index measure?"})
+
+    def test_equal_scores_keep_the_row_order(self):
+        items = [card_index.Row("card", "What is PSI?", topic="Monitoring", company_id=str(n)) for n in range(40)]
+        with card_index.Index(items) as index:
+            self.assertEqual(index.keyword("PSI", limit=40), list(range(40)))
+            self.assertEqual(index.meaning(["PSI"], limit=40), [list(range(40))])
+            self.assertEqual([r.company_id for r in index.query("PSI", limit=40)], [str(n) for n in range(40)])
 
 
 class VectorCacheTests(unittest.TestCase):
