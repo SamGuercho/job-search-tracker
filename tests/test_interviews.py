@@ -56,6 +56,12 @@ class InterviewTests(unittest.TestCase):
         self.assertIn("Tell me about yourself", b["instructions"])  # the pitch guide is appended
         self.assertIn("pitch", b["output_schema"]["required"])
 
+    def test_every_brief_weighs_weak_spots_by_risk(self):
+        for step in ("", "Phone screen", "Manager interview"):  # "": the shared prep
+            told = registry.run("prep.brief", {"company": "Nimbus", "step": step})["instructions"]
+            self.assertIn("Weigh the candidate's weak spots by risk", told)
+            self.assertIn("Medium (unlikely but harmful, or likely but minor)", told)
+
     def test_what_the_company_said_to_prepare_reaches_both_preps(self):
         registry.run("process.add_step", {"company": "Nimbus", "name": "Technical interview", "state": "planned",
                                           "notes": "Recruiter: revise multi-country payroll rules and Excel lookups."})

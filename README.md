@@ -390,10 +390,11 @@ comes next, what to fix, what may come back). You can edit it; it shows on the n
 prep reads it. A few cents.
 
 It is also saved as `Debrief_….md`. The graded answers go to the Practice page (as "interview"), and the next prep
-builds on them. Long recordings are transcribed in parts of about 10 minutes (OpenAI refuses more than 23 minutes at
-once); each finished part is saved, so Retry only does what is missing. Expect 10 to 15 minutes for a 1h30 interview.
-A debrief written before these scores existed gets them with *Redo*. Needs `OPENAI_API_KEY` and ffmpeg (included in
-the Docker image).
+builds on them: every prep weighs each weak spot by risk (how likely the interviews need it, and how much a poor answer
+would hurt), so a weak but unimportant skill stays out. Long recordings are transcribed in parts of about 10 minutes
+(OpenAI refuses more than 23 minutes at once); each finished part is saved, so Retry only does what is missing. Expect
+10 to 15 minutes for a 1h30 interview. A debrief written before these scores existed gets them with *Redo*. Needs
+`OPENAI_API_KEY` and ffmpeg (included in the Docker image).
 
 ---
 

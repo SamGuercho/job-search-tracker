@@ -74,9 +74,14 @@ Prepare the candidate below for their next interviews at {company}, as the best 
    candidate's level and do the exercise (15 to 90; the app schedules the session in their free time).
    `competency` "" and `stories` [] for technical exercises. The rubric must let another, simpler model grade the
    candidate's answer fairly and consistently. If a practice history is given below: never repeat an exercise
-   already practised; put more weight on the weak topics and the points the candidate missed (with new exercises,
-   not the same ones); match the difficulty to their scores (harder where they score well). Focus most on the
-   capabilities furthest from their target.
+   already practised, and match the difficulty to their scores (harder where they score well).
+   Weigh the candidate's weak spots by risk (low scores, missed points, what to improve or revise; below, when
+   there are any): the likelihood that this job's interviews need it (from what the company said, the job
+   description and the domain priorities) and the impact a poor answer would have on the result. High (likely and
+   harmful): new exercises on it first. Medium (unlikely but harmful, or likely but minor): at most one exercise, or
+   a part of one. Low (unlikely and minor): add nothing for it. A low score or a gap to a target alone is never a
+   reason to include a subject, whatever the lists below say to focus on. Weak spots never change the number of
+   exercises, and never push out a must-have domain.
    Give each exercise a `capability`: the broad skill it trains, reusing exactly one of these names when one
    fits: {capabilities}. Only if none fits, use a short new name (1 to 3 words).
 6. Write {stories} story questions (`category` "story", `kind` "behavioral"): the "tell me about a time…"
@@ -174,6 +179,19 @@ This interview's format: {guide}
 Facts from the candidate's real interviews (below, when there are any) override everything else: never repeat
 an assumption they proved wrong. What the company told the candidate about this interview (its notes, below)
 comes first: the format, likely questions, assumptions and what to find out follow it.
+
+Weigh the candidate's weak spots by risk (low scores, missed points, what to improve or revise, weak flashcards;
+below, when there are any). For each one, judge two things for THIS interview:
+- likelihood: how probable it is that this interview needs it, from its format, what the company said, the job
+  description and the domain priorities. Having been asked in an earlier interview here raises it only if this
+  interviewer may come back to it;
+- impact: how much a poor answer on it would hurt the candidate's result in this interview.
+Risk combines the two. High (likely and harmful): cover it first, in the likely questions, the flashcards and the
+exercises, wherever this format has them. Medium (unlikely but harmful, or likely but minor): one or two flashcards,
+or one likely question. Low (unlikely and minor): add nothing for it. A low score alone is never a reason to include a
+subject, whatever the lists below say to focus on or bring back. Weak spots change what fills the counts and shares
+above, never the counts themselves, and never push out what this interview is most likely to check.
+
 Apply the guide at the end. Write all the text in {language}, concise and
 concrete, Markdown inside text fields (keep the JSON field names in English). Never invent experience, numbers
 or reasons for the candidate. Do not run shell commands or edit files. Your final message must be the JSON
