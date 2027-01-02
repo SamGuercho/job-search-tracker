@@ -372,7 +372,11 @@ and nothing finished is paid again. The review gives:
 - **what went right and wrong**, with the time of each moment and what you could have said instead;
 - every question with your answer graded /10, what to improve and **what to revise**;
 - the **pathos**: how you come across (conviction, warmth, stories), judged from your words, not your tone of voice;
-- what they said about the role, next steps, and a thank-you email.
+- what they said about the role, next steps, and a thank-you email;
+- **the interviews to come**: when they told you about the next interview, or the whole process, each one is added to the
+  application's process by itself, off and without a date, with its type, format and what they said about it in its
+  notes (its prep reads them first). One that was already there keeps your notes, state and date: what they said goes
+  under your notes. *Redo* never brings back a step you deleted.
 
 The **Debriefs** page is where you read them: the interviews company by company, each on its own full page, and **all
 the questions you were ever asked**, to search, filter (score, type, skill, company) and sort (weakest first…). Each

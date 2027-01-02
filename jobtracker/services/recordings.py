@@ -13,7 +13,8 @@
 4. analyze() (background): the cheap model writes the debrief from the timestamped transcript: an overall score,
    the strength of each stretch over time, what went right and wrong and when, each question with the user's
    answer graded /10, what to improve and revise, the pathos (how they come across), and a thank-you email. Each
-   graded answer goes to the practice log (source "interview"), and later preps read the debriefs.
+   graded answer goes to the practice log (source "interview"), and later preps read the debriefs. The interviews
+   announced for later become steps of the process, with their format and notes (services/upcoming.py).
 5. map_flow() (background, right after the debrief): the subjects of the conversation and which one led to which. It
    never grades: a subject's score is the average of the debrief's own graded questions asked during it, and a
    subject without a question has none.
@@ -41,7 +42,7 @@ from .. import config, prices, telemetry, users
 from ..logs import log
 from ..models import Debrief, Flow, PracticeAttempt, Recording, RecordingBook, TranscriptPart, TranscriptSegment
 from ..storage import UserDocument
-from . import companies, files, llm, practice, prep_check, profile, push, usage
+from . import companies, files, llm, practice, prep_check, profile, push, upcoming, usage
 
 store = UserDocument("recordings.json", RecordingBook)
 AUDIO_TYPES = {".m4a", ".mp3", ".wav", ".ogg", ".oga", ".opus", ".webm", ".mp4", ".mpeg", ".mpga", ".flac", ".aac",
@@ -75,6 +76,16 @@ Write the debrief:
   candidate claim they did something they did not do: let them own it and say what they would do now.
 - about_the_role: everything the interviewers said about the company, team, role, process, salary or timeline.
 - next_steps: what happens next, as said in the interview ("" if not mentioned).
+- upcoming: every later interview of this hiring process that the interviewers announced, in order: the next one, then
+  each one they said comes after it, to the last. Read the whole transcript for them: the process is often explained in
+  one go ("then…", "after that…", "the last one…"), and each stage named there is an entry of its
+  own. A test or an exercise done at home is an entry too. Leave out reference checks, offers and answers by email,
+  and any usual stage nobody mentioned. [] when none was announced. For each:
+  - name: 2 to 5 words, as they called it.
+  - notes: everything said about this interview that helps to prepare it: the subjects and skills it covers, what to
+    prepare or bring, the kind of exercise, who runs it, its length, place and tools, when it should take place, and
+    whether it is certain. Facts only, in short sentences, addressed to the candidate as "you"; not who said or asked
+    what. "" when nothing more was said. Keep what is only about another interview out of it.
 - questions: every question the candidate was asked, in order. For each: at (when it was asked), the question, a short
   summary of the candidate's answer, its kind (technical, behavioral, HR, case…), the broad capability it tests
   (reuse one of: {capabilities}; a short new name only if none fits), a precise topic, a fair score /10 for the
@@ -822,6 +833,7 @@ def _analyze(recording_id: str) -> None:
                                    language=language(rec))
     with usage.tally() as spent:
         debrief = llm.structured(instructions, transcript_text(rec), Debrief)
+        links = upcoming.link(debrief.upcoming, c.process, rec.step)
     if debrief.overall_score is not None:
         debrief.overall_score = grade(debrief.overall_score)
     if debrief.pathos:
@@ -845,12 +857,17 @@ def _analyze(recording_id: str) -> None:
             recording_id=recording_id, at=rec.uploaded_at)
         with practice.store.transaction() as book:
             book.attempts.append(attempt)
+    try:  # before the comparison, whose note is for the next interview
+        steps_to_come = upcoming.add(rec, debrief.upcoming, links, held_on(rec, c))
+    except (ValueError, KeyError) as e:  # the debrief is paid for: a process problem must not lose it
+        log.warning("Interviews to come not added for %s: %s", c.name, e)
+        steps_to_come = rec.upcoming_steps
     # the map comes next, unless there is already one in this language; the page never sees a gap between the two
     now = get(recording_id)
     to_map = _timed(now) and now.flow_status != "running" and (
         now.flow is None or now.flow_status == "error" or now.flow_language != language(now))
     done = _update(recording_id, debrief=debrief, debrief_file=files.relative(path), status="done",
-                   spent={"analysis": usage.sum_cost(spent)},
+                   upcoming_steps=steps_to_come, spent={"analysis": usage.sum_cost(spent)},
                    prep_check=None, prep_status="running", prep_error="",  # it points to this debrief's questions
                    **({"flow_status": "running", "flow_error": ""} if to_map else {}))
     if to_map:
@@ -877,8 +894,10 @@ def markdown(company: str, rec: Recording, d: Debrief) -> str:
         if moments := [m for m in d.moments if m.kind == kind]:
             out += ["", f"## {title}", *[f"- **{m.at}** {m.what} {m.why}"
                                          + (f" *Say instead:* {m.say_instead}" if m.say_instead else "") for m in moments]]
-    out += ["", "## About the role", d.about_the_role, "", "## Next steps", d.next_steps or "Not mentioned.", "",
-            "## Questions"]
+    out += ["", "## About the role", d.about_the_role, "", "## Next steps", d.next_steps or "Not mentioned."]
+    if d.upcoming:
+        out += ["", "## Interviews to come", *[f"- **{u.name}**" + (f": {u.notes}" if u.notes else "") for u in d.upcoming]]
+    out += ["", "## Questions"]
     for i, q in enumerate(d.questions, 1):
         out += ["", f"### {i}. {q.question}", (f"{q.at} · " if q.at else "")
                 + f"*{q.kind} · {q.capability} · {q.topic}* — **{q.score}/10**", "",
@@ -949,12 +968,13 @@ def view(rec: Recording, company=None) -> dict:
     data["app_language"] = profile.language()
     data["estimate_usd"].update(flow=flow_estimate(rec), prep=prep_estimate(rec))
     data["prep_check"] = prep_check.view(rec.prep_check, rec.debrief) if rec.prep_check and rec.debrief else None
-    data["next_step"] = _next_step(rec, company)
+    c = company or next((c for c in companies.list_companies() if c.id == rec.company_id), None)
+    data["next_step"] = _next_step(rec, c)
+    data["upcoming_steps"] = upcoming.view(rec, c)
     return data
 
 
-def _next_step(rec: Recording, company=None) -> dict | None:
-    c = company or next((c for c in companies.list_companies() if c.id == rec.company_id), None)
+def _next_step(rec: Recording, c) -> dict | None:
     node = prep_check.next_interview(c, rec.step) if c and rec.debrief else None
     return {"id": node.id, "name": node.name} if node else None
 

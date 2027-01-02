@@ -111,7 +111,8 @@ How to work:
   answers are already in the practice log (source "interview"). The user reads them on the Debriefs page.
   recording.process does every step (transcript, debrief, flow map, comparison with the prep) or resumes at the missing
   one (`steps`). `prep_check` says which questions were prepared and which were not, `next_note` is the note for the next
-  interview (recording.save_note changes it).
+  interview (recording.save_note changes it). The interviews announced in a recording are added to the process by
+  themselves, off and without a date (`upcoming_steps`): don't add them again, plan them when the date is known.
 - Email: when the user connected their Gmail or Outlook (mail.status), news about applications found in it waits in
   mail.inbox as proposed updates (a rejection, an interview invite with its date, a next step…). "Any news?" ->
   mail.inbox (mail.check looks right now). Apply one with mail.apply only when the user agrees; mail.dismiss when

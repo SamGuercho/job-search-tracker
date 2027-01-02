@@ -1083,6 +1083,20 @@ class TopicToRevise(BaseModel):
     how: str                 # what to study or practise
 
 
+class UpcomingInterview(BaseModel):
+    """A later interview of the process, as announced in this one."""
+    name: str
+    notes: str               # what was said about it: content, people, length, when, what to prepare
+
+
+class UpcomingStep(BaseModel):
+    """What a debrief put in the process (services/upcoming.py)."""
+    step: str                # process step id
+    name: str
+    created: bool = False    # the step was added by the debrief (False: it was there, its notes were completed)
+    notes: str = ""          # the text written in the step's notes
+
+
 class Debrief(BaseModel):
     # the model's verdict /10 on the whole interview, a judgement (None: written before it existed). The score shown
     # everywhere is recordings.score(): the average of the graded answers
@@ -1091,6 +1105,7 @@ class Debrief(BaseModel):
     summary: str             # how the interview went (markdown)
     about_the_role: str      # what they said about the company, team, role, process (markdown)
     next_steps: str
+    upcoming: list[UpcomingInterview] = Field(default_factory=list)  # the interviews to come, next one first
     questions: list[DebriefQuestion]
     strengths: list[str]
     to_improve: list[str]
@@ -1169,6 +1184,7 @@ class Recording(BaseModel):
     prep_check: PrepCheck | None = None  # what came up against the prep: belongs to this debrief, redone with it
     prep_status: Literal["", "running", "error"] = ""
     prep_error: str = ""
+    upcoming_steps: list[UpcomingStep] = []  # the process steps added or completed from debrief.upcoming
     next_note: str = ""       # for the next interview of the process: drafted with prep_check, then the user's to edit
     next_note_at: str = ""
     next_note_edited: bool = False  # the user's own words: never overwritten

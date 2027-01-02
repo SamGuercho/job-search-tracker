@@ -244,6 +244,11 @@ def _process_op(ref: str, op):
     return company, result
 
 
+def edit_process(ref: str, op):
+    """Several changes to an application's process in one save: `op(process)`. Returns (company, its result)."""
+    return _process_op(ref, op)
+
+
 def add_step(ref: str, name: str, after: str | None = None, before: str | None = None,
              branch_from: str | None = None, join: str | None = None, state: str = "todo",
              date: str | None = None, notes: str = "", kind: str = "step", time: str | None = None,

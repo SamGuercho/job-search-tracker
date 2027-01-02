@@ -316,6 +316,14 @@ function interviewPage(root, r, list, params) {
           m.say_instead && h("p", { class: "say", dir: "auto" }, h("b", {}, "Say instead: "), m.say_instead)))));
   };
 
+  // The interviews they announced: already steps of the process, off until the user has a date
+  const toCome = () => r.upcoming_steps?.length > 0 && card("Interviews to come",
+    h("p", { class: "small muted" }, "Announced in this interview, and put in your process with what they said. Plan each one when you have its date."),
+    h("div", { class: "revise" }, r.upcoming_steps.map((s) => h("div", { class: "revise-item" },
+      h("h3", { dir: "auto" }, h("a", { href: `#/company/${r.company_id}/prep/${s.id}` }, s.name)),
+      h("p", { class: "small muted" }, [s.format, s.state === "done" ? "done" : s.date ? formatDate(s.date) : "no date yet", s.created ? "added to the process" : "was already in the process"].join(" · ")),
+      s.notes && h("p", { dir: "auto" }, s.notes)))));
+
   const overview = () => {
     const graded = d.questions.length > 0;
     const facts = [graded && { label: "Your score", value: `Average of ${plural(d.questions.length, "answer")}` }, d.pathos && { label: "Pathos", value: `${d.pathos.score}/10` },
@@ -330,6 +338,7 @@ function interviewPage(root, r, list, params) {
           facts.length > 0 && factTiles(facts))),
       r.timeline.length > 0 && card("When you were strong, when you were weak", strengthGraph(r, jump)),
       card("Summary", h("div", { class: "md" }, markdown(d.summary)), d.next_steps && h("p", { dir: "auto" }, h("b", {}, "Next steps: "), d.next_steps)),
+      toCome(),
       h("div", { class: "grid cols-2 top" }, moments("right", "What went right"), moments("wrong", "What went wrong")));
   };
 
